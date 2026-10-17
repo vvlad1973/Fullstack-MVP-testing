@@ -3242,6 +3242,9 @@
 .tb-simed-splitter:hover::after, .tb-simed-splitter:focus-visible::after { background: var(--ou-accent-default); }
 .tb-simed-splitter--left { left: calc(var(--wf-size-360) - var(--ou-space-1)); }
 .tb-simed-splitter--right { right: calc(var(--wf-size-400) - var(--ou-space-1)); }
+/* Proposal (sim editor, 2026-10-18): the bottom panels (problems, reactions) change height by a splitter on their top edge. */
+.tb-simed-splitter--top { top: calc(-1 * var(--ou-space-1)); bottom: auto; left: 0; right: 0; width: auto; height: var(--ou-space-2); cursor: row-resize; }
+.tb-simed-splitter--top::after { top: 50%; bottom: auto; left: 0; right: 0; width: auto; height: calc(var(--wf-border-w) * 2); transform: translateY(-50%); }
 /* Sim scenario editor, crop handles as in PowerPoint (proposal 2026-10-17): thick L corners and edge bars. */
 .tb-simed-crop--ppt { --tb-crop-t: calc(var(--wf-border-w) * 4); border: var(--wf-border-w) solid var(--ou-fg-default); }
 .tb-simed-crop__h { position: absolute; box-sizing: border-box; border: 0 solid var(--ou-fg-default); filter: drop-shadow(0 0 var(--wf-border-w) var(--ou-bg-elevated)) drop-shadow(0 0 var(--wf-border-w) var(--ou-bg-elevated)); }
