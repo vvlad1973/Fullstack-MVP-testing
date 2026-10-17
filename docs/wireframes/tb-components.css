@@ -3215,5 +3215,11 @@
 .tb-simed-route__derived { display: flex; align-items: center; gap: var(--ou-space-1); padding: 0 var(--ou-space-2); font: var(--ou-text-body-xs); color: var(--ou-fg-muted); }
 .tb-simed-route__n { min-width: var(--ou-space-5); height: var(--ou-space-5); display: inline-flex; align-items: center; justify-content: center; border-radius: var(--ou-radius-pill); background: var(--ou-accent-default); color: var(--ou-fg-on-accent); font: var(--ou-text-caption); font-weight: 700; }
 
+/* Образец масштаба устройства: фрагмент скриншота в том масштабе, в каком его увидит участник. */
+.tb-simed-sample { position: relative; overflow: hidden; height: var(--wf-size-72); border: var(--wf-border-w) solid var(--ou-border-soft); border-radius: var(--ou-radius-s); background: var(--ou-bg-surface-2); }
+.tb-simed-sample > img { position: absolute; max-width: none; }
+/* Поля при вписывании скриншота другого размера. */
+.tb-simed-margin { background: repeating-linear-gradient(45deg, color-mix(in srgb, var(--ou-warning-default) 30%, transparent) 0 var(--ou-space-1), transparent var(--ou-space-1) var(--ou-space-2)); outline: var(--wf-border-w) dashed var(--ou-warning-default); }
+
 /* Пара перекраски «было → стало». */
 .tb-simed-recolor { display: grid; grid-template-columns: auto auto auto minmax(0, 1fr) auto; align-items: center; gap: var(--ou-space-1); }
