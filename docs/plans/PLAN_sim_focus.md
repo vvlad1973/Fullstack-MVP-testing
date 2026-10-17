@@ -367,8 +367,8 @@ Enter — в первый; ключ-поле `num` с `via: paste` не совп
 
 Требование 18 спецификации, раздел 1, «Поля: маска и вид текста».
 
-**Файлы:** `shared/sim/contract.ts` и схема (`FieldDef.mask?: string`; `FieldPlacement.style?: { font?; size?; weight?:
-"normal" | "bold"; color?; align?: "start" | "center" | "end"; padLeft? }`), создать `shared/sim/mask.ts`, изменить
+**Файлы:** `shared/sim/contract.ts` и схема (`FieldDef.mask?: string`; `FieldPlacement.style?: { font?; size?; bold?: boolean;
+italic?: boolean; color?; align?: "start" | "center" | "end"; padLeft? }`), создать `shared/sim/mask.ts`, изменить
 `shared/sim/player.ts`, `shared/sim/validate.ts`, `exchange-format.md`.
 
 - `mask.ts` — чистые функции: разбор маски, применение к набранному или вставленному тексту, шаблон для пустого поля.
