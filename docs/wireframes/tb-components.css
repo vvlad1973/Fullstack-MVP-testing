@@ -3252,3 +3252,12 @@
 .tb-simed-crop__h--l, .tb-simed-crop__h--r { top: 50%; width: var(--tb-crop-t); height: var(--wf-size-18); transform: translateY(-50%); background: var(--ou-fg-default); cursor: ew-resize; }
 .tb-simed-crop__h--l { left: calc(-1 * var(--tb-crop-t)); }
 .tb-simed-crop__h--r { right: calc(-1 * var(--tb-crop-t)); }
+/* Sim scenario editor, map minimap and native-size map (proposal 2026-10-17). */
+.wf-simed__view--map { position: relative; }
+.tb-simed-mapscroll { position: absolute; inset: 0; overflow: auto; }
+.tb-simed-minimap { position: absolute; right: var(--ou-space-4); bottom: var(--ou-space-4); width: var(--wf-size-240); padding: var(--ou-space-2); box-shadow: var(--ou-shadow-m); z-index: 3; }
+.tb-simed-minimap svg { display: block; width: 100%; height: auto; }
+.tb-simed-minimap__node { fill: var(--ou-bg-surface-2); stroke: var(--ou-border-default); stroke-width: 4; }
+.tb-simed-minimap__node.is-hl { fill: var(--ou-accent-soft); stroke: var(--ou-accent-default); }
+.tb-simed-minimap__view { fill: color-mix(in srgb, var(--ou-accent-default) 10%, transparent); stroke: var(--ou-accent-default); stroke-width: 10; cursor: grab; }
+.tb-simed-node--stack { box-shadow: var(--ou-space-1) var(--ou-space-1) 0 calc(var(--wf-border-w) * -1) var(--ou-bg-elevated), var(--ou-space-1) var(--ou-space-1) 0 0 var(--ou-border-soft), var(--ou-space-2) var(--ou-space-2) 0 calc(var(--wf-border-w) * -1) var(--ou-bg-elevated), var(--ou-space-2) var(--ou-space-2) 0 0 var(--ou-border-soft); }
