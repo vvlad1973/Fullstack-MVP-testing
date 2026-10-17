@@ -3303,3 +3303,11 @@
 .tb-simed-edge--draft { stroke-dasharray: 10 8; stroke-width: 3; }
 .tb-simed-edge.is-selected { stroke-width: 4; filter: drop-shadow(0 0 calc(var(--wf-border-w) * 3) color-mix(in srgb, var(--ou-accent-default) 55%, transparent)); }
 .tb-simed-edge__end { fill: var(--ou-bg-elevated); stroke: var(--ou-accent-default); stroke-width: 3; cursor: grab; }
+
+/* Proposal (sim editor, 2026-10-18): drag and drop in the structure tree.
+   The dragged row stays in place dimmed; a ghost row follows the pointer; an accent line with a dot shows where the
+   row will land; a branch the row cannot go into gets no line and the pointer shows `not-allowed`. */
+.ou-tree__node.is-dragging > .ou-tree__row { opacity: .4; }
+.tb-simed-dropline { position: relative; height: 2px; margin: -1px 0 -1px var(--ou-space-8); list-style: none; background: var(--ou-accent-default); }
+.tb-simed-dropline::before { content: ""; position: absolute; left: calc(-1 * var(--ou-space-2)); top: -3px; width: 8px; height: 8px; box-sizing: border-box; border: 2px solid var(--ou-accent-default); border-radius: 50%; background: var(--ou-bg-elevated); }
+.tb-simed-dragghost { position: fixed; z-index: 60; display: flex; align-items: center; gap: var(--ou-space-2); padding: var(--ou-space-1) var(--ou-space-3); border-radius: var(--ou-radius-s); background: var(--ou-bg-elevated); box-shadow: var(--ou-shadow-md); pointer-events: none; opacity: .92; }
