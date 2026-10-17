@@ -3197,7 +3197,7 @@
 .tb-simed-edge--alt { stroke-dasharray: 6 4; }
 .tb-simed-edge--detour { stroke: var(--ou-fg-subtle); stroke-dasharray: 2 4; }
 .tb-simed-edge--trap { stroke: var(--ou-error-default); }
-.tb-simed-edge.is-hl { stroke-width: 5; }
+.tb-simed-edge.is-hl { stroke-width: 3; filter: drop-shadow(0 0 calc(var(--wf-border-w) * 3) color-mix(in srgb, var(--ou-accent-default) 55%, transparent)); }
 .tb-simed-edge.is-faded { opacity: .2; }
 .tb-simed-edge__lbl { font: var(--ou-text-caption); fill: var(--ou-fg-muted); paint-order: stroke; stroke: var(--ou-bg-elevated); stroke-width: 4; }
 .tb-simed-legend { display: inline-block; width: var(--ou-space-6); height: 0; border-top: calc(var(--wf-border-w) * 2) solid var(--ou-accent-default); vertical-align: middle; }
