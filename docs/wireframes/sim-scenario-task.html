@@ -133,7 +133,8 @@
     .tb-sim-miss { position: absolute; width: var(--ou-space-6); height: var(--ou-space-6); margin: calc(-1 * var(--ou-space-3)) 0 0 calc(-1 * var(--ou-space-3)); border-radius: 50%; border: 2px solid var(--ou-error-default); background: color-mix(in srgb, var(--ou-error-default) 18%, transparent); pointer-events: none; }
     /* Подсказка: цель обводится пульсирующей рамкой. */
     .tb-sim-zone--hint { border-color: var(--ou-warning-default); background: color-mix(in srgb, var(--ou-warning-default) 18%, transparent); box-shadow: 0 0 0 var(--ou-space-1) color-mix(in srgb, var(--ou-warning-default) 30%, transparent); }
-    .tb-sim-hint { position: absolute; width: var(--wf-size-240); }
+    /* As the player: up to 520 px of a 1920 × 1200 stage, under the target with a 16 px gap. */
+    .tb-sim-hint { position: absolute; width: 27.08%; }
     /* Поле ввода участника поверх скриншота: настоящий input, геометрия зоны. */
     .tb-sim-input { position: absolute; box-sizing: border-box; display: flex; align-items: center; padding-left: 1%; border: 2px solid var(--ou-accent-default); border-radius: var(--ou-radius-s); background: var(--ou-bg-elevated); font: var(--ou-text-caption); color: var(--ou-fg-default); }
     .tb-sim-input::after { content: ""; width: 1px; height: 60%; margin-left: 1px; background: var(--ou-fg-default); }
@@ -1120,7 +1121,7 @@
     <div class="tb-sim-stage">
       <div class="wf-shot" data-shot="form">
         <div class="tb-sim-zone tb-sim-zone--hint" style="left:72.5%;top:20%;width:4.5%;height:6%"></div>
-        <div class="tb-sim-hint" style="left:58%;top:29%">
+        <div class="tb-sim-hint" style="left:71.92%;top:27.33%">
           <div class="ou-popover ou-popover--sm ou-popover--no-arrow" role="status" aria-live="polite">
             <div class="ou-popover__header"><div class="ou-popover__header-text"><p class="ou-popover__title">Подсказка</p></div><button type="button" class="ou-popover__close" aria-label="Закрыть подсказку" title="Закрыть подсказку"><svg width="16" height="16" aria-hidden="true"><use href="#i-x"/></svg></button></div>
             <div class="ou-popover__body">Корреспондента выбирают из справочника — кнопка справа от поля.</div>
@@ -1921,7 +1922,7 @@
           var el = document.createElement('div');
           el.className = 'tb-sim-zone' + (z.role === 'neutral' ? ' tb-sim-zone--neutral' : z.role === 'detour' ? ' tb-sim-zone--alt' : '');
           pos(el, z.rect);
-          el.innerHTML = z.role === 'neutral' ? '' : '<span class="tb-sim-zone__tag ou-tag ou-tag--' + (z.role === 'detour' ? 'neutral' : 'accent') + ' ou-tag--s">' + ({ path: 'путь', alt: 'другой путь', detour: 'в сторону' }[z.role]) + '</span>';
+          el.innerHTML = z.role === 'neutral' ? '' : '<span class="tb-sim-zone__tag ou-tag ou-tag--' + (z.role === 'detour' ? 'neutral' : 'accent') + ' ou-tag--s">' + ({ path: 'Основной путь', alt: 'Дополнительный путь', detour: 'Лишний шаг' }[z.role]) + '</span>';
           shot.appendChild(el);
         });
         if (this.hintOn) {
@@ -1929,7 +1930,11 @@
           if (hz) {
             var z = document.createElement('div'); z.className = 'tb-sim-zone tb-sim-zone--hint'; pos(z, hz.rect); shot.appendChild(z);
             var h = document.createElement('div'); h.className = 'tb-sim-hint';
-            pos(h, { l: Math.min(hz.rect.l, 66), t: hz.rect.t + hz.rect.h > 70 ? Math.max(hz.rect.t - 22, 2) : hz.rect.t + hz.rect.h + 2 });
+            // As the player: left at the target, not past the right edge (520 of 1920); 16 of 1200 below,
+            // or above when 160 px more do not fit.
+            var below = hz.rect.t + hz.rect.h + 1.33;
+            h.style.left = Math.min(hz.rect.l, 71.92) + '%';
+            if (below + 13.33 < 100) h.style.top = below + '%'; else h.style.bottom = (100 - hz.rect.t + 1.33) + '%';
             h.innerHTML = '<div class="ou-popover ou-popover--sm ou-popover--no-arrow" role="status" aria-live="polite">'
               + '<div class="ou-popover__header"><div class="ou-popover__header-text"><p class="ou-popover__title">Подсказка</p></div>'
               + '<button type="button" class="ou-popover__close" aria-label="Закрыть подсказку" title="Закрыть подсказку"><svg width="16" height="16" aria-hidden="true"><use href="#i-x"/></svg></button></div>'
