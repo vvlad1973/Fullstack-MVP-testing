@@ -3238,3 +3238,17 @@
 .tb-simed-splitter:hover::after, .tb-simed-splitter:focus-visible::after { background: var(--ou-accent-default); }
 .tb-simed-splitter--left { left: calc(var(--wf-size-360) - var(--ou-space-1)); }
 .tb-simed-splitter--right { right: calc(var(--wf-size-400) - var(--ou-space-1)); }
+/* Sim scenario editor, crop handles as in PowerPoint (proposal 2026-10-17): thick L corners and edge bars. */
+.tb-simed-crop--ppt { --tb-crop-t: calc(var(--wf-border-w) * 4); border: var(--wf-border-w) solid var(--ou-fg-default); }
+.tb-simed-crop__h { position: absolute; box-sizing: border-box; border: 0 solid var(--ou-fg-default); filter: drop-shadow(0 0 var(--wf-border-w) var(--ou-bg-elevated)) drop-shadow(0 0 var(--wf-border-w) var(--ou-bg-elevated)); }
+.tb-simed-crop__h--tl, .tb-simed-crop__h--tr, .tb-simed-crop__h--bl, .tb-simed-crop__h--br { width: var(--wf-size-18); height: var(--wf-size-18); }
+.tb-simed-crop__h--tl { left: calc(-1 * var(--tb-crop-t)); top: calc(-1 * var(--tb-crop-t)); border-top-width: var(--tb-crop-t); border-left-width: var(--tb-crop-t); cursor: nwse-resize; }
+.tb-simed-crop__h--tr { right: calc(-1 * var(--tb-crop-t)); top: calc(-1 * var(--tb-crop-t)); border-top-width: var(--tb-crop-t); border-right-width: var(--tb-crop-t); cursor: nesw-resize; }
+.tb-simed-crop__h--bl { left: calc(-1 * var(--tb-crop-t)); bottom: calc(-1 * var(--tb-crop-t)); border-bottom-width: var(--tb-crop-t); border-left-width: var(--tb-crop-t); cursor: nesw-resize; }
+.tb-simed-crop__h--br { right: calc(-1 * var(--tb-crop-t)); bottom: calc(-1 * var(--tb-crop-t)); border-bottom-width: var(--tb-crop-t); border-right-width: var(--tb-crop-t); cursor: nwse-resize; }
+.tb-simed-crop__h--t, .tb-simed-crop__h--b { left: 50%; width: var(--wf-size-18); height: var(--tb-crop-t); transform: translateX(-50%); background: var(--ou-fg-default); cursor: ns-resize; }
+.tb-simed-crop__h--t { top: calc(-1 * var(--tb-crop-t)); }
+.tb-simed-crop__h--b { bottom: calc(-1 * var(--tb-crop-t)); }
+.tb-simed-crop__h--l, .tb-simed-crop__h--r { top: 50%; width: var(--tb-crop-t); height: var(--wf-size-18); transform: translateY(-50%); background: var(--ou-fg-default); cursor: ew-resize; }
+.tb-simed-crop__h--l { left: calc(-1 * var(--tb-crop-t)); }
+.tb-simed-crop__h--r { right: calc(-1 * var(--tb-crop-t)); }
