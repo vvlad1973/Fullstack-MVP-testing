@@ -3286,3 +3286,4 @@
 .tb-simed-card__body { justify-content: center; gap: 0; padding: var(--ou-space-1) var(--ou-space-3); }
 .tb-simed-card__body .tb-simed-card__title { -webkit-line-clamp: 1; }
 .tb-simed-card__sub { display: flex; align-items: center; gap: var(--ou-space-1); font: var(--ou-text-caption); color: var(--ou-fg-default); white-space: nowrap; overflow: hidden; }
+.tb-simed-card__status svg { width: var(--wf-size-28); height: var(--wf-size-28); display: block; }
