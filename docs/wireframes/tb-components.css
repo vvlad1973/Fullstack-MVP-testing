@@ -3287,3 +3287,15 @@
 .tb-simed-card__body .tb-simed-card__title { -webkit-line-clamp: 1; }
 .tb-simed-card__sub { display: flex; align-items: center; gap: var(--ou-space-1); font: var(--ou-text-caption); color: var(--ou-fg-default); white-space: nowrap; overflow: hidden; }
 .tb-simed-card__status svg { width: var(--wf-size-28); height: var(--wf-size-28); display: block; }
+/* Map links: drafting, dropping, selecting (proposal 2026-10-17). */
+.tb-simed-card { overflow: visible; }
+.tb-simed-card__preview { border-top-left-radius: inherit; border-top-right-radius: inherit; }
+.tb-simed-port { position: absolute; width: var(--wf-size-18); height: var(--wf-size-18); border-radius: 50%; background: var(--ou-bg-elevated); border: calc(var(--wf-border-w) * 3) solid var(--ou-accent-default); transform: translate(-50%, -50%); z-index: 2; cursor: crosshair; }
+.tb-simed-port--t { left: 50%; top: 0; }
+.tb-simed-port--r { left: 100%; top: 50%; }
+.tb-simed-port--b { left: 50%; top: 100%; }
+.tb-simed-port--l { left: 0; top: 50%; }
+.tb-simed-card.is-drop { box-shadow: 0 0 0 calc(var(--wf-border-w) * 4) color-mix(in srgb, var(--ou-accent-default) 45%, transparent); }
+.tb-simed-edge--draft { stroke-dasharray: 10 8; stroke-width: 3; }
+.tb-simed-edge.is-selected { stroke-width: 4; filter: drop-shadow(0 0 calc(var(--wf-border-w) * 3) color-mix(in srgb, var(--ou-accent-default) 55%, transparent)); }
+.tb-simed-edge__end { fill: var(--ou-bg-elevated); stroke: var(--ou-accent-default); stroke-width: 3; cursor: grab; }
