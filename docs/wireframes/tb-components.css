@@ -3149,3 +3149,70 @@
 .ou-tbl.tb-tbl--menus thead th:last-child { border-top-right-radius: var(--ou-radius-l); }
 .ou-tbl.tb-tbl--menus tbody tr:last-child td:first-child { border-bottom-left-radius: var(--ou-radius-l); }
 .ou-tbl.tb-tbl--menus tbody tr:last-child td:last-child { border-bottom-right-radius: var(--ou-radius-l); }
+
+/* ─── Сценарий в ИС: редактор сценария (ПРЕДЛОЖЕНИЕ, эскиз sim-scenario-editor.html) ───
+   Проектные компоненты окна редактора: холст сцены с зонами, полями и номерами,
+   миниатюра сцены в дереве, узлы и рёбра карты, список ключевых действий маршрута,
+   пары перекраски. Готового в ДС нет. При согласовании эскиза переезжают в
+   client/src/styles/tb-components.css без изменений. */
+.tb-simed-canvas { position: relative; width: 100%; aspect-ratio: 16 / 10; background: var(--ou-bg-surface-2); border: var(--wf-border-w) solid var(--ou-border-soft); border-radius: var(--ou-radius-s); overflow: hidden; }
+.tb-simed-canvas > * { position: absolute; box-sizing: border-box; }
+.tb-simed-el { display: block; user-select: none; }
+.tb-simed-el.is-selected { outline: calc(var(--wf-border-w) * 2) solid var(--ou-accent-default); }
+.tb-simed-el.is-hidden-el { opacity: .45; outline: calc(var(--wf-border-w) * 2) dashed var(--ou-fg-muted); }
+.tb-simed-zone { --tb-zc: var(--ou-accent-default); border: calc(var(--wf-border-w) * 2) solid var(--tb-zc); background: color-mix(in srgb, var(--tb-zc) 12%, transparent); border-radius: var(--ou-radius-xs); }
+.tb-simed-zone--alt { border-style: dashed; }
+.tb-simed-zone--detour { --tb-zc: var(--ou-fg-muted); border-style: dashed; }
+.tb-simed-zone--trap { --tb-zc: var(--ou-error-default); }
+.tb-simed-zone--neutral { --tb-zc: var(--ou-fg-subtle); border-style: dotted; background: color-mix(in srgb, var(--tb-zc) 6%, transparent); }
+.tb-simed-zone--free { --tb-zc: var(--ou-info-default); }
+.tb-simed-zone.is-selected { box-shadow: 0 0 0 calc(var(--wf-border-w) * 2) var(--ou-bg-elevated), 0 0 0 calc(var(--wf-border-w) * 4) var(--tb-zc); z-index: 2; }
+.tb-simed-zone.is-error { --tb-zc: var(--ou-error-default); border-style: solid; }
+.tb-simed-zone.is-faded { opacity: .3; }
+.tb-simed-zone__tag { position: absolute; left: calc(-1 * var(--wf-border-w) * 2); bottom: calc(100% + var(--ou-space-1)); white-space: nowrap; }
+.tb-simed-handle { position: absolute; width: var(--ou-space-2); height: var(--ou-space-2); transform: translate(-50%, -50%); background: var(--ou-bg-elevated); border: calc(var(--wf-border-w) * 2) solid var(--ou-accent-default); border-radius: var(--ou-radius-xs); z-index: 3; }
+.tb-simed-num { position: absolute; z-index: 3; top: calc(-1 * var(--ou-space-3)); left: calc(-1 * var(--ou-space-3)); min-width: var(--ou-space-6); height: var(--ou-space-6); padding: 0 var(--ou-space-1); display: inline-flex; align-items: center; justify-content: center; gap: var(--ou-space-1); border-radius: var(--ou-radius-pill); background: var(--ou-accent-default); color: var(--ou-fg-on-accent); font: var(--ou-text-caption); font-weight: 700; box-shadow: var(--ou-shadow-xs); }
+.tb-simed-num--derived { background: var(--ou-bg-elevated); color: var(--ou-accent-default); border: var(--wf-border-w) solid var(--ou-accent-default); font-weight: 600; }
+.tb-simed-num--focus { background: var(--ou-fg-default); color: var(--ou-fg-inverted); }
+.tb-simed-field { border: calc(var(--wf-border-w) * 2) solid var(--ou-success-default); background: color-mix(in srgb, var(--ou-success-default) 10%, transparent); border-radius: var(--ou-radius-xs); }
+.tb-simed-field.is-selected { box-shadow: 0 0 0 calc(var(--wf-border-w) * 2) var(--ou-bg-elevated), 0 0 0 calc(var(--wf-border-w) * 4) var(--ou-success-default); z-index: 2; }
+.tb-simed-group { border: calc(var(--wf-border-w) * 2) dashed var(--ou-info-default); border-radius: var(--ou-radius-s); }
+.tb-simed-group__tag { position: absolute; right: 0; bottom: calc(100% + var(--ou-space-1)); white-space: nowrap; }
+.tb-simed-overlay { left: 0; top: 0; width: 100%; height: 100%; pointer-events: none; overflow: visible; }
+.tb-simed-line { fill: none; stroke: var(--ou-fg-default); stroke-width: 4; }
+.tb-simed-line--draft { stroke: var(--ou-accent-default); stroke-dasharray: 12 8; }
+.tb-simed-poly { fill: color-mix(in srgb, var(--ou-accent-default) 12%, transparent); stroke: var(--ou-accent-default); stroke-width: 4; }
+.tb-simed-crop { border: calc(var(--wf-border-w) * 2) dashed var(--ou-accent-default); box-shadow: 0 0 0 100vmax color-mix(in srgb, var(--ou-fg-default) 45%, transparent); }
+.tb-simed-thumb { flex: none; width: var(--ou-space-7); aspect-ratio: 16 / 10; object-fit: cover; border-radius: var(--ou-radius-xs); border: var(--wf-border-w) solid var(--ou-border-soft); background: var(--ou-bg-surface-2); }
+
+/* Карта: узлы — ou-card, рёбра — SVG под ними; дорожки этапов — колонки. */
+.tb-simed-map { position: relative; flex: none; background: var(--ou-bg-elevated); border: var(--wf-border-w) solid var(--ou-border-soft); border-radius: var(--ou-radius-m); }
+.tb-simed-map__edges { position: absolute; left: 0; top: 0; overflow: visible; }
+.tb-simed-lane { position: absolute; top: 0; bottom: 0; border-right: var(--wf-border-w) dashed var(--ou-border-soft); padding: var(--ou-space-4); }
+.tb-simed-node { position: absolute; width: var(--wf-size-140); padding: var(--ou-space-1); gap: var(--ou-space-1); }
+.tb-simed-node.is-selected { box-shadow: 0 0 0 calc(var(--wf-border-w) * 2) var(--ou-accent-default); }
+.tb-simed-node.is-faded { opacity: .4; }
+.tb-simed-node__img { display: block; width: 100%; aspect-ratio: 16 / 10; object-fit: cover; border-radius: var(--ou-radius-xs); }
+.tb-simed-edge { fill: none; stroke: var(--ou-accent-default); stroke-width: 2; }
+.tb-simed-edge--alt { stroke-dasharray: 6 4; }
+.tb-simed-edge--detour { stroke: var(--ou-fg-subtle); stroke-dasharray: 2 4; }
+.tb-simed-edge--trap { stroke: var(--ou-error-default); }
+.tb-simed-edge.is-hl { stroke-width: 5; }
+.tb-simed-edge.is-faded { opacity: .2; }
+.tb-simed-edge__lbl { font: var(--ou-text-caption); fill: var(--ou-fg-muted); paint-order: stroke; stroke: var(--ou-bg-elevated); stroke-width: 4; }
+.tb-simed-legend { display: inline-block; width: var(--ou-space-6); height: 0; border-top: calc(var(--wf-border-w) * 2) solid var(--ou-accent-default); vertical-align: middle; }
+.tb-simed-legend--alt { border-top-style: dashed; }
+.tb-simed-legend--detour { border-top: calc(var(--wf-border-w) * 2) dotted var(--ou-fg-subtle); }
+.tb-simed-legend--trap { border-top-color: var(--ou-error-default); }
+
+/* Ключевые действия маршрута, сгруппированные по сценам; между ключами — достроенное расчётом. */
+.tb-simed-route { display: flex; flex-direction: column; gap: var(--ou-space-1); }
+.tb-simed-route__scene { font: var(--ou-text-caption); font-weight: 600; color: var(--ou-fg-muted); }
+.tb-simed-route__scene:not(:first-child) { margin-top: var(--ou-space-4); }
+.tb-simed-route__key { display: grid; grid-template-columns: auto auto minmax(0, 1fr) var(--wf-size-160) auto; align-items: center; gap: var(--ou-space-1); padding: var(--ou-space-1) var(--ou-space-1) var(--ou-space-1) var(--ou-space-2); border: var(--wf-border-w) solid var(--ou-border-soft); border-radius: var(--ou-radius-m); background: var(--ou-bg-elevated); }
+.tb-simed-route__key.is-selected { border-color: var(--ou-accent-default); }
+.tb-simed-route__derived { display: flex; align-items: center; gap: var(--ou-space-1); padding: 0 var(--ou-space-2); font: var(--ou-text-body-xs); color: var(--ou-fg-muted); }
+.tb-simed-route__n { min-width: var(--ou-space-5); height: var(--ou-space-5); display: inline-flex; align-items: center; justify-content: center; border-radius: var(--ou-radius-pill); background: var(--ou-accent-default); color: var(--ou-fg-on-accent); font: var(--ou-text-caption); font-weight: 700; }
+
+/* Пара перекраски «было → стало». */
+.tb-simed-recolor { display: grid; grid-template-columns: auto auto auto minmax(0, 1fr) auto; align-items: center; gap: var(--ou-space-1); }
