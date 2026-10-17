@@ -3189,7 +3189,7 @@
 .tb-simed-map { position: relative; flex: none; background: var(--ou-bg-elevated); border: var(--wf-border-w) solid var(--ou-border-soft); border-radius: var(--ou-radius-m); }
 .tb-simed-map__edges { position: absolute; left: 0; top: 0; overflow: visible; }
 .tb-simed-lane { position: absolute; top: 0; bottom: 0; border-right: var(--wf-border-w) dashed var(--ou-border-soft); padding: var(--ou-space-4); }
-.tb-simed-node { position: absolute; width: var(--wf-size-140); padding: var(--ou-space-1); gap: var(--ou-space-1); }
+.tb-simed-node { position: absolute; width: var(--wf-size-120); padding: var(--ou-space-1); gap: var(--ou-space-1); }
 .tb-simed-node.is-selected { box-shadow: 0 0 0 calc(var(--wf-border-w) * 2) var(--ou-accent-default); }
 .tb-simed-node.is-faded { opacity: .4; }
 .tb-simed-node__img { display: block; width: 100%; aspect-ratio: 16 / 10; object-fit: cover; border-radius: var(--ou-radius-xs); }
@@ -3208,9 +3208,10 @@
 /* Ключевые действия маршрута, сгруппированные по сценам; между ключами — достроенное расчётом. */
 .tb-simed-route { display: flex; flex-direction: column; gap: var(--ou-space-1); }
 .tb-simed-route__scene { font: var(--ou-text-caption); font-weight: 600; color: var(--ou-fg-muted); }
-.tb-simed-route__scene:not(:first-child) { margin-top: var(--ou-space-4); }
+.tb-simed-route__scene:not(:first-child) { margin-top: calc(var(--ou-space-4) - var(--ou-space-1)); }
 .tb-simed-route__key { display: grid; grid-template-columns: auto auto minmax(0, 1fr) var(--wf-size-160) auto; align-items: center; gap: var(--ou-space-1); padding: var(--ou-space-1) var(--ou-space-1) var(--ou-space-1) var(--ou-space-2); border: var(--wf-border-w) solid var(--ou-border-soft); border-radius: var(--ou-radius-m); background: var(--ou-bg-elevated); }
 .tb-simed-route__key.is-selected { border-color: var(--ou-accent-default); }
+.tb-simed-route__key { --ou-select-min-width: 0; }
 .tb-simed-route__derived { display: flex; align-items: center; gap: var(--ou-space-1); padding: 0 var(--ou-space-2); font: var(--ou-text-body-xs); color: var(--ou-fg-muted); }
 .tb-simed-route__n { min-width: var(--ou-space-5); height: var(--ou-space-5); display: inline-flex; align-items: center; justify-content: center; border-radius: var(--ou-radius-pill); background: var(--ou-accent-default); color: var(--ou-fg-on-accent); font: var(--ou-text-caption); font-weight: 700; }
 
