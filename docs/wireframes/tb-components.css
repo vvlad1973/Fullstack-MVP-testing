@@ -3278,3 +3278,11 @@
 /* The fitted map stays above the legend and the minimap. */
 .wf-simed__view--map > .tb-simed-mapfit--overlays { position: absolute; left: 0; top: 0; height: calc(100% - var(--wf-size-130)); }
 .tb-simed-card--plate .tb-simed-card__title { -webkit-line-clamp: 3; overflow-wrap: anywhere; hyphens: auto; }
+/* Map card, revised 2026-10-17: preview 2/3 of the height, status icon in its upper right corner; title, subtitle
+   and one line of details under it; the same card at every zoom. */
+.tb-simed-card__preview { position: relative; flex: 0 0 66.667%; overflow: hidden; border-bottom: var(--wf-border-w) solid var(--ou-border-soft); }
+.tb-simed-card__preview .tb-simed-card__img { height: 100%; border-bottom: 0; }
+.tb-simed-card__status { position: absolute; top: var(--ou-space-2); right: var(--ou-space-2); display: inline-flex; border-radius: var(--ou-radius-pill); background: var(--ou-bg-elevated); box-shadow: var(--ou-shadow-s); }
+.tb-simed-card__body { justify-content: center; gap: 0; padding: var(--ou-space-1) var(--ou-space-3); }
+.tb-simed-card__body .tb-simed-card__title { -webkit-line-clamp: 1; }
+.tb-simed-card__sub { display: flex; align-items: center; gap: var(--ou-space-1); font: var(--ou-text-caption); color: var(--ou-fg-default); white-space: nowrap; overflow: hidden; }
