@@ -3339,3 +3339,5 @@
 .tb-simed-sw__fx { display: flex; align-items: center; gap: var(--ou-space-2); width: 100%; padding-left: var(--ou-space-6); }
 .tb-simed-sw__fx > .ou-text { flex: 1; min-width: 0; }
 .tb-simed-sw__case > .ou-btn { margin-left: var(--ou-space-5); }
+.tb-simed-sw__empty { border-style: dashed; color: var(--ou-fg-muted); }
+.tb-simed-sw__fx.is-editing { background: var(--ou-bg-hover); border-radius: var(--ou-radius-s); }
