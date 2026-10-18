@@ -47,14 +47,14 @@ export function header(o = {}) {
     .map(([l, go]) => `<button type="button" class="ou-btn ou-btn--${menu === l ? 'secondary' : 'ghost'} ou-btn--s"${go ? ` onclick="showState(null,'${go}')"` : ''}><span>${l}</span></button>`).join('');
   const vsep = '<span class="ou-separator ou-separator--vertical" role="separator"></span>';
   const group = (h) => `<div class="ou-iconbtn-group">${h}</div>`;
-  const modeBtns = group(`${ibtn('square-mouse-pointer', 'Сцена', { s: 'm', active: mode !== 'map' && mode !== 'gallery', go: 'scene' })}${ibtn('waypoints', 'Карта', { s: 'm', active: mode === 'map', go: 'map' })}${ibtn('layout-grid', 'Галерея изображений (Ctrl+Shift+G)', { s: 'm', active: mode === 'gallery', go: 'library' })}`);
+  const modeBtns = group(`${ibtn('square-mouse-pointer', 'Сцена (Alt+1)', { s: 'm', active: mode !== 'map' && mode !== 'gallery', go: 'scene' })}${ibtn('waypoints', 'Карта (Alt+2)', { s: 'm', active: mode === 'map', go: 'map' })}${ibtn('layout-grid', 'Галерея изображений (Alt+3)', { s: 'm', active: mode === 'gallery', go: 'library' })}`);
   return `<header class="wf-simed__bar">
   <div class="wf-simed__title">
     ${row(`<h1 class="ou-text ou-text--heading-s">Регистрация входящего письма</h1>${txt(sub, 'body-s tone-muted truncate')}`)}
     <nav class="tb-simed-menubar" aria-label="Меню редактора">${menus}</nav>
   </div>
   ${saveBtn}
-  ${ibtn('x', 'Закрыть редактор', { s: 'm', go: save === 'dirty' ? 'save-close' : undefined })}
+  ${ibtn('x', 'Закрыть', { s: 'm', go: save === 'dirty' ? 'save-close' : undefined })}
 </header>
 <!--wf-status:${encodeURIComponent(status)}-->
 <div class="tb-simed-toolbar" role="toolbar" aria-label="Панель инструментов">
@@ -174,6 +174,8 @@ function sceneKids(id, sel, o) {
  * @param {Record<string, string>} [o.owners] zone id → id of the element that holds it
  * @param {boolean} [o.folded] directory folded into one scene by a group (R2)
  * @param {{id: string, before: string}} [o.drag] a scene being dragged and the scene it will land in front of
+ * @param {{kind: 'scene'|'stage', before: string}} [o.place] «Вставка» picks the place of a new scene or stage: the
+ *   insertion line stands in front of `before` (a scene or a stage id), branches that cannot take the object are dimmed
  * @returns {string}
  */
 export function tree(o = {}) {
@@ -196,6 +198,10 @@ export function tree(o = {}) {
   // The ghost of the dragged row rides on the line, only the thumbnail, over the thumbnails column, so it hides no row name; the stage
   // that receives the scene is highlighted.
   const dropline = o.drag ? `<li class="tb-simed-dropline" role="presentation" aria-hidden="true"><span class="tb-simed-dragghost" title="${SCENE_TITLE[o.drag.id]}"><img class="tb-simed-thumb" src="${IMG(S[o.drag.id].elements[0].media)}" alt="" /></span></li>` : '';
+  // Picking a place for «Вставка» (owner, 2026-10-18): the same line as a drop, without a ghost — nothing is carried yet.
+  const placeline = '<li class="tb-simed-dropline" role="presentation" aria-hidden="true"></li>';
+  const lineBefore = (id) => (o.drag?.before === id ? dropline : '') + (o.place?.kind === 'scene' && o.place.before === id ? placeline : '');
+  const noPlace = o.place ? 'is-noplace' : '';
   const empty = !ids.length;
   const devs = o.devices ?? DEVICES.slice(0, 1);
   const emptyRow = node({ label: '<span class="ou-text ou-text--body-s ou-text--tone-muted">Сцен пока нет</span>' });
@@ -206,7 +212,7 @@ export function tree(o = {}) {
    * @returns {string}
    */
   const stageBody = (list, stageId) => {
-    const scenes = list.length ? list.map((id) => `${o.drag?.before === id ? dropline : ''}${sceneNode(id)}`).join('') : emptyRow;
+    const scenes = list.length ? list.map((id) => `${lineBefore(id)}${sceneNode(id)}`).join('') : emptyRow;
     if (devs.length === 1) return scenes;
     return devs.map((d, i) => node({
       label: d.title, icon: d.icon, meta: i === 0 ? `сцен ${list.length}` : 'сцен 0', open: true,
@@ -218,27 +224,30 @@ export function tree(o = {}) {
   if (o.stages) {
     stageNodes = STAGES.map((st) => {
       const list = st.scenes.filter((id) => ids.includes(id));
-      return node({ label: st.title, icon: 'layers', meta: `сцен ${list.length}`, open: !(o.collapsed ?? []).includes(st.id), sel: sel.kind === 'stage' && sel.id === st.id, kids: stageBody(list, st.id), cls: o.drag && list.includes(o.drag.before) ? 'is-droptarget' : '' });
+      const stageLine = o.place?.kind === 'stage' && o.place.before === st.id ? placeline : '';
+      return stageLine + node({ label: st.title, icon: 'layers', meta: `сцен ${list.length}`, open: !(o.collapsed ?? []).includes(st.id), sel: sel.kind === 'stage' && sel.id === st.id, kids: stageBody(list, st.id), cls: o.drag && list.includes(o.drag.before) ? 'is-droptarget' : '' });
     }).join('');
   } else {
     stageNodes = stageBody(ids, 'all');
   }
   const fieldKids = empty ? '' : SC.fields.map((f) => node({ label: f.title, icon: fieldIcon(f.id), sel: sel.kind === 'field-def' && sel.id === f.id })).join('');
-  const fields = node({ label: 'Поля', icon: 'text-cursor-input', meta: String(empty ? 0 : SC.fields.length), open: sel.kind === 'field-def', kids: fieldKids });
-  const menus = o.menus ? node({ label: 'Меню', icon: 'square-menu', meta: '3', open: true, sel: sel.kind === 'menus', kids: o.menus }) : '';
+  const fields = node({ label: 'Поля', icon: 'text-cursor-input', meta: String(empty ? 0 : SC.fields.length), open: sel.kind === 'field-def', kids: fieldKids, cls: noPlace });
+  const menus = o.menus ? node({ label: 'Меню', icon: 'square-menu', meta: '3', open: true, sel: sel.kind === 'menus', kids: o.menus, cls: noPlace }) : '';
   const checkKids = empty ? '' : SC.goal.checks.map((c) => node({ label: FT[c.field], icon: 'circle-check', meta: `${c.critical ? 'критичная · ' : ''}вес ${c.weight}`, sel: sel.kind === 'check' && sel.id === c.field })).join('');
-  const goal = o.research ? '' : node({ label: 'Цель', icon: 'target', meta: `проверок ${empty ? 0 : SC.goal.checks.length}`, open: sel.kind === 'check', kids: checkKids });
+  const goal = o.research ? '' : node({ label: 'Цель', icon: 'target', meta: `проверок ${empty ? 0 : SC.goal.checks.length}`, open: sel.kind === 'check', kids: checkKids, cls: noPlace });
   // «Вид информационной системы» (decision 48): the look inside the frame and the scenario's fonts, one node of the common part.
-  const look = node({ label: 'Вид информационной системы', icon: 'palette', meta: empty ? '' : 'Golos Text', sel: sel.kind === 'look', go: sel.kind === 'look' ? undefined : 'look' });
+  const look = node({ label: 'Вид информационной системы', icon: 'palette', meta: empty ? '' : 'Golos Text', sel: sel.kind === 'look', go: sel.kind === 'look' || o.place ? undefined : 'look', cls: noPlace });
   const deviceKids = devs.map((d) => node({ label: d.title, icon: d.icon, meta: d.size, sel: sel.kind === 'device' && sel.id === d.id })).join('');
-  const devices = node({ label: 'Устройства', icon: 'monitor-smartphone', meta: String(devs.length), open: sel.kind === 'device' || sel.kind === 'devices' || devs.length > 1, sel: sel.kind === 'devices', kids: deviceKids });
+  const devices = node({ label: 'Устройства', icon: 'monitor-smartphone', meta: String(devs.length), open: sel.kind === 'device' || sel.kind === 'devices' || devs.length > 1, sel: sel.kind === 'devices', kids: deviceKids, cls: noPlace });
   // A route carries its map colour into the tree (owner, 2026-10-18).
   const routeNodes = ROUTES.map((r) => node({ label: r.title, icon: 'route', iconColor: r.color, meta: `оценка ${r.rating}`, sel: sel.kind === 'route' && sel.id === r.id })).join('');
   const routesOpen = sel.kind === 'route' || sel.kind === 'routes';
   const routeKids = devs.length === 1 ? routeNodes : devs.map((d, i) => node({ label: d.title, icon: d.icon, meta: i === 0 ? '3' : '0', open: i === 0 && routesOpen, kids: i === 0 ? routeNodes : '' })).join('');
-  const routes = (o.routes ?? !!o.focus) && !empty ? node({ label: 'Маршруты', icon: 'route', meta: String(ROUTES.length), open: routesOpen, sel: sel.kind === 'routes', kids: routeKids }) : '';
+  const routes = (o.routes ?? !!o.focus) && !empty ? node({ label: 'Маршруты', icon: 'route', meta: String(ROUTES.length), open: routesOpen, sel: sel.kind === 'routes', kids: routeKids, cls: noPlace }) : '';
   const root = node({ label: 'Регистрация входящего письма', icon: 'clipboard-list', open: true, sel: sel.kind === 'scenario', kids: `${fields}${menus}${goal}${look}${devices}${routes}${stageNodes}` });
-  return `<ul class="ou-tree ou-tree--guides ou-tree--compact" role="tree" aria-label="Структура сценария">${root}</ul>`;
+  // While the tree waits for a place, row actions are hidden: «+» and «…» would start another action (owner, 2026-10-19).
+  const rows = o.place ? root.replace(/<button type="button" class="ou-iconbtn[^"]*" aria-label="(Добавить|Действия)"[^>]*>[\s\S]*?<\/button>/g, '') : root;
+  return `<ul class="ou-tree ou-tree--guides ou-tree--compact" role="tree" aria-label="Структура сценария">${rows}</ul>`;
 }
 
 /** Devices of the illustrative scenario, in priority order. */
@@ -270,7 +279,7 @@ export function left(inner, tab = 'scenes', actions = true, o = {}) {
   // No «+ Сцена» above the tree (decision 21): the «+» of the row that holds scenes (scenario, stage or device) adds one.
   const act = '';
   const open = !!o.images;
-  const imgHead = `<div class="tb-simed-pane__head">${ibtn(open ? 'chevron-down' : 'chevron-right', open ? 'Свернуть изображения' : 'Развернуть изображения', { s: 'xs', go: open ? 'scene' : 'images-open' })}${txt('Изображения', 'body-s w-semibold')}<span class="ou-tree__meta">${o.imagesCount ?? Object.keys(MEDIA).length}</span>${grow}${open ? `${ibtn('folder-plus', 'Новая папка', { s: 'xs' })}${ibtn('folder-sync', 'Связать с папкой…', { s: 'xs', go: 'library-folder' })}` : ''}${ibtn('upload', 'Загрузить изображения', { s: 'xs', go: 'upload' })}${ibtn('layout-grid', 'Открыть галерею (Ctrl+Shift+G)', { s: 'xs', go: 'library' })}</div>`;
+  const imgHead = `<div class="tb-simed-pane__head">${ibtn(open ? 'chevron-down' : 'chevron-right', open ? 'Свернуть изображения' : 'Развернуть изображения', { s: 'xs', go: open ? 'scene' : 'images-open' })}${txt('Изображения', 'body-s w-semibold')}<span class="ou-tree__meta">${o.imagesCount ?? Object.keys(MEDIA).length}</span>${grow}${open ? `${ibtn('folder-plus', 'Новая папка', { s: 'xs' })}${ibtn('folder-sync', 'Связать с папкой…', { s: 'xs', go: 'library-folder' })}` : ''}${ibtn('upload', 'Загрузить изображения', { s: 'xs', go: 'upload' })}${ibtn('layout-grid', 'Открыть галерею (Alt+3)', { s: 'xs', go: 'library' })}</div>`;
   const images = `<section class="tb-simed-pane tb-simed-pane--images${open ? ' is-open' : ''}${o.topCollapsed ? ' is-full' : ''}" aria-label="Изображения">${open && !o.topCollapsed ? '<div class="tb-simed-splitter tb-simed-splitter--top" role="separator" aria-orientation="horizontal" aria-label="Высота панели изображений" tabindex="0"></div>' : ''}${imgHead}${open ? `<div class="tb-simed-pane__body">${o.images}</div>` : ''}</section>`;
   const scenario = o.topCollapsed ? topCollapsed : `<section class="tb-simed-pane" aria-label="Сценарий">${top}<div class="tb-simed-pane__body">${act}${inner}</div></section>`;
   return `<aside class="wf-simed__left wf-simed__left--panes">${scenario}${images}</aside>`;

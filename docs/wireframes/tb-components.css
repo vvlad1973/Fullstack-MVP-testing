@@ -3464,7 +3464,8 @@
 .tb-simed-dropzone__label { display: inline-flex; align-items: center; gap: var(--ou-space-2); padding: var(--ou-space-2) var(--ou-space-4); border-radius: var(--ou-radius-s); background: var(--ou-bg-elevated); box-shadow: var(--ou-shadow-xs); font: var(--ou-text-body-m); color: var(--ou-accent-default); }
 .tb-simed-pane.is-collapsed { flex: none; }
 .tb-simed-pane--images.is-full { flex: 1 1 0; height: auto; }
-.ou-tree__node.is-droptarget > .ou-tree__row { background: color-mix(in srgb, var(--ou-accent-default) 10%, transparent); box-shadow: inset 0 0 0 var(--wf-border-w) var(--ou-accent-default); border-radius: var(--ou-radius-s); }
+/* The drop target is the whole stage zone — its row and every scene under it (owner, 2026-10-18). */
+.ou-tree__node.is-droptarget { background: color-mix(in srgb, var(--ou-accent-default) 10%, transparent); box-shadow: inset 0 0 0 var(--wf-border-w) var(--ou-accent-default); border-radius: var(--ou-radius-s); }
 .tb-simed-dragghost { padding: 2px; gap: 0; }
 .tb-simed-dragghost { left: 0; }
 /* Ends of a run on the map (owner, 2026-10-18): a marker next to the scene on a short line. */
@@ -3568,3 +3569,7 @@
 .tb-simed-loupe { position: absolute; z-index: 4; border: calc(var(--wf-border-w) * 2) solid var(--ou-bg-elevated); border-radius: 50%; box-shadow: var(--ou-shadow-md); background-repeat: no-repeat; image-rendering: pixelated; }
 .tb-simed-loupe__cross { position: absolute; left: 50%; top: 50%; width: var(--ou-space-3); height: var(--ou-space-3); transform: translate(-50%, -50%); border: var(--wf-border-w) solid var(--ou-fg-default); box-shadow: 0 0 0 var(--wf-border-w) var(--ou-bg-elevated); }
 .tb-simed-loupe__hex { position: absolute; z-index: 4; }
+/* «Вставка» picks the place of a new scene or stage in the tree: a hint above it, branches that cannot take the object dimmed. */
+.ou-tree__node.is-noplace .ou-tree__row { opacity: .4; cursor: not-allowed; }
+.tb-simed-placehint { display: flex; align-items: center; gap: var(--ou-space-2); margin-bottom: var(--ou-space-2); padding: var(--ou-space-2) var(--ou-space-3); border-radius: var(--ou-radius-s); background: var(--ou-accent-soft); color: var(--ou-fg-default); }
+.tb-simed-placehint > svg { flex: none; color: var(--ou-accent-default); }
