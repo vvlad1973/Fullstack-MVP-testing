@@ -15,6 +15,7 @@ import { galleryTiles, galleryImagePanel, galleryPreview, imagesPane, uploadRepo
 import { scenarioPanel, fieldDefPanel, goalCheckPanel, stagePanel } from './inspector.mjs';
 import { deviceProps, devicesPanel, stageDevicePanel } from './devices.mjs';
 import { DEVICES } from './shell.mjs';
+import { lookOverlay, pipetteOverlay, lookPanel } from './look.mjs';
 import { header, tree, left, dock, state, tools, caption, endTags, STAGES, zoomCtl, phead, node } from './shell.mjs';
 import {
   scenePanel, zonePanel, elementPanel, fieldPanel, keyPanel, variantPanel, routePanel, routesPanel, orderPanel, groupPanel,
@@ -207,13 +208,16 @@ const problems = (rows) => grid(['', 'Что не так', 'Где'], rows, { co
 const CHECKS = problems([
   [ERR_I, 'У зоны «Сохранить» нет реакций', btn('Карточка документа › Сохранить', { v: 'ghost', s: 's' })],
   [ERR_I, 'У ошибочного пути «Отмена» нет названия ошибки', btn('Карточка документа › Отмена', { v: 'ghost', s: 's' })],
+  [WARN_I, 'Шрифта «PT Sans» нет в базовом наборе Windows: он есть не у всех участников, поле напишет запасным шрифтом Arial', btn('Карточка документа › рег. номер', { v: 'ghost', s: 's', go: 'look-font-custom' })],
+  [WARN_I, 'Шрифт «Golos Text — полужирный» нигде не используется', btn('Вид информационной системы › Шрифты', { v: 'ghost', s: 's', go: 'look-fonts' })],
   [WARN_I, 'Размер exec-list.png не совпадает с описанием: 960 × 300 вместо 960 × 288', btn('Изображения › exec-list.png', { v: 'ghost', s: 's' })],
   [WARN_I, 'Изображение old-list.png нигде не используется', btn('Изображения › old-list.png', { v: 'ghost', s: 's' })],
 ]);
-const WARN_ONLY = problems([
+const WARN_ROWS = [
   [WARN_I, 'Размер exec-list.png не совпадает с описанием: 960 × 300 вместо 960 × 288', btn('Изображения › exec-list.png', { v: 'ghost', s: 's' })],
   [WARN_I, 'Изображение old-list.png нигде не используется', btn('Изображения › old-list.png', { v: 'ghost', s: 's' })],
-]);
+];
+const WARN_ONLY = problems(WARN_ROWS);
 
 /* ───────────────────────── States ───────────────────────── */
 const FOCUS_ORDER = ['form-corr', 'field:num', 'field:topic', 'form-exec', 'form-exec-arrow', 'field:delivery', 'field:urgent', 'form-save-close', 'form-save', 'form-cancel'];
@@ -401,6 +405,25 @@ add('field', 'Р1', 'поле на сцене', state({
   right: fieldPanel('form', 'num'),
 }));
 
+// The placement takes its text, frame and background from «Вид информационной системы» (decision 48): inherited values read «как в
+// сценарии», an own value has «Вернуть как в сценарии».
+add('look-font-pick', 'Р1', 'поле на сцене: список шрифтов', state({
+  id: 'look-font-pick', left: left(tree({ sel: { scene: 'form', kind: 'field', id: 'num' } })),
+  center: sceneCenter('form', { selField: 'num', fields: true, faded: new Set(S.form.zones.map((z) => z.id)) }, { tool: 4, fields: true }),
+  right: fieldPanel('form', 'num', { fontOpen: true }),
+}));
+// A font outside the Windows base set is typed into the search and taken as is (decision 54); the checks then warn.
+add('look-font-custom', 'Р1', 'поле на сцене: шрифт не из списка', state({
+  id: 'look-font-custom', left: left(tree({ sel: { scene: 'form', kind: 'field', id: 'num' } })),
+  center: sceneCenter('form', { selField: 'num', fields: true, faded: new Set(S.form.zones.map((z) => z.id)) }, { tool: 4, fields: true }),
+  right: fieldPanel('form', 'num', { fontOpen: true, fontQuery: 'PT Sans' }),
+}));
+add('field-inherit', 'Р1', 'поле на сцене: рамка и фон', state({
+  id: 'field-inherit', left: left(tree({ sel: { scene: 'form', kind: 'field', id: 'num' } })),
+  center: sceneCenter('form', { selField: 'num', fields: true, faded: new Set(S.form.zones.map((z) => z.id)) }, { tool: 4, fields: true }),
+  right: fieldPanel('form', 'num', { look: 'frame' }),
+}));
+
 // The frame just drawn where «рег. номер» stands on other scenes; the menu asks which field it is.
 const PICK = { x: 422, y: 348, w: 480, h: 72 };
 const pickItem = (title, meta, o = {}) => `<button type="button" class="ou-menu__item" role="menuitem"${o.dis ? ' disabled aria-disabled="true"' : ''}>${o.icon ? `<span class="ou-menu__item-ico">${ic(o.icon, 16)}</span>` : ''}<span class="ou-menu__item-text"><span class="ou-menu__item-title">${title}</span></span>${meta ? `<span class="ou-menu__item-meta">${meta}</span>` : ''}</button>`;
@@ -456,6 +479,26 @@ add('scenario-settings', 'Р1', 'сценарий: настройки', state({
 add('scenario-settings-research', 'Р2', 'сценарий: настройки исследовательского', state({
   id: 'scenario-settings-research', left: left(tree({ sel: { kind: 'scenario' }, research: true })),
   center: sceneCenter('home'), right: scenarioPanel({ open: 'all', research: true }),
+}));
+// «Вид информационной системы» (decisions 48-49, 2026-10-18): the look of everything inside the frame is the scenario's, set at its root;
+// the canvas shows the form's text fields drawn in that look. Outside the frame the test's design template rules.
+const LOOK_CENTER = (extra = '', cap = '') => sceneCenter('form', { zones: false, extra: lookOverlay() + extra }, {}, cap);
+add('look', 'Р1', 'вид информационной системы', state({
+  id: 'look', left: left(tree({ sel: { kind: 'look' } })),
+  center: LOOK_CENTER(), right: lookPanel(),
+}));
+// The pipette of «Цвет текста»: the cursor on a stroke of the date «06.10.2026», the loupe shows the pixels under it.
+add('look-pick', 'Р1', 'вид информационной системы: цвет пипеткой', state({
+  id: 'look-pick', left: left(tree({ sel: { kind: 'look' } })),
+  center: LOOK_CENTER(pipetteOverlay('form', 446, 494, '#111827'), txt('Клик — взять цвет · Esc — отмена', 'body-s tone-muted')),
+  right: lookPanel({ picking: 'Цвет текста' }),
+}));
+// Fonts of the scenario after an upload: two faces loaded, two files refused; the semibold face is used nowhere yet —
+// the checks warn about it (state «checks»).
+add('look-fonts', 'Р1', 'вид информационной системы: шрифты', state({
+  id: 'look-fonts', head: header({ warn: 3 }), left: left(tree({ sel: { kind: 'look' } })),
+  center: LOOK_CENTER(), right: lookPanel({ open: 'fonts', rejected: true }),
+  dock: dock({ err: 0, warn: 3 }),
 }));
 add('device', 'Р1', 'устройство', state({
   id: 'device', left: left(tree({ sel: { kind: 'device', id: 'wuxga' } })),
@@ -535,11 +578,11 @@ add('tree-menu', 'Р1', 'меню строки дерева', state({
   overlay: `<div class="ou-menu ou-menu--sm" role="menu" aria-label="Действия со сценой" style="position:fixed;left:288px;top:calc(var(--wf-nav-offset) + 477px);z-index:50"><button type="button" class="ou-menu__item" role="menuitem"><span class="ou-menu__item-ico">${ic('plus', 16)}</span><span class="ou-menu__item-text"><span class="ou-menu__item-title">Добавить сцену</span></span><span class="ou-menu__item-meta"></span></button><button type="button" class="ou-menu__item" role="menuitem"><span class="ou-menu__item-ico">${ic('copy-plus', 16)}</span><span class="ou-menu__item-text"><span class="ou-menu__item-title">Дублировать</span></span><span class="ou-menu__item-meta">Ctrl+D</span></button><button type="button" class="ou-menu__item" role="menuitem"><span class="ou-menu__item-ico">${ic('copy', 16)}</span><span class="ou-menu__item-text"><span class="ou-menu__item-title">Копировать</span></span><span class="ou-menu__item-meta">Ctrl+C</span></button><button type="button" class="ou-menu__item" role="menuitem"><span class="ou-menu__item-ico">${ic('clipboard-paste', 16)}</span><span class="ou-menu__item-text"><span class="ou-menu__item-title">Вставить</span></span><span class="ou-menu__item-meta">Ctrl+V</span></button><button type="button" class="ou-menu__item" role="menuitem"><span class="ou-menu__item-ico">${ic('pencil', 16)}</span><span class="ou-menu__item-text"><span class="ou-menu__item-title">Переименовать</span></span><span class="ou-menu__item-meta">F2</span></button><div class="ou-menu__divider"></div><button type="button" class="ou-menu__item" role="menuitem"><span class="ou-menu__item-ico">${ic('circle-play', 16)}</span><span class="ou-menu__item-text"><span class="ou-menu__item-title">Сделать стартовой</span></span></button><div class="ou-menu__divider"></div><button type="button" class="ou-menu__item ou-menu__item--danger" role="menuitem"><span class="ou-menu__item-ico">${ic('trash-2', 16)}</span><span class="ou-menu__item-text"><span class="ou-menu__item-title">Удалить</span></span><span class="ou-menu__item-meta">Delete</span></button></div>`,
 }));
 add('checks', 'Р1', 'проверки: ошибки', state({
-  id: 'checks', head: header({ err: 2, warn: 2 }),
+  id: 'checks', head: header({ err: 2, warn: 4 }),
   left: left(tree({ sel: { scene: 'form', kind: 'zone', id: 'form-save' } })),
   center: sceneCenter('form', { selZone: 'form-save', errZone: 'form-save', fields: true }, { fields: true }),
   right: zonePanel('form', 'form-save', { over: { effects: [] }, errMsg: 'Зоне действия нужна хотя бы одна реакция' }),
-  dock: dock({ open: true, err: 2, warn: 2, list: CHECKS }),
+  dock: dock({ open: true, err: 2, warn: 4, list: CHECKS }),
 }));
 
 add('checks-clean', 'Р1', 'проверки: проблем нет', state({
@@ -1159,6 +1202,7 @@ const NOTES = [
   ['Тестовый прогон', 'Р1, Р2', 'mountPlayer, SimResult', 'Протокол выгружается в Excel значком над ним (в ходе прогона и после): лист «Протокол» — событие за строкой, лист «Итог» — исход, время, стоимость, оси; файл собирает сервер библиотекой exceljs, как прочие выгрузки. Так же называется в ящике вопроса (вместо «Сыграть»). Настоящий плеер поверх редактора (вид — approved sim-scenario-learner). При нескольких устройствах — выбор устройства перед запуском. Протокол: действие, роль, способ, цена. Балла нет; оси с Р2.'],
   ['Конфликт 409', 'Р1', 'черновик вопроса', '«Скачать мою версию» выгружает .scenario.zip из памяти окна; «Загрузить его версию» берёт черновик с сервера.'],
   ['Правки не дошли', 'Р1', 'localStorage', 'Копия правок, не дошедших до сервера; при следующем входе — «Отправить» или «Отбросить».'],
+  ['Вид информационной системы', 'Р1', 'look: текст поля, рамка и фон, курсор, выделение, рамка фокуса; fonts[{ id, family, weight, style, file }]', 'Вид всего, что внутри кадра и изображает информационную систему; вне кадра — шаблон теста (решение 48). Умолчание ядра → look сценария → свойства места поля и зоны; у места поля значение из сценария подписано «как в сценарии», своё сбрасывается «Вернуть как в сценарии». Цвет — пипеткой со сцены: лупа у указателя, клик берёт цвет, Esc отменяет. Шрифты — файлы WOFF2, WOFF, TTF, OTF до 1 МБ, все до 4 МБ; формат проверяется по содержимому; неиспользуемый — предупреждение проверок (решение 49).'],
   ['Маршрут и вехи', 'Р2, Р3', 'variant.routes[]: rating, milestones[{ id, on: event, when?, via? }], links[{ from, to, fail? }]', 'Маршрут — слой карты своего цвета (категориальные токены DS), слои включаются в легенде. В дереве «Структура» у маршрута значок его цвета; выделен маршрут — центр показывает карту только с ним, выделен узел «Маршруты» — со всеми; остальные слои можно включить в легенде. На карте сцен маршрут входит в сцену у пустого кружка и выходит у закрашенного; на сцене — счётчик его вех, двойной клик открывает сцену (второй уровень, крошки «Карта › сцена»). Внутри сцены веха — флажок цвета маршрута на зоне или поле; вход и выход сцены — тоже вехи, кружки за границами кадра сцены: вход слева, выход справа. Стрелки — порядок: из вехи без стрелок дальше может идти любая веха; стрелка — следующая веха задана; несколько стрелок — любая из них («или»); стрелка из входа — какая веха обязана быть первой; стрелка к выходу — после этой вехи сцена заканчивается. Флажки и стрелки разных маршрутов не накладываются — у каждого маршрута своё место у цели. Веха засчитана по условию: у поля по умолчанию «Значение верное» по правилам поля, у вехи можно переопределить («Любое значение», «Совпадает с правилом»); у зоны — действие выполнено, можно добавить условие. Стрелка — обязательная последовательность, её нарушение — провал (если прогон не подходит ни под один другой маршрут); у стрелки — название ошибки и сообщение участнику. Выделенная стрелка вех выглядит как выделенная связь карты сцен: толще, со свечением и с маркерами на концах — их перетаскивают на другую веху, вход или выход, чтобы перебазировать связь; Delete удаляет её. У маршрута могут быть свои ловушки в сцене: внутри сцены это веха со значком провала цвета маршрута и расшифровкой условия рядом («Сохранить, если „Исполнитель“ пуст»); в её ящике — условия провала (тот же редактор условий, что у реакций), название ошибки, сообщение. На карте сцен стрелка к значку провала такого маршрута — в его цвете и видна, пока включён его слой; провал самой сцены (реакция) — красный и виден всегда.'],
 
   ['Проверка цели', 'Р1', 'goal.checks[]: { field, check } | { done: { scene, action? } }', 'Три вида: значение поля (правила PRD-57), действие выполнено (зона или сочетание задействованы хотя бы раз), экран пройден. Критичная и вес — у всех трёх.'],
@@ -1195,6 +1239,7 @@ const MAPPING = [
   ['Шапка, колонки, нижняя панель', 'Stack / Grid + модульный CSS фичи', '--ou-space-4, --ou-space-6', 'wf-simed* — каркас эскиза'],
   ['Режимы, инструменты, роли', 'SegmentedControl (ou-seg)', '', ''],
   ['Дерево', 'Tree (ou-tree, is-selected на узле)', '', 'Миниатюра — tb-simed-thumb'],
+  ['Цвет вида информационной системы, шрифты, список шрифтов', 'ColorPicker (ou-color-trigger) + IconButton «пипетка»; FileItem (ou-file), FileUploader (ou-uploader); Select (ou-select__menu, ou-select__optgroup)', '', 'Поле информационной системы на холсте — tb-simed-lookfield, значения сценария custom properties; лупа — tb-simed-loupe'],
   ['Свойства', 'Accordion (ou-acc), FormField, Input, Select, Switch, Textarea', '', ''],
   ['Холст, зоны, поля, номера', 'tb-simed-canvas, tb-simed-zone, tb-simed-field, tb-simed-num', '--ou-accent-default, --ou-error-default', 'Предложение в tb-components.css'],
   ['Карта', 'Card (ou-card) + tb-simed-map, tb-simed-node, tb-simed-edge', '', 'Предложение в tb-components.css'],
@@ -1222,7 +1267,7 @@ const SECTIONS = [
   ['Поля', ['field-def', 'field-def-choice', 'field-def-check', 'field', 'field-choice', 'field-check', 'field-list', 'field-pick']],
   ['Реакции', ['reactions-add', 'zone-cond', 'reactions-kinds', 'reactions-add-case', 'reactions-edit-fx', 'reactions', 'field-commit', 'reactions-choice', 'reactions-hover', 'end-finish', 'end', 'end-cond']],
   ['Клавиатура', ['key', 'focus-order', 'menu-bar', 'group', 'menu-pick', 'cost']],
-  ['Сценарий и цель', ['scenario', 'scenario-settings', 'scenario-settings-research', 'goal-check', 'research', 'research-zone', 'stage']],
+  ['Сценарий и цель', ['scenario', 'scenario-settings', 'scenario-settings-research', 'goal-check', 'research', 'research-zone', 'stage', 'look', 'look-pick', 'look-fonts', 'look-font-pick', 'look-font-custom', 'field-inherit']],
   ['Устройства', ['device', 'variant', 'devices', 'devices-two', 'scene-mirror', 'paste-recalc', 'paste-clear']],
   ['Маршруты и карта', ['routes', 'route-new', 'route-edit', 'route-pick', 'map', 'map-select', 'map-link-sel', 'map-link', 'map-link-menu', 'map-opt', 'map-zoom', 'map-routes', 'map-routes-off', 'scene-ms', 'scene-ms-place', 'scene-ms-draw', 'scene-ms-enter', 'scene-ms-link', 'scene-ms-fail']],
   ['Прогон', ['run-device', 'run', 'run-done', 'run-axes', 'run-research']],
@@ -1283,11 +1328,15 @@ const html = `<!doctype html>
   <link rel="stylesheet" href="/docs/wireframes/prd7-shared.css?v=4" />
   <script defer src="/docs/wireframes/prd7-shared.js?v=2"></script>
   <link rel="stylesheet" href="/docs/wireframes/ds/wf-utils.css?v=4" />
-  <link rel="stylesheet" href="/docs/wireframes/tb-components.css?v=87" />
+  <link rel="stylesheet" href="/docs/wireframes/tb-components.css?v=89" />
   <style>
     /* ─── Эскизный фрейм ─── */
     body { --wf-nav-offset: var(--wf-size-52); }
     .wf-sprite { display: none; }
+    /* A select drawn open: prd7-shared.js drops is-open on any click, so the state keeps its own class. */
+    .ou-select.wf-open-static .ou-select__menu { display: flex; }
+    .wf-open-static .ou-select__trigger { border-color: var(--ou-accent-default); box-shadow: var(--ou-shadow-focus); }
+    .wf-open-static .ou-select__chev { transform: rotate(180deg); }
     .wf-state { display: none; padding-top: var(--wf-nav-offset); }
     .wf-state.active { display: block; }
     .wf-state > .ou-modal-root { top: var(--wf-nav-offset); }

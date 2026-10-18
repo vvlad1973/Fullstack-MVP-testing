@@ -74,12 +74,14 @@ export function galleryLeft(cur, banner = '') {
 export const VIEWS = [['xl', 'Огромные значки'], ['l', 'Крупные значки'], ['m', 'Обычные значки'], ['s', 'Мелкие значки']];
 
 /**
- * Upload report: one banner for the gallery and for a new scenario (owner, 2026-10-18, decision 50). While files
+ * Upload report: one banner for every upload — the gallery, a new scenario and the scenario's fonts (owner,
+ * 2026-10-18, decision 50). While files
  * load it shows the progress and «Отменить загрузку»; when the upload is over it sums up what was loaded and, for a
  * new scenario, how many scenes were made, and closes with ×. Refused files live only here, each with its reason and
  * «Выбрать другой файл»: they are not images, so the library shows neither tiles nor rows for them.
- * @param {{folder?: string, uploads: {name: string, kb: string, pct?: number, err?: string}[], done?: number, scenes?: number}} o
- *   the open folder (absent — the library root); the files; the number loaded once the upload is over; scenes made
+ * @param {{folder?: string, uploads: {name: string, kb: string, pct?: number, err?: string}[], done?: number, scenes?: number, formats?: string}} o
+ *   the open folder (absent — the library root); the files; the number loaded once the upload is over; scenes made;
+ *   the accepted formats and limits shown when nothing was refused (absent — those of images)
  * @returns {string}
  */
 export function uploadReport(o) {
@@ -94,7 +96,7 @@ export function uploadReport(o) {
   const tone = over ? (refused.length ? 'warning' : 'success') : 'info';
   const icon = over ? (refused.length ? 'triangle-alert' : 'circle-check') : 'upload';
   const tail = over ? `<button type="button" class="ou-banner__close" aria-label="Закрыть отчёт">${ic('x', 16)}</button>` : `<div class="ou-banner__actions">${btn('Отменить загрузку', { v: 'ghost', s: 's' })}</div>`;
-  return `<div class="ou-banner ou-banner--${tone} ou-banner--sm" role="status"><span class="ou-banner__ico">${ic(icon, 16)}</span><div class="ou-banner__body"><div class="ou-banner__title">${title}</div><div class="ou-banner__desc">${list || 'PNG, JPEG или WebP · до 2 МБ и 3840 px по стороне'}</div></div>${tail}</div>`;
+  return `<div class="ou-banner ou-banner--${tone} ou-banner--sm" role="status"><span class="ou-banner__ico">${ic(icon, 16)}</span><div class="ou-banner__body"><div class="ou-banner__title">${title}</div><div class="ou-banner__desc">${list || o.formats || 'PNG, JPEG или WebP · до 2 МБ и 3840 px по стороне'}</div></div>${tail}</div>`;
 }
 
 /**

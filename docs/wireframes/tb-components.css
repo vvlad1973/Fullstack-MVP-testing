@@ -3556,3 +3556,15 @@
 .wf-simed__right .ou-empty { gap: var(--ou-space-4); padding: 0; }
 .wf-simed__right .ou-empty__content { gap: var(--ou-space-1); }
 .wf-simed__right .ou-empty__title, .wf-simed__right .ou-empty__desc { margin: 0; }
+
+/* «Вид ИС» (decision 48): a text field of the information system drawn by the player in the scenario's look. The
+   values are the scenario's data, passed as custom properties in scene pixels; the canvas is the container, so a
+   scene pixel is 100cqw / 1920. */
+.tb-simed-canvas:has(.tb-simed-lookfield, .tb-simed-loupe) { container-type: inline-size; }
+.tb-simed-lookfield { position: absolute; display: flex; align-items: center; box-sizing: border-box; padding-left: calc(var(--look-pad) * 100cqw / 1920); border: calc(var(--look-width) * 100cqw / 1920) solid var(--look-border); border-radius: calc(8 * 100cqw / 1920); background: var(--look-bg); color: var(--look-color); font-family: var(--look-font), var(--look-fallback), sans-serif; font-size: calc(var(--look-size) * 100cqw / 1920); line-height: 1; white-space: nowrap; overflow: hidden; }
+.tb-simed-lookfield__caret { display: inline-block; width: calc(2 * 100cqw / 1920); height: 1.1em; margin-left: calc(2 * 100cqw / 1920); background: var(--look-caret); }
+/* Pipette: the picked pixel and a loupe with the screenshot magnified under it. */
+.tb-simed-pickpoint { position: absolute; z-index: 4; outline: var(--wf-border-w) solid var(--ou-fg-default); outline-offset: var(--wf-border-w); }
+.tb-simed-loupe { position: absolute; z-index: 4; border: calc(var(--wf-border-w) * 2) solid var(--ou-bg-elevated); border-radius: 50%; box-shadow: var(--ou-shadow-md); background-repeat: no-repeat; image-rendering: pixelated; }
+.tb-simed-loupe__cross { position: absolute; left: 50%; top: 50%; width: var(--ou-space-3); height: var(--ou-space-3); transform: translate(-50%, -50%); border: var(--wf-border-w) solid var(--ou-fg-default); box-shadow: 0 0 0 var(--wf-border-w) var(--ou-bg-elevated); }
+.tb-simed-loupe__hex { position: absolute; z-index: 4; }

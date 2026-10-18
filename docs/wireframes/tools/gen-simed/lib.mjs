@@ -318,13 +318,13 @@ export const txt = (t, cls = 'body-s') => `<span class="ou-text ${cls.split(' ')
  * Accordion section.
  * @param {string} title
  * @param {string} body
- * @param {{open?: boolean, sub?: string}} [o]
+ * @param {{open?: boolean, sub?: string, go?: string}} [o] go: wireframe state a click on the header leads to
  * @returns {string}
  */
 export function accItem(title, body, o = {}) {
-  const { open = true, sub } = o;
+  const { open = true, sub, go } = o;
   USED.add('chevron-down');
-  return `<div class="ou-acc__item${open ? ' is-open' : ''}"><button type="button" class="ou-acc__trigger" aria-expanded="${open}"><span class="ou-acc__trigger-text"><span class="ou-acc__title">${title}</span>${sub ? `<span class="ou-acc__subtitle">${sub}</span>` : ''}</span><svg class="ou-acc__chev" width="16" height="16" aria-hidden="true"><use href="#i-chevron-down"/></svg></button><div class="ou-acc__body">${body}</div></div>`;
+  return `<div class="ou-acc__item${open ? ' is-open' : ''}"><button type="button" class="ou-acc__trigger" aria-expanded="${open}"${go ? ` onclick="showState(null,'${go}')"` : ''}><span class="ou-acc__trigger-text"><span class="ou-acc__title">${title}</span>${sub ? `<span class="ou-acc__subtitle">${sub}</span>` : ''}</span><svg class="ou-acc__chev" width="16" height="16" aria-hidden="true"><use href="#i-chevron-down"/></svg></button><div class="ou-acc__body">${body}</div></div>`;
 }
 
 /**

@@ -77,7 +77,7 @@ export function header(o = {}) {
 
 /**
  * Tree node.
- * @param {object} o
+ * @param {object} o go: wireframe state a click on the row leads to
  * @returns {string}
  */
 /**
@@ -92,7 +92,7 @@ export const fieldIcon = (id) => (Object.values(S).some((s) => (s.fields ?? []).
 export function node(o) {
   const { label, meta = '', tags = '', thumb, sel, open, kids, icon, mono } = o;
   const leaf = !kids;
-  return `<li class="ou-tree__node${leaf ? ' is-leaf' : ''}${open ? ' is-open' : ''}${sel ? ' is-selected' : ''}${o.cls ? ` ${o.cls}` : ''}" role="treeitem"><div class="ou-tree__row"><button type="button" class="ou-tree__toggle"${open ? ' aria-expanded="true"' : ''} aria-label="${open ? 'Свернуть' : 'Развернуть'}">${ic('chevron-right', 12)}</button>${thumb ? `<img class="tb-simed-thumb" src="${thumb}" alt="" />` : ''}${icon ? `<span class="ou-tree__ico"${o.iconColor ? ` style="color:${o.iconColor}"` : ''}>${ic(icon, 16)}</span>` : ''}<span class="ou-tree__label" title="${String(label).replace(/<[^>]*>/g, '').replace(/"/g, '&quot;')}">${mono ? `<span class="ou-text ou-text--mono-s">${label}</span>` : label}</span>${sel ? '' : tags}${meta && !sel ? `<span class="ou-tree__meta">${meta}</span>` : ''}${o.trail ?? ''}${sel ? `${(!leaf || o.canAdd) && !o.noAdd ? ibtn('plus', 'Добавить', { s: 'xs' }) : ''}${ibtn('ellipsis', 'Действия', { s: 'xs' })}` : ''}</div>${kids ? `<ul class="ou-tree__children" role="group">${kids}</ul>` : ''}</li>`;
+  return `<li class="ou-tree__node${leaf ? ' is-leaf' : ''}${open ? ' is-open' : ''}${sel ? ' is-selected' : ''}${o.cls ? ` ${o.cls}` : ''}" role="treeitem"><div class="ou-tree__row"${o.go ? ` onclick="showState(null,'${o.go}')"` : ''}><button type="button" class="ou-tree__toggle"${open ? ' aria-expanded="true"' : ''} aria-label="${open ? 'Свернуть' : 'Развернуть'}">${ic('chevron-right', 12)}</button>${thumb ? `<img class="tb-simed-thumb" src="${thumb}" alt="" />` : ''}${icon ? `<span class="ou-tree__ico"${o.iconColor ? ` style="color:${o.iconColor}"` : ''}>${ic(icon, 16)}</span>` : ''}<span class="ou-tree__label" title="${String(label).replace(/<[^>]*>/g, '').replace(/"/g, '&quot;')}">${mono ? `<span class="ou-text ou-text--mono-s">${label}</span>` : label}</span>${sel ? '' : tags}${meta && !sel ? `<span class="ou-tree__meta">${meta}</span>` : ''}${o.trail ?? ''}${sel ? `${(!leaf || o.canAdd) && !o.noAdd ? ibtn('plus', 'Добавить', { s: 'xs' }) : ''}${ibtn('ellipsis', 'Действия', { s: 'xs' })}` : ''}</div>${kids ? `<ul class="ou-tree__children" role="group">${kids}</ul>` : ''}</li>`;
 }
 
 /**
@@ -220,6 +220,8 @@ export function tree(o = {}) {
   const fields = node({ label: 'Поля', icon: 'text-cursor-input', meta: String(empty ? 0 : SC.fields.length), open: sel.kind === 'field-def', kids: fieldKids });
   const checkKids = empty ? '' : SC.goal.checks.map((c) => node({ label: FT[c.field], icon: 'circle-check', meta: `${c.critical ? 'критичная · ' : ''}вес ${c.weight}`, sel: sel.kind === 'check' && sel.id === c.field })).join('');
   const goal = o.research ? '' : node({ label: 'Цель', icon: 'target', meta: `проверок ${empty ? 0 : SC.goal.checks.length}`, open: sel.kind === 'check', kids: checkKids });
+  // «Вид информационной системы» (decision 48): the look inside the frame and the scenario's fonts, one node of the common part.
+  const look = node({ label: 'Вид информационной системы', icon: 'palette', meta: empty ? '' : 'Golos Text', sel: sel.kind === 'look', go: sel.kind === 'look' ? undefined : 'look' });
   const deviceKids = devs.map((d) => node({ label: d.title, icon: d.icon, meta: d.size, sel: sel.kind === 'device' && sel.id === d.id })).join('');
   const devices = node({ label: 'Устройства', icon: 'monitor-smartphone', meta: String(devs.length), open: sel.kind === 'device' || sel.kind === 'devices' || devs.length > 1, sel: sel.kind === 'devices', kids: deviceKids });
   // A route carries its map colour into the tree (owner, 2026-10-18).
@@ -227,7 +229,7 @@ export function tree(o = {}) {
   const routesOpen = sel.kind === 'route' || sel.kind === 'routes';
   const routeKids = devs.length === 1 ? routeNodes : devs.map((d, i) => node({ label: d.title, icon: d.icon, meta: i === 0 ? '3' : '0', open: i === 0 && routesOpen, kids: i === 0 ? routeNodes : '' })).join('');
   const routes = (o.routes ?? !!o.focus) && !empty ? node({ label: 'Маршруты', icon: 'route', meta: String(ROUTES.length), open: routesOpen, sel: sel.kind === 'routes', kids: routeKids }) : '';
-  const root = node({ label: 'Регистрация входящего письма', icon: 'clipboard-list', open: true, sel: sel.kind === 'scenario', kids: `${fields}${goal}${devices}${routes}${stageNodes}` });
+  const root = node({ label: 'Регистрация входящего письма', icon: 'clipboard-list', open: true, sel: sel.kind === 'scenario', kids: `${fields}${goal}${look}${devices}${routes}${stageNodes}` });
   return `<ul class="ou-tree ou-tree--guides ou-tree--compact" role="tree" aria-label="Структура сценария">${root}</ul>`;
 }
 

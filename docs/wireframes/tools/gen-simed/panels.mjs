@@ -13,6 +13,7 @@ import {
 import { phead, STAGES, node } from './shell.mjs';
 import { deviceProps } from './devices.mjs';
 import { RULES_BLOCK } from './inspector.mjs';
+import { LOOK, colorRow, textToggles, fontMenu } from './look.mjs';
 
 const SCENE_OPTS = Object.values(SCENE_TITLE);
 // Show, hide and toggle reach elements and field placements alike (decision 25 of 2026-10-18).
@@ -193,9 +194,12 @@ ${affectsSection(sceneId, elId, !!e.hidden, o.over)}`;
 }
 
 /**
- * Field placement properties.
+ * Field placement properties. The text, frame and background of the placement come from «Вид информационной системы» of the scenario
+ * (decision 48): an inherited value reads «как в сценарии», an own value has «Вернуть как в сценарии».
  * @param {string} sceneId
  * @param {string} fieldId
+ * @param {{over?: object, look?: string, fontOpen?: boolean, fontQuery?: string}} [o] look: which look section is open —
+ *   'text' (default) or 'frame'; fontOpen: the font list is open; fontQuery: a name typed into its search
  * @returns {string}
  */
 export function fieldPanel(sceneId, fieldId, o = {}) {
@@ -216,14 +220,26 @@ ${ff('Когда проверяется', seg(['При вводе', 'Тольк�
 ${sw('Разрешить вставку', true)}`, 4);
   const rules = RULES_BLOCK;
   const hint = col(`${area('Номер указан в задании. Ввод подтверждается клавишей Enter', { label: 'Подсказка' })}`, 4);
-  const toggles = `<div class="ou-iconbtn-group">${ibtn('bold', 'Полужирный (Ctrl+B)', { s: 'm' })}${ibtn('italic', 'Курсив (Ctrl+I)', { s: 'm' })}</div>`;
-  const align = `<div class="ou-iconbtn-group">${ibtn('text-align-start', 'По левому краю', { s: 'm', active: true })}${ibtn('text-align-center', 'По центру', { s: 'm' })}${ibtn('text-align-end', 'По правому краю', { s: 'm' })}</div>`;
+  const inherited = (value) => `${value} · как в сценарии`;
+  const reset = ibtn('rotate-ccw', 'Вернуть как в сценарии');
+  const fontSel = `<div class="ou-select ou-field--s ou-field--full${o.fontOpen ? ' wf-open-static' : ''}"><button type="button" class="ou-select__trigger" aria-label="Шрифт"${o.fontOpen ? ' aria-expanded="true"' : ''}${sceneId === 'form' && fieldId === 'num' ? ` onclick="showState(null,'${o.fontOpen ? 'field' : 'look-font-pick'}')"` : ''}><span class="ou-select__value is-placeholder">${inherited(LOOK.font)}</span><svg class="ou-select__chev" width="14" height="14"><use href="#i-chevron-down"/></svg></button>${o.fontOpen ? fontMenu('Как в сценарии', { field: true, query: o.fontQuery }) : ''}</div>`;
   const look = col(`
-${two(ff('Шрифт', sel('Как в плеере', ['Как в плеере', 'Segoe UI', 'Arial', 'Tahoma', 'Verdana', 'Times New Roman', 'Courier New'], { label: 'Шрифт' })), ff('Размер, px', inp('24', { label: 'Размер', ph: 'по высоте поля' })))}
-${ff('Начертание и выравнивание', row(`${toggles}${align}`, 'ou-stack--gap-2'))}
-${two(ff('Цвет', color('Цвет текста', '#1F2329')), ff('Отступ слева, px', inp('12', { label: 'Отступ слева' })))}`, 4);
+${ff('Шрифт', fontSel)}
+${ff('Размер, px', inp('', { label: 'Размер', ph: inherited(LOOK.size) }))}
+${textToggles()}
+${colorRow('Цвет текста', LOOK.color, { inherited: true })}
+${ff('Отступ слева, px', row(`${inp('12', { label: 'Отступ слева' })}${reset}`))}`, 4);
+  const frame = col(`
+${two(colorRow('Рамка', LOOK.border, { inherited: true }), colorRow('Фон', LOOK.bg, { inherited: true }))}
+${two(colorRow('Рамка в фокусе', LOOK.borderFocus, { inherited: true }), colorRow('Фон в фокусе', '#FEF3C7', { reset: true }))}
+${ff('Толщина рамки, px', inp('', { label: 'Толщина рамки', ph: inherited(LOOK.width) }))}`, 4);
+  const lookOpen = o.look ?? 'text';
+  // States about the look fold the other sections, so the look of the placement is in view.
+  const rest = !o.look && !o.fontOpen;
+  // Clicks lead between the states of «рег. номер» only: other placements reuse the panel without wireframe links.
+  const linked = sceneId === 'form' && fieldId === 'num';
   return `${phead(`${SCENE_TITLE[sceneId]} › Поле на сцене`, FT[fieldId])}
-${acc(`${accItem('Основное', basics, { open: true })}${accItem('Значение', value, { open: true })}${accItem('Проверка', check)}${accItem('Верное значение', rules)}${accItem('Реакции', reactionsLink(sceneId, `field:${fieldId}`, o.over))}${accItem('Подсказка', hint)}${accItem('Текст в поле', look, { open: true })}${accItem('Что на него влияет', affectsSection(sceneId, `field:${fieldId}`, !!p.hidden, o.over))}`)}`;
+${acc(`${accItem('Основное', basics, { open: rest })}${accItem('Значение', value, { open: rest })}${accItem('Проверка', check, { open: rest })}${accItem('Верное значение', rules, { open: rest })}${accItem('Реакции', reactionsLink(sceneId, `field:${fieldId}`, o.over), { open: rest })}${accItem('Подсказка', hint, { open: rest })}${accItem('Текст в поле', look, { open: lookOpen === 'text', go: linked && lookOpen !== 'text' ? 'field' : undefined })}${accItem('Рамка и фон', frame, { open: lookOpen === 'frame', go: linked && lookOpen !== 'frame' ? 'field-inherit' : undefined })}${accItem('Что на него влияет', affectsSection(sceneId, `field:${fieldId}`, !!p.hidden, o.over), { open: rest })}`)}`;
 }
 
 /**
@@ -905,7 +921,7 @@ ${def.kind === 'choice' ? ff('Вид на сцене', seg(['Варианты', 
     const colorBtn = (label, value) => `<button class="ou-color-trigger" type="button" aria-label="${label}"><span class="ou-color-trigger__swatch" style="--swatch: ${value};"></span><span class="ou-color-trigger__value">${value}</span></button>`;
     const cur = o.selOption ?? 1;
     const closed = col(`${ref('Рамка', [p.x, p.y, p.w, p.h])}
-${two(ff('Шрифт', sel('Как в плеере', ['Как в плеере', 'Segoe UI', 'Arial', 'Tahoma'], { label: 'Шрифт' })), ff('Размер, px', inp('20', { label: 'Размер' })))}
+${two(ff('Шрифт', sel(`${LOOK.font} · как в сценарии`, ['Как в сценарии', 'Golos Text', 'Segoe UI', 'Arial', 'Tahoma'], { label: 'Шрифт' })), ff('Размер, px', inp('20', { label: 'Размер' })))}
 ${two(ff('Цвет текста', colorBtn('Цвет текста', '#1F2329')), ff('Фон под текстом', colorBtn('Фон под текстом', '#FFFFFF')))}
 ${ff('Отступ слева, px', inp('12', { label: 'Отступ слева', w: 'var(--wf-size-100)' }))}`, 4);
     const list = col(`${ff('Изображение списка', `<div class="ou-file"><div class="ou-file__thumb ou-file__thumb--img">${ic('list', 16)}</div><div class="ou-file__main"><div class="ou-file__name">doctype-list.png</div><div class="ou-file__meta">${p.list[2]} × ${p.list[3]}</div></div></div>${row(`${btn('Выбрать', { v: 'secondary', s: 's', icon: 'image' })}${btn('Вырезать фрагмент', { v: 'ghost', s: 's', icon: 'crop', go: 'fragment-menu' })}`, 'ou-stack--wrap')}`)}
