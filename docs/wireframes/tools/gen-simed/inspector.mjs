@@ -1,0 +1,111 @@
+/**
+ * @module gen-simed/inspector
+ * @description Inspector panels for the scenario-level nodes of the structure tree: the scenario
+ * root (task, kind, settings), a field definition, a goal check and a stage. They replace the
+ * former «Параметры сценария» window: the whole model is edited as tree + inspector.
+ */
+import { SC, FT, FD, ic, btn, ibtn, seg, sel, inp, area, ff, sw, col, txt, acc, accItem, grid } from './lib.mjs';
+import { phead, STAGES } from './shell.mjs';
+
+/** Two fields side by side, DS form group that can shrink. */
+const two = (a, b) => `<div class="ou-formgroup ou-formgroup--two" style="grid-template-columns:repeat(2,minmax(0,1fr));--ou-select-min-width:0">${a}${b}</div>`;
+
+/**
+ * Scenario root: task, kind and the settings sections.
+ * @param {{research?: boolean, open?: string}} [o] open: which settings section is expanded
+ * @returns {string}
+ */
+export function scenarioPanel(o = {}) {
+  // Every ActionKind of the contract: the five zone actions, keys and committing a field; the focus step comes with P1b.
+  const costs = [['Клик', '1'], ['Двойной клик', '1'], ['Правый клик', '1'], ['Наведение', '0,5'], ['Перетаскивание', '1,5'], ['Клавиши, Enter на зоне', '0,5'], ['Шаг фокуса', '0,5'], ['Фиксация поля', '1']];
+  const time = two(ff('Норма', inp('2:30', { label: 'Норма времени' })), ff('Лимит', inp('5:00', { label: 'Лимит', ph: 'без лимита' })));
+  const all = o.open === 'all';
+  const learner = col(`${sw('Подсказки, если застрял', true)}${ff('Показывать после ошибок подряд', inp('3', { label: 'После ошибок подряд', w: 'var(--wf-size-72)' }))}${sw('Счётчик действий', false)}${sw('Счётчик ошибок', false)}${sw('Счётчик лишних шагов', false)}${o.research ? sw('Кнопка «Я закончил»', true) : ''}`, 1);
+  const costGrid = grid(['Действие', 'Шагов'], costs.map(([a, v]) => [a, inp(v, { label: a, w: 'var(--wf-size-72)' })]), { center: [1] });
+  return `${phead('Сценарий', 'Регистрация входящего письма')}
+${ff('Название', inp('Регистрация входящего письма', { label: 'Название' }))}
+${ff('Задание участнику', area('Зарегистрируйте входящее письмо от ООО «Ромашка» с номером ВХ-1183 и темой «Запрос коммерческого предложения», исполнитель — Петрова.', { label: 'Задание', rows: 4 }))}
+${ff('Вид сценария', seg(['Контрольный', 'Исследовательский'], o.research ? 1 : 0, { stretch: true, label: 'Вид' }))}
+${acc(`${accItem('Время', time, { open: all || o.open === 'time' })}${accItem('Участнику', learner, { open: all || o.open === 'learner' })}${accItem('Стоимость действий', costGrid, { open: all || o.open === 'cost' })}`)}`;
+}
+
+/**
+ * Field definition (common part).
+ * @param {string} id field id
+ * @returns {string}
+ */
+/** The approved short-answer rule block (PRD-57), shared by the field definition and the field placement panels. */
+export const RULES_BLOCK = `<div class="ou-formgroup ou-formgroup--one">
+<div class="ou-formfield"><span class="ou-formfield__lbl">Ответ участника — это</span><div class="ou-seg ou-seg--s" role="group" aria-label="Что проверяем"><button type="button" class="ou-seg__item is-active" aria-pressed="true">Текст</button><button type="button" class="ou-seg__item" aria-pressed="false">Число</button></div></div>
+<div class="ou-formfield"><span class="ou-formfield__lbl">Ответ засчитывается, если выполнено</span><div class="ou-seg ou-seg--s" role="group" aria-label="Как объединять правила"><button type="button" class="ou-seg__item is-active" aria-pressed="true">Любое правило</button><button type="button" class="ou-seg__item" aria-pressed="false">Все правила</button></div></div>
+<div class="ou-formfield"><span class="ou-formfield__lbl">Правила</span><div class="ou-acc ou-acc--bordered"><div class="ou-acc__item"><button type="button" class="ou-acc__trigger" aria-expanded="false" aria-controls="sim-r1"><span class="ou-acc__trigger-text"><span class="ou-acc__title">ВХ-1183</span><span class="ou-acc__subtitle">Обычное сравнение</span></span><span class="ou-acc__chev"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></span></button><div class="ou-acc__body" role="region" id="sim-r1"><!-- поля правила --></div></div><div class="tb-rules__join">или</div><div class="ou-acc__item"><button type="button" class="ou-acc__trigger" aria-expanded="false" aria-controls="sim-r2"><span class="ou-acc__trigger-text"><span class="ou-acc__title">^вх[-\\s]?1183$</span><span class="ou-acc__subtitle">Регулярное выражение</span></span><span class="ou-acc__chev"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></span></button><div class="ou-acc__body" role="region" id="sim-r2"><!-- поля правила --></div></div></div><div class="ou-stack ou-stack--row ou-stack--gap-2 ou-stack--wrap"><button type="button" class="ou-btn ou-btn--ghost ou-btn--s"><span class="ou-btn__ico" aria-hidden="true"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-plus"/></svg></span>Добавить правило</button></div></div>
+<div class="ou-formfield"><span class="ou-formfield__lbl">Проверить ответ</span><div class="tb-probe"><div class="ou-field ou-field--m ou-field--full"><div class="ou-field__box"><input class="ou-field__input" type="text" value="вх 1183" aria-label="Проверить ответ" /></div></div><span class="ou-tag ou-tag--success">Зачтено</span></div><span class="ou-formfield__desc">Выполнено правило «^вх[-\\s]?1183$».</span></div>
+</div>`;
+
+export function fieldDefPanel(id) {
+  const def = FD[id] ?? {};
+  if (def.kind === 'choice' || def.kind === 'check') return choiceDefPanel(id);
+  return `${phead('Сценарий › Поля', FT[id])}
+${two(ff('Название', inp(FT[id], { label: 'Название' })), ff('Идентификатор', inp(id, { label: 'Идентификатор' })))}
+${ff('Вид поля', seg(['Текст', 'Флажок', 'Выбор'], { check: 1, choice: 2 }[FD[id]?.kind] ?? 0, { stretch: true, label: 'Вид поля' }))}
+${ff('Когда проверяется', seg(['При вводе', 'Только в цели'], 0, { stretch: true, label: 'Когда проверяется' }))}
+${acc(accItem('Верное значение', RULES_BLOCK, { open: true }))}
+${ff('Начальное значение', inp('', { label: 'Начальное', ph: 'пусто' }))}
+${ff('Маска ввода', inp('ВХ-0000', { label: 'Маска ввода' }))}
+${ff('Проба маски', `<div class="tb-probe"><div class="ou-field ou-field--m ou-field--full"><div class="ou-field__box"><input class="ou-field__input" type="text" value="ВХ-1183" aria-label="Проба маски" /></div></div></div>`)}
+${sw('Разрешить вставку', true)}
+${ff('Подсказка к полю', area('Номер указан в задании. Ввод подтверждается клавишей Enter', { label: 'Подсказка' }))}`;
+}
+
+/**
+ * Goal check.
+ * @param {string} field checked field id
+ * @returns {string}
+ */
+export function goalCheckPanel(field) {
+  const c = SC.goal.checks.find((x) => x.field === field);
+  return `${phead('Сценарий › Цель', FT[field])}
+${ff('Что проверяем', seg(['Поле', 'Действие', 'Экран'], 0, { stretch: true, label: 'Что проверяем' }))}
+${ff('Поле', sel(FT[field], Object.values(FT), { label: 'Поле' }))}
+${ff('Проверка', sel('Проверка поля', ['Проверка поля', 'Своя проверка'], { label: 'Проверка' }))}
+${sw('Критичная', !!c.critical)}
+${ff('Вес', inp(String(c.weight), { label: 'Вес', w: 'var(--wf-size-120)' }))}
+${txt('Вес всех проверок 5 · частичный исход от 0,6 до 0,8 · сцена успеха «Документ зарегистрирован»', 'body-s tone-muted')}`;
+}
+
+/**
+ * Stage.
+ * @param {string} id stage id
+ * @returns {string}
+ */
+export function stagePanel(id) {
+  const st = STAGES.find((s) => s.id === id);
+  return `${phead('Сценарий › Этапы', st.title)}
+${ff('Название', inp(st.title, { label: 'Название' }))}
+${btn('Удалить этап', { v: 'ghost', s: 's', icon: 'trash-2' })}`;
+}
+
+void ic;
+
+/**
+ * Field definition of the kinds «Выбор» and «Флажок» (owner, 2026-10-18, variant «Б»): options with labels and
+ * values, or a yes/no value; the right value is chosen, not described by rules.
+ * @param {string} id field id
+ * @returns {string}
+ */
+function choiceDefPanel(id) {
+  const def = FD[id];
+  const choice = def.kind === 'choice';
+  const labelOf = (v) => (choice ? def.options.find((o) => o.value === v)?.label ?? '' : v);
+  const options = choice
+    ? ff('Варианты', `<div class="ou-lgrid ou-lgrid--gap-1" style="grid-template-columns:auto minmax(0,1fr) auto;align-items:center;--ou-select-min-width:0">${def.options.map((o) => `<span class="tb-simed-rx__if" title="Перетащите, чтобы изменить порядок">${ic('grip-vertical', 16)}</span>${inp(o.label, { label: 'Вариант' })}${ibtn('x', 'Убрать вариант', { s: 'xs' })}`).join('')}</div>${btn('Добавить вариант', { v: 'ghost', s: 's', icon: 'plus' })}`)
+    : '';
+  const pick = (v, label) => (choice ? sel(labelOf(v), def.options.map((o) => o.label), { label }) : seg(['да', 'нет'], v === 'да' ? 0 : 1, { label }));
+  return `${phead('Сценарий › Поля', FT[id])}
+${two(ff('Название', inp(FT[id], { label: 'Название' })), ff('Идентификатор', inp(id, { label: 'Идентификатор' })))}
+${ff('Вид поля', seg(['Текст', 'Флажок', 'Выбор'], choice ? 2 : 1, { stretch: true, label: 'Вид поля' }))}
+${options}
+${two(ff('Начальное значение', pick(def.initial, 'Начальное значение')), ff('Верное значение', pick(def.correct, 'Верное значение')))}
+${ff('Когда проверяется', seg(['При вводе', 'Только в цели'], 1, { stretch: true, label: 'Когда проверяется' }))}
+${ff('Подсказка к полю', area(choice ? 'Способ доставки указан в задании' : '', { label: 'Подсказка' }))}`;
+}

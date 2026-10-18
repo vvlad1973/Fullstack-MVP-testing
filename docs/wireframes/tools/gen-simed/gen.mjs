@@ -1,0 +1,1475 @@
+/**
+ * @module gen-simed/gen
+ * @description Builds docs/wireframes/sim-scenario-editor.html: one desktop editor window of the
+ * «Сценарий в ИС» track with every state of steps R1-R4 on the v2 model (with focus, П1б).
+ * Usage: node gen.mjs <repo-root>
+ */
+import fs from 'node:fs';
+import path from 'node:path';
+import {
+  ROOT, V, S, MEDIA, ROUTES, SCENE_TITLE, FT, IMG, zt, USED, iconSymbol, ic, btn, ibtn, seg, tag, sel, inp, sw, row, col, grow,
+  txt, grid, kpi, canvas, box, HANDLES, ff, area,
+} from './lib.mjs';
+import { mapView2 } from './map2.mjs';
+import { galleryTiles, galleryImagePanel, galleryPreview, imagesPane, uploadReport } from './gallery.mjs';
+import { scenarioPanel, fieldDefPanel, goalCheckPanel, stagePanel } from './inspector.mjs';
+import { deviceProps, devicesPanel, stageDevicePanel } from './devices.mjs';
+import { DEVICES } from './shell.mjs';
+import { header, tree, left, dock, state, tools, caption, endTags, STAGES, zoomCtl, phead, node } from './shell.mjs';
+import {
+  scenePanel, zonePanel, elementPanel, fieldPanel, keyPanel, variantPanel, routePanel, routesPanel, orderPanel, groupPanel,
+  imagePanel, dialog, reactionsTree, eventPanel, addEventMenu,
+} from './panels.mjs';
+
+const R2SUB = 'Контрольный · Монитор WUXGA · 16 сцен · 3 этапа · 3 маршрута';
+const routeChip = (name) => `<span class="ou-chip ou-chip--s ou-chip--removable"><span class="ou-chip__icon">${ic('route', 14)}</span><button type="button" class="ou-chip__action">Маршрут: ${name}</button><button type="button" class="ou-chip__close" aria-label="Снять маршрут">${ic('x', 10)}</button></span>`;
+const sceneCenter = (id, canvasOpts = {}, toolOpts = {}, capExtra = '') => `${tools(toolOpts)}<div class="wf-simed__view">${canvas(id, canvasOpts)}</div>${caption(id, (toolOpts.route ? routeChip(toolOpts.route) : '') + capExtra)}`;
+
+/* ───────────────────────── Map ───────────────────────── */
+const NODE_W = 120;
+const POS = {
+  home: [24, 48], outgoing: [24, 248], deleted: [24, 448], list: [200, 48], 'list-menu': [200, 248], 'list-delete': [200, 448],
+  form: [392, 48], 'form-exec': [392, 248], 'form-dir': [568, 48],
+  'form-dir-sel-0': [744, 48], 'form-dir-sel-1': [744, 248], 'form-dir-sel-2': [744, 448], 'form-dir-sel-3': [920, 148], 'form-dir-sel-4': [920, 348],
+  'form-confirm': [1120, 48], done: [1120, 248],
+};
+const MAP_W = 1280;
+const MAP_H = 600;
+const OPT_EDGES = new Set(['home>list', 'list>form', 'form>form-dir', 'form-dir>form-dir-sel-2', 'form-dir-sel-2>form', 'form>form-exec', 'form-exec>form', 'form>form-confirm', 'form-confirm>done']);
+const OPT_NODES = new Set(['home', 'list', 'form', 'form-dir', 'form-dir-sel-2', 'form-exec', 'form-confirm', 'done']);
+
+/**
+ * Scene-to-scene edges with their best role, labels and keyboard flag.
+ * @returns {Array<{from: string, to: string, role: string, labels: string[], key: boolean}>}
+ */
+function edges() {
+  const rank = { path: 4, alt: 3, trap: 2, detour: 1 };
+  const map = new Map();
+  for (const sc of V.scenes) {
+    for (const a of [...(sc.zones ?? []), ...(sc.keys ?? [])]) {
+      const g = (a.effects ?? []).find((e) => e.goto);
+      if (!g || g.goto === sc.id || a.role === 'neutral') continue;
+      const k = `${sc.id}>${g.goto}`;
+      const e = map.get(k) ?? { from: sc.id, to: g.goto, role: a.role, labels: [], key: false };
+      if (rank[a.role] > rank[e.role]) e.role = a.role;
+      e.labels.push(a.keys ?? zt(a.id));
+      if (a.keys) e.key = true;
+      map.set(k, e);
+    }
+  }
+  return [...map.values()];
+}
+
+/**
+ * Map of the scene graph.
+ * @param {{opt?: boolean, chooser?: boolean, selNode?: string}} [o]
+ * @returns {string}
+ */
+function mapView(o = {}) {
+  const lanes = [[0, 352, 'Начало работы'], [352, 728, 'Регистрация'], [1080, 200, 'Сохранение']]
+    .map(([x, w, t]) => `<div class="tb-simed-lane" style="left:${x}px;width:${w}px">${txt(t, 'caption w-semibold tone-muted')}</div>`).join('');
+  const colors = { path: 'var(--ou-accent-default)', alt: 'var(--ou-accent-default)', detour: 'var(--ou-fg-subtle)', trap: 'var(--ou-error-default)' };
+  const markers = Object.entries(colors).map(([r, c]) => `<marker id="tb-arr-${r}" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" style="fill:${c}"/></marker>`).join('');
+  const es = edges().map((e) => {
+    const [sx, sy] = POS[e.from]; const [tx, ty] = POS[e.to];
+    const y1 = sy + 44; const y2 = ty + 44;
+    let d; let lx; let ly;
+    if (sx === tx) {
+      const x = sx + NODE_W; d = `M ${x} ${y1} C ${x + 36} ${y1} ${x + 36} ${y2} ${x} ${y2}`; lx = x + 30; ly = (y1 + y2) / 2;
+    } else if (tx > sx) {
+      const x1 = sx + NODE_W; d = `M ${x1} ${y1} C ${x1 + 30} ${y1} ${tx - 30} ${y2} ${tx} ${y2}`; lx = (x1 + tx) / 2; ly = (y1 + y2) / 2 - 6;
+    } else {
+      const x2 = tx + NODE_W; d = `M ${sx} ${y1 + 16} C ${sx - 30} ${y1 + 16} ${x2 + 30} ${y2 + 16} ${x2} ${y2 + 16}`; lx = (sx + x2) / 2; ly = (y1 + y2) / 2 + 26;
+    }
+    const k = `${e.from}>${e.to}`;
+    const hl = o.opt && OPT_EDGES.has(k);
+    const cls = `tb-simed-edge tb-simed-edge--${e.role}${hl ? ' is-hl' : ''}${o.opt && !hl ? ' is-faded' : ''}`;
+    const inCluster = /form-dir-sel/.test(e.from) && /form-dir-sel/.test(e.to);
+    const show = o.opt ? hl : (e.role === 'path' || e.role === 'trap');
+    const names = [...new Set(e.labels)];
+    const lbl = !inCluster && show
+      ? `<text class="tb-simed-edge__lbl" x="${lx}" y="${ly}" text-anchor="middle">${e.key ? '⌨ ' : ''}${names[0]}${names.length > 1 ? ` +${names.length - 1}` : ''}</text>` : '';
+    return `<path class="${cls}" d="${d}" marker-end="url(#tb-arr-${e.role})"/>${lbl}`;
+  }).join('');
+  const nodes = Object.entries(POS).map(([id, [x, y]]) => {
+    const faded = o.opt && !OPT_NODES.has(id);
+    const selN = o.selNode === id;
+    const steps = id === 'form' ? txt('сочетаний 1 · обход 8', 'caption tone-muted') : '';
+    return `<div class="ou-card ou-card--outlined tb-simed-node${selN ? ' is-selected' : ''}${faded ? ' is-faded' : ''}" style="left:${x}px;top:${y}px"><img class="tb-simed-node__img" src="${IMG(S[id].elements[0].media)}" alt="" />${txt(SCENE_TITLE[id], 'caption w-semibold truncate')}${row(endTags(id, false))}${steps}</div>`;
+  }).join('');
+  const chooser = o.chooser ? `<div class="ou-menu ou-menu--sm" role="menu" aria-label="Какое действие" style="position:absolute;left:600px;top:170px;z-index:5">
+<div class="ou-menu__head"><div class="ou-menu__head-text"><div class="ou-menu__head-title">Карточка → подтверждение</div><div class="ou-menu__head-meta">5 действий · переход маршрута «Меню „Файл“»</div></div></div>
+${[['mouse-pointer-click', 'Сохранить и закрыть', 'мышь'], ['keyboard', 'Сохранить и закрыть', 'клавиатура'], ['mouse-pointer-click', 'Сохранить', 'мышь'], ['keyboard', 'Сохранить', 'клавиатура'], ['keyboard', 'Ctrl+S', 'сочетание']]
+    .map(([i, t, m]) => `<button type="button" class="ou-menu__item" role="menuitem"><span class="ou-menu__item-ico">${ic(i, 16)}</span><span class="ou-menu__item-text"><span class="ou-menu__item-title">${t}</span></span><span class="ou-menu__item-meta">${m}</span></button>`).join('')}
+</div>` : '';
+  return `<div class="wf-simed__view wf-simed__view--map"><svg class="wf-simed__mapfit" viewBox="-24 -24 ${MAP_W + 48} ${MAP_H + 48}" preserveAspectRatio="xMidYMid meet"><foreignObject style="overflow:visible" x="0" y="0" width="${MAP_W}" height="${MAP_H}"><div class="tb-simed-map" style="width:${MAP_W}px;height:${MAP_H}px">${lanes}<svg class="tb-simed-map__edges" width="${MAP_W}" height="${MAP_H}" viewBox="0 0 ${MAP_W} ${MAP_H}" aria-hidden="true"><defs>${markers}</defs>${es}</svg>${nodes}${chooser}</div></foreignObject></svg></div>`;
+}
+
+/**
+ * Map toolbar.
+ * @param {string} hl highlight value
+ * @returns {string}
+ */
+/**
+ * Route layers switch: a button with the count of shown routes and, open, a menu of checkable routes with their colours.
+ * @param {string[]} [off] hidden routes
+ * @param {boolean} [open] the menu is open
+ * @returns {string}
+ */
+function routeLayers(off = [], open = false) {
+  const shown = ROUTES.length - off.length;
+  const menu = open ? `<div class="ou-menu ou-menu--sm" role="menu" aria-label="Показывать маршруты" style="position:absolute;left:0;top:calc(100% + var(--ou-space-1));z-index:30;min-width:var(--wf-size-280)">${ROUTES.map((r) => `<button type="button" class="ou-menu__item${off.includes(r.id) ? '' : ' is-selected'}" role="menuitemcheckbox" aria-checked="${!off.includes(r.id)}"><span class="ou-menu__check">${ic('check', 14)}</span><span class="tb-simed-layer__swatch" style="background:${r.color}"></span><span class="ou-menu__item-text"><span class="ou-menu__item-title">${r.title}</span></span></button>`).join('')}</div>` : '';
+  return `<span style="position:relative;display:inline-flex"><button type="button" class="ou-btn ou-btn--ghost ou-btn--s" aria-haspopup="menu"${open ? ' aria-expanded="true"' : ''}><span class="ou-btn__ico">${ic('layers', 14)}</span><span>Маршруты: ${shown} из ${ROUTES.length}</span><span class="ou-btn__ico">${ic('chevron-down', 14)}</span></button>${menu}</span>`;
+}
+
+function mapTools(hl, layers = '') {
+  // Everything of the map mode lives in the toolbar (owner decision 2026-10-17); the field above the map is gone.
+  const vsep = '<span class="ou-separator ou-separator--vertical" role="separator"></span>';
+  const toggles = `<div class="ou-iconbtn-group">${ibtn('map', 'Миникарта', { s: 'l', active: true })}${ibtn('footprints', 'Показывать лишние шаги', { s: 'l' })}${ibtn('layout-grid', 'Упорядочить автоматически', { s: 'l' })}</div>`;
+  const highlight = row(`${txt('Подсветить', 'body-s')}${sel(hl, ['Ничего', 'Оптимум', 'Маршруты'], { label: 'Подсветить' })}`);
+  return `<!--wf-ctx:${encodeURIComponent(`${toggles}${vsep}${highlight}${layers}${vsep}`)}-->`;
+}
+
+/* ───────────────────────── Run («Проверить») ───────────────────────── */
+const TASK = 'Зарегистрируйте входящее письмо от ООО «Ромашка» с номером ВХ-1183 и темой «Запрос коммерческого предложения», исполнитель — Петрова.';
+const VALUES = { corr: 'ООО «Ромашка»', num: 'ВХ-1183', topic: 'Запрос коммерческого предложения', exec: '' };
+
+/**
+ * Field values typed by the author during the run.
+ * @param {string} id scene id
+ * @param {Record<string,string>} vals
+ * @returns {string}
+ */
+const values = (id, vals) => (S[id].fields ?? []).filter((p) => vals[p.field]).map((p) => `<span class="ou-text ou-text--body-s" style="${box(p.x, p.y, p.w, p.h)};display:flex;align-items:center;padding-left:1.2%">${vals[p.field]}</span>`).join('');
+
+/**
+ * Protocol rows of the author's run.
+ * @param {number} n how many rows
+ * @returns {string[][]}
+ */
+function protocol(n) {
+  const all = [
+    ['0:00', 'Вход: Рабочий стол', '', '', ''],
+    ['0:03', '«Входящие»', tag('путь', 'accent'), 'мышь', '1'],
+    ['0:06', 'Мимо зон', tag('промах', 'error'), 'мышь', '—'],
+    ['0:08', '«Файл»', tag('веха маршрута', 'accent'), 'мышь', '1'],
+    ['0:10', '«Создать входящий»', tag('веха маршрута', 'accent'), 'клавиатура', '0,5'],
+    ['0:15', '«… корреспондент»', tag('путь', 'accent'), 'мышь', '1'],
+    ['0:19', '«ООО «Ромашка»» · двойной клик', tag('путь', 'accent'), 'мышь', '1'],
+    ['0:31', 'рег. номер = ВХ-1183', tag('верно', 'success'), 'вставка', '1'],
+    ['0:52', 'тема = Запрос коммерческого…', tag('верно', 'success'), 'набор', '1'],
+    ['1:01', '«Исполнитель»', tag('путь', 'accent'), 'мышь', '1'],
+    ['1:04', '«Петрова А. В.»', tag('путь', 'accent'), 'мышь', '1'],
+    ['1:09', 'Ctrl+S', tag('веха маршрута', 'accent'), 'клавиатура', '0,5'],
+    ['1:12', '«ОК»', tag('путь', 'accent'), 'мышь', '1'],
+  ];
+  return all.slice(0, n);
+}
+
+/**
+ * Run window over the editor.
+ * @param {object} o
+ * @param {string} o.id
+ * @param {string} o.scene scene shown in the player
+ * @param {number} o.rows protocol rows
+ * @param {string} [o.result] result block markup
+ * @param {boolean} [o.research]
+ * @param {string} [o.clock]
+ * @returns {string}
+ */
+function runState(o) {
+  const vals = o.scene === 'done' ? {} : o.vals ?? { corr: 'ООО «Ромашка»', num: 'ВХ-1183', topic: '' };
+  const head = `<header class="wf-simed__bar">
+  ${btn('К редактированию', { v: 'ghost', s: 's', icon: 'arrow-left', go: 'scene' })}
+  <div class="wf-simed__title"><h1 class="ou-text ou-text--heading-s">Тестовый прогон</h1>${txt(`Регистрация входящего письма · Монитор WUXGA 1920 × 1200${o.research ? ' · исследовательский' : ''}`, 'body-s tone-muted')}</div>
+  ${grow}
+  ${row(`${txt('Начать', 'body-s')}${sel('С начала', ['С начала', 'С выбранной сцены: Карточка документа'], { label: 'Откуда начать' })}`)}
+  ${sw('Показать зоны', false)}
+  ${btn('Начать заново', { icon: 'rotate-ccw' })}
+</header>`;
+  const bar = `<div class="wf-runplayer__bar">${txt(TASK, 'body-s')}${grow}${row(`${ic('clock', 16)}${txt(o.clock ?? '0:52', 'body-s w-semibold')}`)}${o.research ? btn('Я закончил', { s: 's', icon: 'flag' }) : ''}${btn('Выйти досрочно', { v: 'ghost', s: 's', icon: 'log-out' })}</div>`;
+  const player = `<div class="wf-runplayer">${bar}<div class="wf-runplayer__stage wf-simed__view">${canvas(o.scene, { zones: false, extra: values(o.scene, vals) })}</div></div>`;
+  const prot = grid(['Время', 'Действие', 'Способ', 'Цена'], protocol(o.rows).map(([a, b, c, d, e]) => [a, row(b + c, 'ou-stack--wrap'), d, e]), { center: [0, 3] });
+  const right = `${o.result ?? ''}${row(`<h2 class="ou-text ou-text--heading-s">Протокол</h2>${grow}${txt(`действий ${Math.max(0, o.rows - 2)}`, 'body-s tone-muted')}${ibtn('file-spreadsheet', 'Выгрузить протокол в Excel', { s: 'm' })}`)}${prot}<div class="ou-lgrid ou-lgrid--cols-3 ou-lgrid--gap-1">${kpi('время', o.clock ?? '0:52')}${kpi('промахов', '1')}${kpi('подсказок', '0')}</div>`;
+  return `<div id="wf-${o.id}" class="wf-state"><div class="wf-simed">${head}<div class="wf-simed__body wf-simed__body--run"><section class="wf-simed__center">${player}</section><aside class="wf-simed__right">${right}</aside></div></div></div>`;
+}
+
+/* ───────────────────────── Checks list ───────────────────────── */
+/** Severity of a problem in the problems panel: an icon, as in the status bar, not a chip. */
+const ERR_I = `<span role="img" aria-label="Ошибка" title="Ошибка" style="display:inline-flex;color:var(--ou-error-default)">${ic('circle-x', 16)}</span>`;
+const WARN_I = `<span role="img" aria-label="Предупреждение" title="Предупреждение" style="display:inline-flex;color:var(--ou-warning-default)">${ic('triangle-alert', 16)}</span>`;
+/**
+ * Problems list: a narrow severity icon column, then what is wrong and where.
+ * @param {string[][]} rows
+ * @returns {string}
+ */
+const problems = (rows) => grid(['', 'Что не так', 'Где'], rows, { cols: ['var(--wf-size-36)', '', ''] });
+const CHECKS = problems([
+  [ERR_I, 'У зоны «Сохранить» нет реакций', btn('Карточка документа › Сохранить', { v: 'ghost', s: 's' })],
+  [ERR_I, 'У ошибочного пути «Отмена» нет названия ошибки', btn('Карточка документа › Отмена', { v: 'ghost', s: 's' })],
+  [WARN_I, 'Размер exec-list.png не совпадает с описанием: 960 × 300 вместо 960 × 288', btn('Изображения › exec-list.png', { v: 'ghost', s: 's' })],
+  [WARN_I, 'Изображение old-list.png нигде не используется', btn('Изображения › old-list.png', { v: 'ghost', s: 's' })],
+]);
+const WARN_ONLY = problems([
+  [WARN_I, 'Размер exec-list.png не совпадает с описанием: 960 × 300 вместо 960 × 288', btn('Изображения › exec-list.png', { v: 'ghost', s: 's' })],
+  [WARN_I, 'Изображение old-list.png нигде не используется', btn('Изображения › old-list.png', { v: 'ghost', s: 's' })],
+]);
+
+/* ───────────────────────── States ───────────────────────── */
+const FOCUS_ORDER = ['form-corr', 'field:num', 'field:topic', 'form-exec', 'form-exec-arrow', 'field:delivery', 'field:urgent', 'form-save-close', 'form-save', 'form-cancel'];
+
+/**
+ * Focus order overlay: numbers and the polyline through centers.
+ * @returns {{nums: Record<string, {n: string, kind: string}>, extra: string}}
+ */
+let focusUid = 0;
+function focusOverlay() {
+  const nums = {};
+  const pts = FOCUS_ORDER.map((id, i) => {
+    nums[id] = { n: String(i + 1), kind: 'focus' };
+    const g = id.startsWith('field:') ? S.form.fields.find((p) => p.field === id.slice(6)) : S.form.zones.find((z) => z.id === id);
+    return [g.x + g.w / 2, g.y + g.h / 2];
+  });
+  // Every state is its own subtree of one page: a shared marker id would resolve to the first state's marker.
+  const mid = `fo-end-${(focusUid += 1)}`;
+  const [sx, sy] = pts[0];
+  const extra = `<svg class="tb-simed-overlay" viewBox="0 0 1920 1200" preserveAspectRatio="none" aria-hidden="true"><defs><marker id="${mid}" markerUnits="userSpaceOnUse" markerWidth="44" markerHeight="44" viewBox="0 0 10 10" refX="8" refY="5" orient="auto"><path class="tb-simed-line__end" d="M0,0 L10,5 L0,10 z"/></marker></defs><polyline class="tb-simed-line tb-simed-line--focus" points="${pts.map((p) => p.join(',')).join(' ')}" marker-end="url(#${mid})"/><circle class="tb-simed-line__start" cx="${sx}" cy="${sy}" r="12"/></svg>`;
+  return { nums, extra };
+}
+
+const STATES = [];
+/**
+ * Label-value pairs.
+ * @param {string[][]} rows
+ * @returns {string}
+ */
+const kv = (rows) => `<div class="ou-lgrid ou-lgrid--gap-1" style="grid-template-columns:auto minmax(0,1fr);column-gap:var(--ou-space-4)">${rows.map(([a, b]) => txt(a, 'body-s tone-muted') + txt(b, 'body-s')).join('')}</div>`;
+/**
+ * Registers a state.
+ * @param {string} id
+ * @param {string} step Р1..Р4
+ * @param {string} label nav label
+ * @param {string} html
+ */
+/** Р2 display toggles are not part of Р1 states. */
+const R2_ONLY = /<button type="button" class="ou-iconbtn[^"]*" aria-label="Показывать (порядок обхода|вид в фокусе)"[^>]*>[\s\S]*?<\/button>/g;
+// A toolbar group left empty by R2_ONLY goes away with its separator.
+const EMPTY_GROUP = /<div class="ou-iconbtn-group"><\/div><span class="ou-separator ou-separator--vertical" role="separator"><\/span>/g;
+const add = (id, step, label, html) => STATES.push({ id, step, label, html: step === "Р1" ? html.replace(R2_ONLY, "").replace(EMPTY_GROUP, "") : html });
+
+/* Р1 */
+// A new scenario: the images part is open and empty, so the author sees where dropped screenshots go — into the
+// library, each of them also a scene (decision 39, the exception for a scenario without scenes).
+const IMAGES_EMPTY = `<ul class="ou-tree ou-tree--guides ou-tree--compact" role="tree" aria-label="Изображения">${node({ label: '<span class="ou-text ou-text--body-s ou-text--tone-muted">Изображений пока нет</span>' })}</ul>`;
+add('empty', 'Р1', 'новый', state({
+  id: 'empty', head: header({ sub: 'Контрольный · Монитор WUXGA · сцен нет', empty: true, noCanvas: true, warn: 0, err: 1, save: 'fresh' }),
+  left: left(tree({ sel: { kind: 'device', id: 'wuxga' }, only: [] }), 'scenes', true, { images: IMAGES_EMPTY, imagesCount: 0 }),
+  center: `<!--wf-ctx:--><div class="ou-uploader" role="button" tabindex="0" aria-label="Загрузить изображения" onclick="showState(null,'empty-loaded')"><span class="ou-uploader__icon">${ic('upload', 24)}</span><span class="ou-uploader__title">Перетащите скриншоты системы</span><span class="ou-uploader__sub">PNG, JPEG или WebP · до 2 МБ и 3840 px по стороне · скриншоты лягут в галерею, и каждый станет сценой</span><span class="ou-uploader__cta" aria-hidden="true">Выбрать файлы</span></div>`,
+  right: deviceProps({ empty: true }),
+  dock: dock({ err: 1, warn: 0 }),
+}));
+// After the drop on the empty canvas (owner, 2026-10-18): scenes follow the file names in natural order, the first
+// one is the start scene and opens on the canvas; a scene and its image take the file name without the extension.
+// The images lie at the library root (a new scenario has no folders yet); a refused file makes no scene and is listed
+// only in the upload report above the canvas (decision 50).
+const LOADED = [['01 Рабочий стол', 'home'], ['02 Входящие документы', 'list'], ['03 Карточка документа', 'form'], ['04 Документ зарегистрирован', 'done']];
+const LOADED_REFUSED = { name: '05 Архив документов.png', kb: '2,6 МБ', err: 'Тяжелее 2 МБ' };
+const loadedScenes = LOADED.map(([t, m], i) => node({ label: t, thumb: IMG(m), sel: i === 0, canAdd: true })).join('');
+const loadedTree = tree({ sel: {}, only: [] }).replace(node({ label: '<span class="ou-text ou-text--body-s ou-text--tone-muted">Сцен пока нет</span>' }), loadedScenes);
+const loadedImages = `<ul class="ou-tree ou-tree--guides ou-tree--compact" role="tree" aria-label="Изображения">${LOADED.map(([t, m]) => node({ label: t, thumb: IMG(m), meta: 'сцен 1' })).join('')}</ul>`;
+add('empty-loaded', 'Р1', 'новый: после загрузки', state({
+  id: 'empty-loaded', head: header({ sub: `Контрольный · Монитор WUXGA · ${LOADED.length} сцены`, warn: 0, err: 0, save: 'draft' }),
+  left: left(loadedTree, 'scenes', true, { images: loadedImages, imagesCount: LOADED.length }),
+  center: `${tools({})}${uploadReport({ uploads: [...LOADED.map(([t]) => ({ name: `${t}.png`, kb: '' })), LOADED_REFUSED], done: LOADED.length, scenes: LOADED.length })}<div class="wf-simed__view">${canvas('home', { elList: [{ id: 'bg', media: 'home', x: 0, y: 0 }], zoneList: [] })}</div>${row(`${txt(`${LOADED[0][0]} · <span class="ou-text ou-text--mono-s">scene-1</span> · 1920 × 1200 · зон 0 · полей 0 · сочетаний 0`, 'body-s tone-muted')}`)}`,
+  right: `${phead('Монитор WUXGA › Сцена', LOADED[0][0])}
+${ff('Название', inp(LOADED[0][0], { label: 'Название' }))}
+${ff('Идентификатор', inp('scene-1', { label: 'Идентификатор' }))}
+${ff('Клик мимо всех зон', sel('Ошибка, без перехода', ['Ошибка, без перехода', ...LOADED.slice(1).map(([t]) => `Ошибка и переход: ${t}`)], { label: 'Промах' }))}
+${ff('Размер сцены', sel('Как у устройства · 1920 × 1200', ['Как у устройства · 1920 × 1200', 'Свой размер'], { label: 'Размер' }))}
+${ff('Реакции', col(`${txt('Реакций нет', 'body-s')}${btn('Добавить реакцию', { v: 'ghost', s: 's', icon: 'plus', go: 'reactions-add' })}`, 1))}`,
+  dock: dock({ err: 0, warn: 0 }),
+}));
+
+const fileRow = (name, meta, pct, err) => `<div class="ou-file"><div class="ou-file__thumb ou-file__thumb--img">${pct === 100 ? `<img class="tb-simed-thumb" src="/docs/specs/sim-scenario/example/media/${name}" alt="" />` : 'IMG'}</div><div class="ou-file__main"><div class="ou-file__name">${name}</div><div class="ou-file__meta">${meta}</div>${err ? `<div class="ou-formfield__msg ou-formfield__msg--error">${err}</div>` : (pct < 100 ? `<span class="ou-progress ou-progress--s"><span class="ou-progress__track"><span class="ou-progress__fill" style="width:${pct}%"></span></span></span>` : '')}</div><div class="ou-file__actions">${ibtn(err ? 'x' : (pct < 100 ? 'x' : 'circle-check'), err ? 'Убрать' : (pct < 100 ? 'Отменить' : 'Загружено'))}</div></div>`;
+
+
+add('scene', 'Р1', 'сцена', state({
+  id: 'scene', left: left(tree({ sel: { scene: 'form', kind: 'scene' } })),
+  center: sceneCenter('form', { fields: true }, { fields: true }),
+  right: scenePanel('form'),
+}));
+
+add('zone', 'Р1', 'зона', state({
+  id: 'zone', left: left(tree({ sel: { scene: 'list', kind: 'zone', id: 'list-create' } })),
+  center: sceneCenter('list', { selZone: 'list-create' }),
+  right: zonePanel('list', 'list-create'),
+}));
+
+// Illustrative overrides of the example: the refusal of «Сохранить и закрыть» hides itself 3 s later; entering the
+// registration number has a branch per typical mistake; Ctrl+S has three conditions (owner sketches of 2026-10-17/18).
+// Several reactions on one condition: the message from an earlier refusal goes away, then the move (owner, 2026-10-18).
+const SAVE_OVER = { 'form-save-close': { effects: [{ hide: 'save-error' }, { goto: 'form-confirm', delayMs: 300 }], otherwise: [{ show: 'save-error' }, { hide: 'save-error', delayMs: 3000 }] } };
+const NUM_COMMIT = { 'field:num': { onCommit: { branches: [{ when: { valid: true }, effects: [{ hide: 'num-error' }, { hide: 'num-hint-prefix' }] }, { when: { matches: '^\\d{4}$' }, effects: [{ show: 'num-hint-prefix' }] }, { when: { empty: true }, effects: [] }], otherwise: [{ show: 'num-error' }] } } };
+// Ctrl+S with two branches (decision 31): everything right — save; the number typed without «ВХ-» — a hint; else refuse.
+const CTRL_OVER = { 'form-ctrl-s': { reaction: {
+  branches: [
+    { when: { all: [{ filled: ['corr', 'num', 'topic', 'exec'] }, { field: 'num', rule: '^ВХ-\\d{4}$', ruleKind: 'Регулярное выражение' }, { not: { visible: 'save-error' } }] }, effects: [{ goto: 'form-confirm' }] },
+    { when: { field: 'num', rule: '^\\d{4}$', ruleKind: 'Регулярное выражение' }, effects: [{ refuse: true }, { show: 'num-hint-prefix' }] },
+  ],
+  otherwise: [{ refuse: true }, { show: 'save-error' }],
+} } };
+// Choosing «Курьер» shows the courier block; any other choice hides it (illustrative element «courier-note»).
+const DELIVERY_COMMIT = { 'field:delivery': { onCommit: { branches: [{ when: { field: 'delivery', equals: 'courier' }, effects: [{ show: 'courier-note' }] }], otherwise: [{ hide: 'courier-note' }] } } };
+const ALL_OVER = { ...SAVE_OVER, ...NUM_COMMIT, ...CTRL_OVER, ...DELIVERY_COMMIT };
+const rLeft = (sel, extra = {}) => left(reactionsTree({ sel, over: ALL_OVER, ...extra }), 'reactions');
+add('zone-cond', 'Р1', 'реакции: условие и «иначе»', state({
+  id: 'zone-cond', left: rLeft({ scene: 'form', source: 'form-save-close' }),
+  center: sceneCenter('form', { selZone: 'form-save-close', fields: true, showHidden: true }, { fields: true }),
+  right: eventPanel('form', 'form-save-close', ALL_OVER),
+}));
+add('reactions', 'Р1', 'реакции: сочетание клавиш', state({
+  id: 'reactions', left: rLeft({ scene: 'form', source: 'form-ctrl-s' }),
+  center: sceneCenter('form', { fields: true }, { fields: true }),
+  right: eventPanel('form', 'form-ctrl-s', ALL_OVER),
+}));
+// The «Что проверяем» list opened: the whole set of condition kinds.
+add('reactions-kinds', 'Р1', 'реакции: виды условия', state({
+  id: 'reactions-kinds', left: rLeft({ scene: 'form', source: 'form-ctrl-s' }),
+  center: sceneCenter('form', { fields: true }, { fields: true }),
+  right: eventPanel('form', 'form-ctrl-s', ALL_OVER, { openKinds: true }),
+}));
+// Editing a reaction: a new condition, a label and a reaction opened in their editors.
+// Hover: what can be clicked shows it — a label, the word between labels, a reaction line, the handle of a condition.
+add('reactions-choice', 'Р1', 'реакции: выбор', state({
+  id: 'reactions-choice', left: rLeft({ scene: 'form', source: 'field:delivery' }),
+  center: sceneCenter('form', { selField: 'delivery', fields: true, faded: new Set(S.form.zones.map((z) => z.id)) }, { fields: true }),
+  right: eventPanel('form', 'field:delivery', ALL_OVER),
+}));
+add('reactions-hover', 'Р1', 'реакции: наведение', state({
+  id: 'reactions-hover', left: rLeft({ scene: 'form', source: 'form-ctrl-s' }),
+  center: sceneCenter('form', { fields: true }, { fields: true }),
+  right: eventPanel('form', 'form-ctrl-s', ALL_OVER, { hoverFx: 2, hoverCase: 1 }),
+}));
+add('reactions-add-case', 'Р1', 'реакции: добавить условие', state({
+  id: 'reactions-add-case', left: rLeft({ scene: 'form', source: 'form-ctrl-s' }),
+  center: sceneCenter('form', { fields: true }, { fields: true }),
+  right: eventPanel('form', 'form-ctrl-s', ALL_OVER, { addCase: true }),
+}));
+add('reactions-edit-fx', 'Р1', 'реакции: настройка реакции', state({
+  id: 'reactions-edit-fx', left: rLeft({ scene: 'form', source: 'form-ctrl-s' }),
+  center: sceneCenter('form', { fields: true }, { fields: true }),
+  right: eventPanel('form', 'form-ctrl-s', ALL_OVER, { editFx: 0 }),
+}));
+add('field-commit', 'Р1', 'реакции: ввод в поле', state({
+  id: 'field-commit', left: rLeft({ scene: 'form', source: 'field:num' }),
+  center: sceneCenter('form', { selField: 'num', fields: true, faded: new Set(S.form.zones.map((z) => z.id)) }, { fields: true }),
+  right: eventPanel('form', 'field:num', ALL_OVER),
+}));
+// The «+» of a scene row lists every event the scene can have; the added ones are unavailable.
+add('reactions-add', 'Р1', 'реакции: добавить', state({
+  id: 'reactions-add', left: rLeft({}, { sceneSel: 'form' }),
+  center: sceneCenter('form', { fields: true }, { fields: true }), right: scenePanel('form', { over: ALL_OVER }),
+  overlay: `<div style="position:fixed;left:286px;top:calc(var(--wf-nav-offset) + 300px);z-index:50">${addEventMenu('form', ALL_OVER)}</div>`,
+}));
+
+const POLY = [[0, 264], [346, 264], [346, 324], [0, 324]];
+const POLY_DRAFT = [[365, 252], [1882, 252], [1882, 324], [700, 324]];
+add('polygon', 'Р1', 'многоугольник', state({
+  id: 'polygon', left: left(tree({ sel: { scene: 'list', kind: 'zone', id: '__new' } })),
+  center: sceneCenter('list', {
+    faded: new Set(S.list.zones.map((z) => z.id)),
+    extra: `<svg class="tb-simed-overlay" viewBox="0 0 1920 1200" preserveAspectRatio="none" aria-hidden="true"><polygon class="tb-simed-poly" points="${POLY_DRAFT.map((p) => p.join(',')).join(' ')}"/><polyline class="tb-simed-line tb-simed-line--draft" points="700,324 520,300"/></svg>${POLY_DRAFT.map(([x, y]) => `<span class="tb-simed-handle" style="left:${x / 19.2}%;top:${y / 12}%"></span>`).join('')}<span class="tb-simed-handle" style="left:${520 / 19.2}%;top:${300 / 12}%"></span>`,
+  }, { tool: 3, status: 'Вершин 4' }),
+  right: zonePanel('list', 'list-table', { shapeIdx: 2, points: [...POLY_DRAFT, [520, 300]], over: { role: 'neutral', effects: [] } }).replace('Таблица', 'Новая зона'),
+}));
+void POLY;
+
+add('element-affects', 'Р1', 'элемент: что на него влияет', state({
+  id: 'element-affects', left: left(tree({ sel: { scene: 'form', kind: 'el', id: 'save-error' } })),
+  center: sceneCenter('form', { selEl: 'save-error', showHidden: true, fields: true }, { fields: true }),
+  right: elementPanel('form', 'save-error', { over: SAVE_OVER }),
+}));
+add('element', 'Р1', 'элемент', state({
+  id: 'element', left: left(tree({ sel: { scene: 'list-menu', kind: 'el', id: 'menu' } })),
+  center: sceneCenter('list-menu', { selEl: 'menu', faded: new Set(S['list-menu'].zones.map((z) => z.id)) }),
+  right: elementPanel('list-menu', 'menu'),
+}));
+
+add('field', 'Р1', 'поле на сцене', state({
+  id: 'field', left: left(tree({ sel: { scene: 'form', kind: 'field', id: 'num' } })),
+  center: sceneCenter('form', { selField: 'num', fields: true, faded: new Set(S.form.zones.map((z) => z.id)) }, { tool: 4, fields: true }),
+  right: fieldPanel('form', 'num'),
+}));
+
+// The frame just drawn where «рег. номер» stands on other scenes; the menu asks which field it is.
+const PICK = { x: 422, y: 348, w: 480, h: 72 };
+const pickItem = (title, meta, o = {}) => `<button type="button" class="ou-menu__item" role="menuitem"${o.dis ? ' disabled aria-disabled="true"' : ''}>${o.icon ? `<span class="ou-menu__item-ico">${ic(o.icon, 16)}</span>` : ''}<span class="ou-menu__item-text"><span class="ou-menu__item-title">${title}</span></span>${meta ? `<span class="ou-menu__item-meta">${meta}</span>` : ''}</button>`;
+const pickMenu = `<div class="ou-menu ou-menu--sm" role="menu" aria-label="Какое поле" style="left:${PICK.x / 19.2}%;top:calc(${(PICK.y + PICK.h) / 12}% + var(--ou-space-2));width:var(--wf-size-280);z-index:5">
+${pickItem('Новое поле…', '', { icon: 'plus' })}
+<div class="ou-menu__divider" role="separator"></div><div class="ou-menu__label">Поля сценария</div>
+${pickItem('корреспондент', 'уже на сцене', { dis: true })}
+${pickItem('рег. номер', '7 сцен')}
+${pickItem('тема', 'уже на сцене', { dis: true })}
+${pickItem('исполнитель', 'уже на сцене', { dis: true })}
+</div>`;
+add('field-pick', 'Р1', 'место поля: выбор поля', state({
+  id: 'field-pick', left: left(tree({ sel: { scene: 'form', kind: 'scene' } })),
+  center: sceneCenter('form', {
+    fields: true, fieldList: S.form.fields.filter((p) => p.field !== 'num'), faded: new Set(S.form.zones.map((z) => z.id)),
+    extra: `<div class="tb-simed-field is-selected" style="${box(PICK.x, PICK.y, PICK.w, PICK.h)}">${HANDLES}</div>${pickMenu}`,
+  }, { tool: 4, fields: true, status: 'Место поля · 480 × 72' }),
+  right: scenePanel('form'),
+}));
+
+add('key', 'Р1', 'сочетание клавиш', state({
+  id: 'key', left: left(tree({ sel: { scene: 'form', kind: 'key', id: 'form-ctrl-s' } })),
+  center: sceneCenter('form', { fields: true, faded: new Set(S.form.zones.map((z) => z.id)) }, { fields: true }),
+  right: keyPanel('form', 'form-ctrl-s'),
+}));
+
+// Ends are reactions (owner, 2026-10-18): «Провал» on entering the scene «Документ удалён», and under a condition of
+// «Отмена»; «Завершить прогон» on entering «Документ зарегистрирован».
+add('end', 'Р1', 'реакции: провал при входе на сцену', state({
+  id: 'end', left: rLeft({ scene: 'deleted', source: 'scene:deleted' }),
+  center: sceneCenter('deleted'),
+  right: eventPanel('deleted', 'scene:deleted', ALL_OVER, { editFx: 0 }),
+}));
+add('end-cond', 'Р1', 'реакции: провал по условию', state({
+  id: 'end-cond', left: rLeft({ scene: 'form', source: 'form-cancel' }),
+  center: sceneCenter('form', { fields: true }, { fields: true }),
+  right: eventPanel('form', 'form-cancel', ALL_OVER, { editFx: 0 }),
+}));
+add('end-finish', 'Р1', 'реакции: завершить прогон', state({
+  id: 'end-finish', left: rLeft({ scene: 'done', source: 'scene:done' }),
+  center: sceneCenter('done'),
+  right: eventPanel('done', 'scene:done', ALL_OVER, { editFx: 0 }),
+}));
+
+add('scenario', 'Р1', 'сценарий', state({
+  id: 'scenario', left: left(tree({ sel: { kind: 'scenario' } })),
+  center: sceneCenter('home'), right: scenarioPanel(),
+}));
+add('scenario-settings', 'Р1', 'сценарий: настройки', state({
+  id: 'scenario-settings', left: left(tree({ sel: { kind: 'scenario' } })),
+  center: sceneCenter('home'), right: scenarioPanel({ open: 'all' }),
+}));
+add('scenario-settings-research', 'Р2', 'сценарий: настройки исследовательского', state({
+  id: 'scenario-settings-research', left: left(tree({ sel: { kind: 'scenario' }, research: true })),
+  center: sceneCenter('home'), right: scenarioPanel({ open: 'all', research: true }),
+}));
+add('device', 'Р1', 'устройство', state({
+  id: 'device', left: left(tree({ sel: { kind: 'device', id: 'wuxga' } })),
+  center: sceneCenter('home'), right: deviceProps(),
+}));
+add('field-def', 'Р1', 'поле сценария', state({
+  id: 'field-def', left: left(tree({ sel: { kind: 'field-def', id: 'num' } })),
+  center: sceneCenter('form', { selField: 'num', fields: true, faded: new Set(S.form.zones.map((z) => z.id)) }, { fields: true }), right: fieldDefPanel('num'),
+}));
+// Fields of the kinds «Выбор» and «Флажок» (owner, 2026-10-18, variant «Б»).
+add('field-def-choice', 'Р1', 'поле сценария: выбор', state({
+  id: 'field-def-choice', left: left(tree({ sel: { kind: 'field-def', id: 'delivery' } })),
+  center: sceneCenter('form', { selField: 'delivery', fields: true, faded: new Set(S.form.zones.map((z) => z.id)) }, { fields: true }), right: fieldDefPanel('delivery'),
+}));
+add('field-def-check', 'Р1', 'поле сценария: флажок', state({
+  id: 'field-def-check', left: left(tree({ sel: { kind: 'field-def', id: 'urgent' } })),
+  center: sceneCenter('form', { selField: 'urgent', fields: true, faded: new Set(S.form.zones.map((z) => z.id)) }, { fields: true }), right: fieldDefPanel('urgent'),
+}));
+add('field-choice', 'Р1', 'поле на сцене: выбор', state({
+  id: 'field-choice', left: left(tree({ sel: { scene: 'form', kind: 'field', id: 'delivery' } })),
+  center: sceneCenter('form', { selField: 'delivery', fields: true, faded: new Set(S.form.zones.map((z) => z.id)) }, { tool: 4, fields: true }),
+  right: fieldPanel('form', 'delivery'),
+}));
+add('field-check', 'Р1', 'поле на сцене: флажок', state({
+  id: 'field-check', left: left(tree({ sel: { scene: 'form', kind: 'field', id: 'urgent' } })),
+  center: sceneCenter('form', { selField: 'urgent', fields: true, faded: new Set(S.form.zones.map((z) => z.id)) }, { tool: 4, fields: true }),
+  right: fieldPanel('form', 'urgent'),
+}));
+add('field-list', 'Р1', 'поле на сцене: список', state({
+  id: 'field-list', left: left(tree({ sel: { scene: 'form', kind: 'field', id: 'doctype' } })),
+  center: sceneCenter('form', { selField: 'doctype', fields: true, faded: new Set(S.form.zones.map((z) => z.id)) }, { tool: 4, fields: true }),
+  right: fieldPanel('form', 'doctype'),
+}));
+add('goal-check', 'Р1', 'проверка цели', state({
+  id: 'goal-check', left: left(tree({ sel: { kind: 'check', id: 'corr' } })),
+  center: sceneCenter('done'), right: goalCheckPanel('corr'),
+}));
+
+add('menu-file', 'Р1', 'меню «Файл»', state({
+  id: 'menu-file', head: header({ menu: 'Файл', save: 'dirty' }), left: left(tree({ sel: { scene: 'form', kind: 'scene' } })),
+  center: sceneCenter('form', { fields: true }, { fields: true }), right: scenePanel('form'),
+  overlay: `<div class="ou-menu ou-menu--sm" role="menu" aria-label="Файл" style="position:fixed;left:var(--ou-space-6);top:calc(var(--wf-nav-offset) + var(--wf-size-72));z-index:50;min-width:var(--wf-size-280)"><button type="button" class="ou-menu__item" role="menuitem"><span class="ou-menu__item-ico">${ic('save', 16)}</span><span class="ou-menu__item-text"><span class="ou-menu__item-title">Сохранить</span></span><span class="ou-menu__item-meta">Ctrl+S</span></button><button type="button" class="ou-menu__item" role="menuitem" onclick="showState(null,'save-revert')"><span class="ou-menu__item-ico">${ic('history', 16)}</span><span class="ou-menu__item-text"><span class="ou-menu__item-title">Вернуть сохранённую версию…</span></span><span class="ou-menu__item-meta"></span></button><div class="ou-menu__divider" role="separator"></div><button type="button" class="ou-menu__item" role="menuitem"><span class="ou-menu__item-ico">${ic('download', 16)}</span><span class="ou-menu__item-text"><span class="ou-menu__item-title">Выгрузить архив .scenario.zip</span></span><span class="ou-menu__item-meta"></span></button><button type="button" class="ou-menu__item" role="menuitem"><span class="ou-menu__item-ico">${ic('upload', 16)}</span><span class="ou-menu__item-text"><span class="ou-menu__item-title">Загрузить архив…</span></span><span class="ou-menu__item-meta"></span></button><div class="ou-menu__divider" role="separator"></div><button type="button" class="ou-menu__item" role="menuitem" onclick="showState(null,'save-close')"><span class="ou-menu__item-ico">${ic('x', 16)}</span><span class="ou-menu__item-text"><span class="ou-menu__item-title">Закрыть редактор</span></span><span class="ou-menu__item-meta"></span></button></div>`,
+}));
+add('pane-collapsed', 'Р1', 'окно: сценарий свёрнут', state({
+  id: 'pane-collapsed', left: left('', 'scenes', true, { topCollapsed: true, images: imagesPane({ open: ['screens', 'dialogs', 'dir'] }) }),
+  center: sceneCenter('form', { fields: true }, { fields: true }), right: scenePanel('form'),
+}));
+add('menu-view', 'Р1', 'меню «Вид»', state({
+  id: 'menu-view', head: header({ menu: 'Вид' }), left: left(tree({ sel: { scene: 'form', kind: 'scene' } })),
+  center: sceneCenter('form', { fields: true }, { fields: true }), right: scenePanel('form'),
+  overlay: `<div class="ou-menu ou-menu--sm" role="menu" aria-label="Вид" style="position:fixed;left:calc(var(--ou-space-6) + var(--wf-size-120));top:calc(var(--wf-nav-offset) + var(--wf-size-72));z-index:50;min-width:var(--wf-size-280)"><button type="button" class="ou-menu__item" role="menuitem"><span class="ou-menu__item-ico">${ic('square-mouse-pointer', 16)}</span><span class="ou-menu__item-text"><span class="ou-menu__item-title">Сцена</span></span><span class="ou-menu__item-meta"></span></button><button type="button" class="ou-menu__item" role="menuitem"><span class="ou-menu__item-ico">${ic('waypoints', 16)}</span><span class="ou-menu__item-text"><span class="ou-menu__item-title">Карта</span></span><span class="ou-menu__item-meta"></span></button><button type="button" class="ou-menu__item" role="menuitem"><span class="ou-menu__item-ico">${ic('layout-grid', 16)}</span><span class="ou-menu__item-text"><span class="ou-menu__item-title">Галерея изображений</span></span><span class="ou-menu__item-meta">Ctrl+Shift+G</span></button><div class="ou-menu__divider" role="separator"></div><button type="button" class="ou-menu__item is-selected" role="menuitemcheckbox" aria-checked="true"><span class="ou-menu__check">${ic('check', 14)}</span><span class="ou-menu__item-text"><span class="ou-menu__item-title">Показывать поля</span></span><span class="ou-menu__item-meta"></span></button><button type="button" class="ou-menu__item is-selected" role="menuitemcheckbox" aria-checked="true"><span class="ou-menu__check">${ic('check', 14)}</span><span class="ou-menu__item-text"><span class="ou-menu__item-title">Показывать зоны действий</span></span><span class="ou-menu__item-meta"></span></button><button type="button" class="ou-menu__item" role="menuitemcheckbox" aria-checked="false"><span class="ou-menu__check">${ic('check', 14)}</span><span class="ou-menu__item-text"><span class="ou-menu__item-title">Показывать порядок обхода</span></span><span class="ou-menu__item-meta"></span></button><button type="button" class="ou-menu__item" role="menuitemcheckbox" aria-checked="false"><span class="ou-menu__check">${ic('check', 14)}</span><span class="ou-menu__item-text"><span class="ou-menu__item-title">Показывать вид в фокусе</span></span><span class="ou-menu__item-meta"></span></button><div class="ou-menu__divider" role="separator"></div><button type="button" class="ou-menu__item" role="menuitem"><span class="ou-menu__item-ico">${ic('maximize', 16)}</span><span class="ou-menu__item-text"><span class="ou-menu__item-title">Вписать в окно</span></span><span class="ou-menu__item-meta">Ctrl+0</span></button><div class="ou-menu__divider" role="separator"></div><button type="button" class="ou-menu__item is-selected" role="menuitemcheckbox" aria-checked="true"><span class="ou-menu__check">${ic('check', 14)}</span><span class="ou-menu__item-text"><span class="ou-menu__item-title">Левая панель</span></span><span class="ou-menu__item-meta">Ctrl+B</span></button><button type="button" class="ou-menu__item is-selected" role="menuitemcheckbox" aria-checked="true"><span class="ou-menu__check">${ic('check', 14)}</span><span class="ou-menu__item-text"><span class="ou-menu__item-title">Панель свойств</span></span><span class="ou-menu__item-meta">Ctrl+Alt+B</span></button><button type="button" class="ou-menu__item" role="menuitemcheckbox" aria-checked="false"><span class="ou-menu__check">${ic('check', 14)}</span><span class="ou-menu__item-text"><span class="ou-menu__item-title">Проверки</span></span><span class="ou-menu__item-meta"></span></button></div>`,
+}));
+add('menu-insert', 'Р1', 'меню «Вставка»', state({
+  id: 'menu-insert', head: header({ menu: 'Вставка' }), left: left(tree({ sel: { scene: 'form', kind: 'scene' } })),
+  center: sceneCenter('form', { fields: true }, { fields: true }), right: scenePanel('form'),
+  overlay: `<div class="ou-menu ou-menu--sm" role="menu" aria-label="Вставка" style="position:fixed;left:calc(var(--ou-space-6) + var(--wf-size-180));top:calc(var(--wf-nav-offset) + var(--wf-size-72));z-index:50;min-width:var(--wf-size-240)"><button type="button" class="ou-menu__item" aria-haspopup="menu" role="menuitem"><span class="ou-menu__item-ico">${ic('image', 16)}</span><span class="ou-menu__item-text"><span class="ou-menu__item-title">Элемент</span></span><span class="ou-menu__chevron">${ic('chevron-right', 14)}</span></button><button type="button" class="ou-menu__item" aria-haspopup="menu" role="menuitem"><span class="ou-menu__item-ico">${ic('square-dashed', 16)}</span><span class="ou-menu__item-text"><span class="ou-menu__item-title">Зона</span></span><span class="ou-menu__chevron">${ic('chevron-right', 14)}</span></button><div style="position:relative"><button type="button" class="ou-menu__item" aria-haspopup="menu" role="menuitem" style="background:var(--ou-bg-hover)"><span class="ou-menu__item-ico">${ic('rectangle-ellipsis', 16)}</span><span class="ou-menu__item-text"><span class="ou-menu__item-title">Поле</span></span><span class="ou-menu__chevron">${ic('chevron-right', 14)}</span></button><div class="ou-menu ou-menu--sm" role="menu" aria-label="Поле" style="position:absolute;left:100%;top:-6px;margin-left:4px;min-width:var(--wf-size-180)"><button type="button" class="ou-menu__item" role="menuitem"><span class="ou-menu__item-ico">${ic('text-cursor-input', 16)}</span><span class="ou-menu__item-text"><span class="ou-menu__item-title">Текст</span></span></button><button type="button" class="ou-menu__item" role="menuitem"><span class="ou-menu__item-ico">${ic('square-check', 16)}</span><span class="ou-menu__item-text"><span class="ou-menu__item-title">Флажок</span></span></button><button type="button" class="ou-menu__item" role="menuitem"><span class="ou-menu__item-ico">${ic('circle-dot', 16)}</span><span class="ou-menu__item-text"><span class="ou-menu__item-title">Выбор</span></span></button><button type="button" class="ou-menu__item" role="menuitem"><span class="ou-menu__item-ico">${ic('square-chevron-down', 16)}</span><span class="ou-menu__item-text"><span class="ou-menu__item-title">Список</span></span></button></div></div><div class="ou-menu__divider" role="separator"></div><button type="button" class="ou-menu__item" role="menuitem"><span class="ou-menu__item-ico">${ic('keyboard', 16)}</span><span class="ou-menu__item-text"><span class="ou-menu__item-title">Сочетание клавиш</span></span></button><button type="button" class="ou-menu__item" aria-haspopup="menu" role="menuitem"><span class="ou-menu__item-ico">${ic('square-menu', 16)}</span><span class="ou-menu__item-text"><span class="ou-menu__item-title">Меню</span></span><span class="ou-menu__chevron">${ic('chevron-right', 14)}</span></button></div>`,
+}));
+add('menu-edit', 'Р1', 'меню «Правка»', state({
+  id: 'menu-edit', head: header({ menu: 'Правка' }), left: left(tree({ sel: { scene: 'form', kind: 'scene' } })),
+  center: sceneCenter('form', { fields: true }, { fields: true }), right: scenePanel('form'),
+  overlay: `<div class="ou-menu ou-menu--sm" role="menu" aria-label="Правка" style="position:fixed;left:calc(var(--ou-space-6) + var(--wf-size-56));top:calc(var(--wf-nav-offset) + var(--wf-size-72));z-index:50"><button type="button" class="ou-menu__item" role="menuitem"><span class="ou-menu__item-ico">${ic('undo-2', 16)}</span><span class="ou-menu__item-text"><span class="ou-menu__item-title">Отменить</span></span><span class="ou-menu__item-meta">Ctrl+Z</span></button><button type="button" class="ou-menu__item" role="menuitem"><span class="ou-menu__item-ico">${ic('redo-2', 16)}</span><span class="ou-menu__item-text"><span class="ou-menu__item-title">Повторить</span></span><span class="ou-menu__item-meta">Ctrl+Shift+Z</span></button><div class="ou-menu__divider" role="separator"></div><button type="button" class="ou-menu__item" role="menuitem"><span class="ou-menu__item-ico">${ic('scissors', 16)}</span><span class="ou-menu__item-text"><span class="ou-menu__item-title">Вырезать</span></span><span class="ou-menu__item-meta">Ctrl+X</span></button><button type="button" class="ou-menu__item" role="menuitem"><span class="ou-menu__item-ico">${ic('copy', 16)}</span><span class="ou-menu__item-text"><span class="ou-menu__item-title">Копировать</span></span><span class="ou-menu__item-meta">Ctrl+C</span></button><button type="button" class="ou-menu__item" role="menuitem"><span class="ou-menu__item-ico">${ic('clipboard-paste', 16)}</span><span class="ou-menu__item-text"><span class="ou-menu__item-title">Вставить</span></span><span class="ou-menu__item-meta">Ctrl+V</span></button><button type="button" class="ou-menu__item" role="menuitem"><span class="ou-menu__item-ico">${ic('copy-plus', 16)}</span><span class="ou-menu__item-text"><span class="ou-menu__item-title">Дублировать</span></span><span class="ou-menu__item-meta">Ctrl+D</span></button><button type="button" class="ou-menu__item" role="menuitem"><span class="ou-menu__item-ico">${ic('trash-2', 16)}</span><span class="ou-menu__item-text"><span class="ou-menu__item-title">Удалить</span></span><span class="ou-menu__item-meta">Delete</span></button><div class="ou-menu__divider" role="separator"></div><button type="button" class="ou-menu__item" role="menuitem"><span class="ou-menu__item-ico">${ic('square-dashed-mouse-pointer', 16)}</span><span class="ou-menu__item-text"><span class="ou-menu__item-title">Выделить всё на сцене</span></span><span class="ou-menu__item-meta">Ctrl+A</span></button></div>`,
+}));
+add('panels-hidden', 'Р1', 'панели свёрнуты', state({
+  id: 'panels-hidden', hide: ['left', 'right'],
+  left: left(tree({ sel: { scene: 'form', kind: 'scene' } })),
+  center: sceneCenter('form', { fields: true }, { fields: true }), right: scenePanel('form'),
+}));
+// «+» of a row with children of several types opens a menu of those types (owner, 2026-10-18).
+add('tree-add', 'Р1', 'дерево: меню «+» у сцены', state({
+  id: 'tree-add', left: left(tree({ sel: { scene: 'form', kind: 'scene' } })),
+  center: sceneCenter('form', { fields: true }, { fields: true }), right: scenePanel('form'),
+  overlay: `<div class="ou-menu ou-menu--sm" role="menu" aria-label="Добавить в сцену" style="position:fixed;left:258px;top:calc(var(--wf-nav-offset) + 477px);z-index:50;min-width:var(--wf-size-220)"><button type="button" class="ou-menu__item" aria-haspopup="menu" role="menuitem"><span class="ou-menu__item-ico">${ic('image', 16)}</span><span class="ou-menu__item-text"><span class="ou-menu__item-title">Элемент</span></span><span class="ou-menu__chevron">${ic('chevron-right', 14)}</span></button><div style="position:relative"><button type="button" class="ou-menu__item" aria-haspopup="menu" role="menuitem" style="background:var(--ou-bg-hover)"><span class="ou-menu__item-ico">${ic('square-dashed', 16)}</span><span class="ou-menu__item-text"><span class="ou-menu__item-title">Зона</span></span><span class="ou-menu__chevron">${ic('chevron-right', 14)}</span></button><div class="ou-menu ou-menu--sm ou-menu__sub" style="position:absolute;left:100%;top:-6px;margin-left:4px;min-width:var(--wf-size-180)" role="menu" aria-label="Зона"><button type="button" class="ou-menu__item" role="menuitem"><span class="ou-menu__item-ico">${ic('square', 16)}</span><span class="ou-menu__item-text"><span class="ou-menu__item-title">Прямоугольник</span></span></button><button type="button" class="ou-menu__item" role="menuitem"><span class="ou-menu__item-ico">${ic('circle', 16)}</span><span class="ou-menu__item-text"><span class="ou-menu__item-title">Эллипс</span></span></button><button type="button" class="ou-menu__item" role="menuitem"><span class="ou-menu__item-ico">${ic('pentagon', 16)}</span><span class="ou-menu__item-text"><span class="ou-menu__item-title">Многоугольник</span></span></button></div></div><button type="button" class="ou-menu__item" role="menuitem"><span class="ou-menu__item-ico">${ic('rectangle-ellipsis', 16)}</span><span class="ou-menu__item-text"><span class="ou-menu__item-title">Поле на сцене…</span></span></button><button type="button" class="ou-menu__item" role="menuitem"><span class="ou-menu__item-ico">${ic('keyboard', 16)}</span><span class="ou-menu__item-text"><span class="ou-menu__item-title">Сочетание клавиш</span></span></button><button type="button" class="ou-menu__item" aria-haspopup="menu" role="menuitem"><span class="ou-menu__item-ico">${ic('square-menu', 16)}</span><span class="ou-menu__item-text"><span class="ou-menu__item-title">Меню</span></span><span class="ou-menu__chevron">${ic('chevron-right', 14)}</span></button></div>`,
+}));
+add('tree-menu', 'Р1', 'меню строки дерева', state({
+  id: 'tree-menu', left: left(tree({ sel: { scene: 'form', kind: 'scene' } })),
+  center: sceneCenter('form', { fields: true }, { fields: true }), right: scenePanel('form'),
+  overlay: `<div class="ou-menu ou-menu--sm" role="menu" aria-label="Действия со сценой" style="position:fixed;left:288px;top:calc(var(--wf-nav-offset) + 477px);z-index:50"><button type="button" class="ou-menu__item" role="menuitem"><span class="ou-menu__item-ico">${ic('plus', 16)}</span><span class="ou-menu__item-text"><span class="ou-menu__item-title">Добавить сцену</span></span><span class="ou-menu__item-meta"></span></button><button type="button" class="ou-menu__item" role="menuitem"><span class="ou-menu__item-ico">${ic('copy-plus', 16)}</span><span class="ou-menu__item-text"><span class="ou-menu__item-title">Дублировать</span></span><span class="ou-menu__item-meta">Ctrl+D</span></button><button type="button" class="ou-menu__item" role="menuitem"><span class="ou-menu__item-ico">${ic('copy', 16)}</span><span class="ou-menu__item-text"><span class="ou-menu__item-title">Копировать</span></span><span class="ou-menu__item-meta">Ctrl+C</span></button><button type="button" class="ou-menu__item" role="menuitem"><span class="ou-menu__item-ico">${ic('clipboard-paste', 16)}</span><span class="ou-menu__item-text"><span class="ou-menu__item-title">Вставить</span></span><span class="ou-menu__item-meta">Ctrl+V</span></button><button type="button" class="ou-menu__item" role="menuitem"><span class="ou-menu__item-ico">${ic('pencil', 16)}</span><span class="ou-menu__item-text"><span class="ou-menu__item-title">Переименовать</span></span><span class="ou-menu__item-meta">F2</span></button><div class="ou-menu__divider"></div><button type="button" class="ou-menu__item" role="menuitem"><span class="ou-menu__item-ico">${ic('circle-play', 16)}</span><span class="ou-menu__item-text"><span class="ou-menu__item-title">Сделать стартовой</span></span></button><div class="ou-menu__divider"></div><button type="button" class="ou-menu__item ou-menu__item--danger" role="menuitem"><span class="ou-menu__item-ico">${ic('trash-2', 16)}</span><span class="ou-menu__item-text"><span class="ou-menu__item-title">Удалить</span></span><span class="ou-menu__item-meta">Delete</span></button></div>`,
+}));
+add('checks', 'Р1', 'проверки: ошибки', state({
+  id: 'checks', head: header({ err: 2, warn: 2 }),
+  left: left(tree({ sel: { scene: 'form', kind: 'zone', id: 'form-save' } })),
+  center: sceneCenter('form', { selZone: 'form-save', errZone: 'form-save', fields: true }, { fields: true }),
+  right: zonePanel('form', 'form-save', { over: { effects: [] }, errMsg: 'Зоне действия нужна хотя бы одна реакция' }),
+  dock: dock({ open: true, err: 2, warn: 2, list: CHECKS }),
+}));
+
+add('checks-clean', 'Р1', 'проверки: проблем нет', state({
+  id: 'checks-clean', head: header({ err: 0, warn: 0 }),
+  left: left(tree({ sel: { scene: 'form', kind: 'scene' } })),
+  center: sceneCenter('form', { fields: true }, { fields: true }), right: scenePanel('form'),
+  dock: dock({ open: true, err: 0, warn: 0, list: '<div class="ou-empty ou-empty--inline ou-empty--tone-success"><div class="ou-empty__content"><h2 class="ou-empty__title">Проблем не найдено</h2><p class="ou-empty__desc">Сценарий проходит все проверки; участники видят последнюю версию</p></div></div>' }),
+}));
+add('run', 'Р1', 'тестовый прогон', runState({ id: 'run', scene: 'form', rows: 9 }));
+add('run-done', 'Р1', 'тестовый прогон: итог', runState({
+  id: 'run-done', scene: 'done', rows: 13, clock: '1:12',
+  result: `<div class="ou-card ou-card--outlined ou-card--sm"><div class="ou-card__header">${row(`<h2 class="ou-text ou-text--heading-s">Прогон завершён</h2>${grow}${tag('цель достигнута частично', 'warning')}`)}</div><div class="ou-card__body">${col(`${grid(['Проверка', 'Значение', ''], [
+    ['корреспондент', 'ООО «Ромашка»', ic('circle-check', 16)], ['рег. номер', 'ВХ-1183', ic('circle-check', 16)],
+    ['тема', 'Запрос коммерческого…', ic('circle-check', 16)], ['исполнитель', '—', ic('circle-x', 16)],
+  ], { center: [2] })}
+${txt('Доля по весам 0,8', 'body-s')}`, 4)}</div></div>`,
+}));
+
+add('conflict', 'Р1', 'конфликт 409', state({
+  id: 'conflict', left: left(tree({ sel: { scene: 'form', kind: 'scene' } })),
+  center: sceneCenter('form', { fields: true }, { fields: true }), right: scenePanel('form'),
+  overlay: dialog({
+    size: 'm', icon: 'triangle-alert', tone: 'warning', title: 'Сценарий сохранён другим автором',
+    desc: 'Иванова А. В. сохранила сценарий в 14:32, пока вы его правили. Ваши изменения не сохранены: скачайте их архивом или загрузите её версию.',
+    between: true,
+    foot: `${btn('Скачать мою версию', { v: 'ghost', icon: 'download' })}<span>${btn('Загрузить его версию', { v: 'primary', icon: 'rotate-ccw' })}</span>`,
+  }),
+}));
+
+// Saving (owner, 2026-10-18): unsaved edits, the question on close, going back to the saved version.
+add('save-dirty', 'Р1', 'сохранение: есть несохранённые изменения', state({
+  id: 'save-dirty', head: header({ save: 'dirty' }), left: left(tree({ sel: { scene: 'form', kind: 'scene' } })),
+  center: sceneCenter('form', { fields: true }, { fields: true }), right: scenePanel('form'),
+}));
+add('save-close', 'Р1', 'сохранение: закрыть с несохранённым', state({
+  id: 'save-close', head: header({ save: 'dirty' }), left: left(tree({ sel: { scene: 'form', kind: 'scene' } })),
+  center: sceneCenter('form', { fields: true }, { fields: true }), right: scenePanel('form'),
+  overlay: dialog({
+    size: 'm', icon: 'circle-help', tone: 'info', title: 'Сохранить изменения в сценарии?',
+    desc: 'Изменения после 14:05 не сохранены. Если не сохранить, участники и тесты продолжат получать версию от 14:05.',
+    between: true,
+    foot: `${btn('Не сохранять', { v: 'ghost' })}<span class="ou-stack ou-stack--row ou-stack--gap-2">${btn('Отмена', { go: 'save-dirty' })}${btn('Сохранить', { v: 'primary', icon: 'save' })}</span>`,
+  }),
+}));
+add('save-revert', 'Р1', 'сохранение: вернуть сохранённую версию', state({
+  id: 'save-revert', head: header({ save: 'dirty' }), left: left(tree({ sel: { scene: 'form', kind: 'scene' } })),
+  center: sceneCenter('form', { fields: true }, { fields: true }), right: scenePanel('form'),
+  overlay: dialog({
+    size: 'm', icon: 'history', tone: 'warning', title: 'Вернуть сохранённую версию?',
+    desc: 'Все изменения после сохранения в 14:05 будут отброшены, в том числе история правок. Отменить это нельзя.',
+    foot: `${btn('Отмена', { go: 'save-dirty' })}${btn('Вернуть версию от 14:05', { v: 'destructive', icon: 'history' })}`,
+  }),
+}));
+add('restore', 'Р1', 'правки не дошли до сервера', state({
+  id: 'restore', head: header({ save: 'ok' }),
+  banner: `<div class="wf-simed__banner"><div class="ou-banner ou-banner--warning"><span class="ou-banner__ico">${ic('triangle-alert', 18)}</span><div class="ou-banner__body"><div class="ou-banner__title">Есть несохранённые изменения от 17.10, 14:07</div><div class="ou-banner__desc">Редактор закрылся, не сохранив их; они остались в автокопии. Восстановленные изменения вернутся несохранёнными — их можно проверить и сохранить.</div></div><div class="ou-banner__actions">${btn('Удалить', { v: 'ghost', s: 's' })}${btn('Восстановить', { v: 'primary', s: 's' })}</div></div></div>`,
+  left: left(tree({ sel: { scene: 'home', kind: 'scene' } })),
+  center: sceneCenter('home'), right: scenePanel('home'),
+}));
+
+/* Р2 */
+const r2head = (o = {}) => header({ sub: R2SUB, ...o });
+add('research', 'Р2', 'исследовательский: финал', state({
+  id: 'research', head: r2head({ sub: 'Исследовательский · Монитор WUXGA · 16 сцен · 2 финала' }),
+  left: left(tree({ sel: { scene: 'done', kind: 'scene' }, stages: true, research: true, focus: true })),
+  center: sceneCenter('done'), right: eventPanel('done', 'scene:done', ALL_OVER, { editFx: 0, research: true }),
+}));
+add('research-zone', 'Р2', 'исследовательский: зона без роли', state({
+  id: 'research-zone', head: r2head({ sub: 'Исследовательский · Монитор WUXGA · 16 сцен · 2 финала' }),
+  left: left(tree({ sel: { scene: 'list', kind: 'zone', id: 'list-create' }, stages: true, research: true, focus: true })),
+  center: sceneCenter('list', { selZone: 'list-create', free: true }), right: zonePanel('list', 'list-create', { research: true, r2: true }),
+}));
+add('stage', 'Р2', 'этап', state({
+  id: 'stage', head: r2head(), left: left(tree({ sel: { kind: 'stage', id: 'reg' }, stages: true, focus: true })),
+  center: sceneCenter('form', { fields: true }, { fields: true }), right: stagePanel('reg'),
+}));
+// Dragging «Карточка · подтверждение» from «Сохранение» into «Регистрация», in front of «Карточка · исполнители».
+add('tree-drag', 'Р2', 'дерево: перетаскивание', state({
+  id: 'tree-drag', head: r2head(), left: left(tree({ sel: {}, stages: true, focus: true, collapsed: ['start'], drag: { id: 'form-confirm', before: 'form-exec' } })),
+  center: sceneCenter('form-confirm', { fields: true }, { fields: true }), right: scenePanel('form-confirm'),
+}));
+add('variant', 'Р2', 'устройство: оптимум', state({
+  id: 'variant', head: r2head(), left: left(tree({ sel: { kind: 'device', id: 'wuxga' }, stages: true, focus: true })),
+  center: sceneCenter('home'), right: variantPanel(),
+}));
+// Selecting «Маршруты» in the tree shows the map with every route; selecting a route — with that route only.
+add('routes', 'Р2', 'маршруты: все на карте', state({
+  id: 'routes', head: r2head({ mode: 'map' }), left: left(tree({ sel: { kind: 'routes' }, stages: true, focus: true })),
+  center: `${mapTools('Маршруты')}${row(routeLayers())}${mapView2({ routes: true })}`, right: routesPanel(),
+}));
+add('devices', 'Р2', 'устройства: список', state({
+  id: 'devices', head: r2head(), left: left(tree({ sel: { kind: 'devices' }, stages: true, focus: true })),
+  // The presets menu opens from the «+» of the «Устройства» row in the tree.
+  center: sceneCenter('home'), right: devicesPanel(),
+  // The menu is taller than the room above or below the row: it opens beside the «+», shifted up to fit the window.
+  overlay: `<div style="position:fixed;left:286px;top:calc(var(--wf-nav-offset) + 288px);z-index:50">${devicesPanel({ menu: 'only' }).replace('top:calc(100% + var(--ou-space-1))', 'top:0')}</div>`,
+}));
+add('devices-two', 'Р2', 'два устройства', state({
+  id: 'devices-two', head: r2head({ sub: 'Контрольный · 2 устройства · 16 сцен · 3 этапа', err: 3, warn: 0, devices: DEVICES, noCanvas: true }),
+  left: left(tree({ sel: { kind: 'stage-device', id: 'reg:laptop' }, stages: true, focus: true, devices: DEVICES })),
+  center: `<!--wf-ctx:--><div class="ou-uploader" role="button" tabindex="0" aria-label="Загрузить скриншоты"><span class="ou-uploader__icon">${ic('upload', 24)}</span><span class="ou-uploader__title">Скриншоты этапа «Регистрация» для устройства «Ноутбук»</span><span class="ou-uploader__sub">1366 × 768 px · PNG, JPEG или WebP · до 2 МБ</span><span class="ou-uploader__cta" aria-hidden="true">Выбрать файлы</span></div>`,
+  right: stageDevicePanel(),
+  dock: dock({ open: true, err: 3, warn: 0, list: problems(['Начало работы', 'Регистрация', 'Сохранение'].map((s) => [ERR_I, `У устройства «Ноутбук» нет сцен в этапе «${s}»`, btn(`${s} › Ноутбук`, { v: 'ghost', s: 's' })])) }),
+}));
+add('route-edit', 'Р2', 'маршрут: один на карте', state({
+  id: 'route-edit', head: r2head({ mode: 'map' }), left: left(tree({ sel: { kind: 'route', id: 'file' }, stages: true, focus: true })),
+  center: `${mapTools('Маршруты')}${row(routeLayers(['create', 'keys']))}${mapView2({ routes: true, routesOff: ['create', 'keys'] })}`, right: routeSummary(),
+}));
+add('cost', 'Р2', 'стоимость и клавиатура', state({
+  id: 'cost', head: r2head(), left: left(tree({ sel: { scene: 'list', kind: 'zone', id: 'list-create' }, stages: true, focus: true })),
+  center: sceneCenter('list', { selZone: 'list-create' }),
+  right: zonePanel('list', 'list-create', { r2: true, costOpen: true, cost: '', focusN: '1 из 6', inRoutes: 'Входит в маршрут «Кнопка „+ Создать“» · веха 1' }),
+}));
+const fo = focusOverlay();
+add('focus-order', 'Р2', 'порядок обхода', state({
+  id: 'focus-order', head: r2head(), left: left(tree({ sel: { scene: 'form', kind: 'order' }, stages: true, focus: true })),
+  center: sceneCenter('form', { fields: true, nums: fo.nums, extra: fo.extra, faded: new Set() }, { fields: true, order: true }),
+  right: orderPanel(),
+}));
+const menu = S['list-menu'].elements.find((e) => e.id === 'menu');
+const mz = S['list-menu'].zones.find((z) => z.id === 'menu-create');
+const recolorPreview = `<img src="${IMG('file-menu')}" alt="" style="${box(menu.x, menu.y, menu.w, menu.h)};filter:url(#tb-recolor-demo);clip-path:inset(${((mz.y - menu.y) / menu.h * 100).toFixed(2)}% ${((menu.x + menu.w - mz.x - mz.w) / menu.w * 100).toFixed(2)}% ${((menu.y + menu.h - mz.y - mz.h) / menu.h * 100).toFixed(2)}% ${((mz.x - menu.x) / menu.w * 100).toFixed(2)}%)" />
+<div class="tb-simed-group" style="${box(24, 134, 394, 266)}"><span class="tb-simed-group__tag">${tag('Меню «Файл»', 'info')}</span></div>`;
+// The menu bar of «Входящие»: Alt or F10 puts the highlight on «Файл»; ↓ or Enter opens it (the zone's own reaction).
+const lf = S.list.zones.find((z) => z.id === 'list-file');
+const barPreview = `<div class="tb-simed-hit tb-simed-hit--row is-on" style="${box(lf.x, lf.y, lf.w, lf.h)}" aria-hidden="true"></div>
+<div class="tb-simed-group" style="${box(lf.x - 4, lf.y - 4, 460, lf.h + 8)}"><span class="tb-simed-group__tag">${tag('Строка меню', 'info')}</span></div>`;
+add('menu-bar', 'Р2', 'меню: строка меню', state({
+  id: 'menu-bar', head: r2head(), left: left(tree({ sel: { scene: 'list', kind: 'group' }, stages: true, focus: true, groups: ['Строка меню'] })),
+  center: sceneCenter('list', { extra: barPreview, faded: new Set(S.list.zones.map((z) => z.id)) }, { focusPreview: true, status: 'Alt нажат · в фокусе: «Файл»' }),
+  right: groupPanel('bar'),
+}));
+// Items of a menu are clicked on the canvas in order, as the Tab order is (owner, 2026-10-18).
+add('menu-pick', 'Р2', 'меню: пункты кликами', state({
+  id: 'menu-pick', head: r2head(), left: left(tree({ sel: { scene: 'list-menu', kind: 'group' }, stages: true, focus: true, groups: ['Меню «Файл»'] })),
+  center: sceneCenter('list-menu', { nums: { 'menu-create': { n: '1', kind: 'focus' }, 'menu-other': { n: '2', kind: 'focus' } }, faded: new Set() }, { status: 'Кликните зоны пунктов по порядку · повторный клик убирает пункт · Enter — готово · Esc — отмена' }),
+  right: groupPanel('drop', { picking: true }),
+}));
+add('group', 'Р2', 'меню: выпадающее', state({
+  id: 'group', head: r2head(), left: left(tree({ sel: { scene: 'list-menu', kind: 'group' }, stages: true, focus: true, groups: ['Меню «Файл»'] })),
+  center: sceneCenter('list-menu', { extra: recolorPreview, faded: new Set(['menu-other', 'menu-create']) }, { focusPreview: true, status: 'В фокусе: «Создать входящий»' }),
+  right: groupPanel(),
+}));
+add('run-axes', 'Р2', 'прогон: оси и оптимум', runState({
+  id: 'run-axes', scene: 'done', rows: 13, clock: '1:12',
+  result: `<div class="ou-card ou-card--outlined ou-card--sm"><div class="ou-card__header">${row(`<h2 class="ou-text ou-text--heading-s">Прогон завершён</h2>${grow}${tag('цель достигнута', 'success')}`)}</div><div class="ou-card__body">${col(`<div class="ou-lgrid ou-lgrid--cols-2 ou-lgrid--gap-1">${kpi('Результат', '1,00')}${kpi('Эффективность', '0,71')}${kpi('Точность', '0,95')}${kpi('Время', 'выкл.')}</div>
+${kv([['Маршрут', 'Меню «Файл» · оценка 0,8'], ['Стоимость прогона', '13'], ['Стоимость маршрута', '11,5'], ['Оптимум', '10,5']])}
+${btn('Показать оптимум на карте', { v: 'ghost', s: 's', icon: 'waypoints', go: 'map-opt' })}`, 4)}</div></div>`,
+}));
+add('run-research', 'Р2', 'прогон: исследовательский', runState({
+  id: 'run-research', scene: 'done', rows: 13, clock: '1:20', research: true,
+  result: `<div class="ou-card ou-card--outlined ou-card--sm"><div class="ou-card__header">${row(`<h2 class="ou-text ou-text--heading-s">Прогон завершён</h2>${grow}${tag('финал: Зарегистрировал документ', 'success')}`)}</div><div class="ou-card__body">${col(`<div class="ou-lgrid ou-lgrid--cols-3 ou-lgrid--gap-1">${kpi('Эффективность', '0,79')}${kpi('Потерянность', '0,19')}${kpi('Сцен', '12 / 10')}</div>
+${kv([['Финал', 'Зарегистрировал документ · целевой'], ['Маршрут', 'Кнопка «+ Создать» · оценка 1'], ['C(прогон)', '14'], ['C* оптимум', '10,5']])}`, 4)}</div></div>`,
+}));
+
+/* Р3 */
+add('map', 'Р3', 'карта', state({
+  id: 'map', map: true, head: r2head({ mode: 'map' }),
+  center: `${mapTools('Ничего')}${mapView2()}`, right: variantPanel(),
+}));
+// The optimum alone (2026-10-18 audit): highlighting and its figures; choosing a transition action belongs to the route mode.
+add('map-opt', 'Р3', 'карта: оптимум', state({
+  id: 'map-opt', map: true, head: r2head({ mode: 'map' }),
+  center: `${mapTools('Оптимум')}${mapView2({ opt: true })}`, right: variantPanel(),
+}));
+add('route-pick', 'Р3', 'маршрут: переход с карты', state({
+  id: 'route-pick', head: r2head({ mode: 'map' }), left: left(tree({ sel: { kind: 'route', id: 'file' }, stages: true, focus: true })),
+  center: `${mapTools('Маршруты')}${row(routeLayers(['create', 'keys']))}${mapView2({ routes: true, routesOff: ['create', 'keys'], chooser: true })}`, right: routeSummary({ picking: true }),
+}));
+add('map-select', 'Р3', 'карта: выделена сцена', state({
+  id: 'map-select', map: true, head: r2head({ mode: 'map' }),
+  center: `${mapTools('Ничего')}${mapView2({ sel: 'form' })}`, right: scenePanel('form'),
+}));
+add('map-link', 'Р3', 'карта: новая связь', state({
+  id: 'map-link', map: true, head: r2head({ mode: 'map' }),
+  center: `${mapTools('Ничего')}${mapView2({ link: { from: 'list-menu', to: 'list-delete' } })}`, right: scenePanel('list-menu'),
+}));
+add('map-link-menu', 'Р3', 'карта: действие для перехода', state({
+  id: 'map-link-menu', map: true, head: r2head({ mode: 'map' }),
+  center: `${mapTools('Ничего')}${mapView2({ link: { from: 'list-menu', to: 'list-delete' }, linkMenu: true })}`, right: scenePanel('list-menu'),
+}));
+add('map-link-sel', 'Р3', 'карта: выделена связь', state({
+  id: 'map-link-sel', map: true, head: r2head({ mode: 'map' }),
+  center: `${mapTools('Ничего')}${mapView2({ selEdge: 'list>list-menu' })}`, right: zonePanel('list', 'list-file', { r2: true }),
+}));
+add('map-zoom', 'Р3', 'карта: 100 %, миникарта', state({
+  id: 'map-zoom', map: true, head: r2head({ mode: 'map' }).replace('Вписать · 42 %', '100 %'),
+  center: `${mapTools('Ничего')}${mapView2({ zoom100: true })}`, right: variantPanel(),
+}));
+// The second level of the map (owner, 2026-10-18): the card from inside, milestones of the switched-on routes as
+// flags in the route colour, each route at its own spot of the target (never one on another); order links as arrows of the route.
+const MS = {
+  // [id, flag x, flag y] in scene pixels; «in» and «out» are the entry and exit of the scene, outside the frame.
+  create: [['in', -120, 560], ['corr', 422, 240], ['corr-btn', 1392, 240], ['num', 422, 348], ['topic', 422, 564], ['exec', 422, 672], ['fail:Сохранить, если «Исполнитель» пуст', 500, 96], ['out', 1976, 560]],
+  file: [['in', -120, 700], ['num', 582, 348], ['topic', 582, 564], ['save', 420, 96], ['out', 1976, 700]],
+};
+// From the entry two arrows: the first milestone is the correspondent, by the field or by «…» («или»); «рег. номер»
+// and «тема» have no arrows — any order; «Исполнитель» is the last one before leaving.
+const LINKS = { create: [['in', 'corr'], ['in', 'corr-btn'], ['exec', 'out']], file: [['topic', 'save'], ['save', 'out']] };
+const msLayer = (o = {}) => {
+  const on = ROUTES.filter((r) => MS[r.id] && !(o.off ?? []).includes(r.id));
+  const at = (r, id) => { const m = MS[r.id].find((x) => x[0] === id); return [m[1] + 32, m[2] - 40 + 32]; };
+  const node = (r, id, x, y, kind) => {
+    const sel = o.sel === `${r.id}:${id}` ? ' is-selected' : '';
+    // A trap of the route: the fail symbol in the route colour, its condition decoded beside it.
+    if (id.startsWith('fail:')) return `<span class="tb-simed-msfailnode${sel}" style="${box(x, y - 40, 64, 64)};--rc:${r.color}" role="img" aria-label="${r.title}: провал — ${id.slice(5)}" title="${r.title}: провал — ${id.slice(5)}">${ic('x', 16)}</span><span class="tb-simed-mscond" style="left:${((x + 72) / 1920) * 100}%;top:${((y - 40 + 12) / 1200) * 100}%;--rc:${r.color}">${id.slice(5)}</span>`;
+    if (id === 'in' || id === 'out') return `<span class="tb-simed-msnode${id === 'out' ? ' is-out' : ''}${kind === 'ms' ? ' is-ms' : ''}${sel}" style="${box(x, y - 40, 64, 64)};--rc:${r.color}" title="${r.title}: ${kind === 'ms' ? 'веха «вход на сцену»' : id === 'in' ? 'вход в сцену' : 'выход из сцены'}">${kind === 'ms' ? ic('flag', 14) : ''}</span>`;
+    return `<span class="tb-simed-msflag${sel}" style="${box(x, y - 40, 64, 64)};--rc:${r.color}" title="${r.title}: веха">${ic('flag', 14)}</span>`;
+  };
+  const flagsHtml = on.map((r) => MS[r.id].map(([id, x, y, kind]) => node(r, id, x, y, kind)).join('')).join('');
+  const ids = on.map((r) => `ms-${r.id}-${(msSeq += 1)}`);
+  const defs = on.map((r, i) => `<marker id="${ids[i]}" markerUnits="userSpaceOnUse" markerWidth="40" markerHeight="40" viewBox="0 0 10 10" refX="9" refY="5" orient="auto"><path d="M0,0 L10,5 L0,10 z" style="fill:${r.color}"/></marker>`).join('');
+  const failMarks = [];
+  const arrows = on.map((r, i) => (LINKS[r.id] ?? []).map(([a, b, fail]) => {
+    const [ax, ay] = at(r, a);
+    const [bx, by] = at(r, b);
+    const len = Math.hypot(bx - ax, by - ay);
+    const [ux, uy] = [(bx - ax) / len, (by - ay) / len];
+    const sel = o.selLink === `${r.id}:${a}>${b}`;
+    // A fail on a broken order is the fail icon on the arrow itself, as fails look everywhere on the map.
+    if (fail) { const [mx, my] = [(ax + bx) / 2, (ay + by) / 2]; failMarks.push(`<span class="tb-simed-msfail" style="${box(mx - 28, my - 28, 56, 56)}" role="img" aria-label="Если нарушен порядок — провал: Сохранил без темы" title="Если нарушен порядок — провал: Сохранил без темы">${ic('circle-x', 20)}</span>`); }
+    const lbl = '';
+    // A selected link looks like a selected link of the scene map: thicker, a glow, and a handle at each end to drag the
+    // end onto another milestone. Handles are small and stand just outside the milestone discs (radius 32 + ring).
+    const [x1, y1, x2, y2] = [ax + ux * 38, ay + uy * 38, bx - ux * 44, by - uy * 44];
+    const handles = sel ? `<circle class="tb-simed-mslink__end" cx="${ax + ux * 48}" cy="${ay + uy * 48}" r="10" style="stroke:${r.color}"/><circle class="tb-simed-mslink__end" cx="${bx - ux * 48}" cy="${by - uy * 48}" r="10" style="stroke:${r.color}"/>` : '';
+    return `<line class="tb-simed-mslink${sel ? ' is-selected' : ''}" x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" style="stroke:${r.color};--rc:${r.color}" marker-end="url(#${ids[i]})"/>${lbl}${handles}`;
+  }).join('')).join('');
+  // An arrow being pulled (o.drag = [from, to]): dashed, in the route colour, its head at the target milestone.
+  const drag = o.drag ? on.filter((r) => MS[r.id].some((m) => m[0] === o.drag[0])).map((r) => {
+    const i = on.indexOf(r);
+    const [ax, ay] = at(r, o.drag[0]);
+    const [bx, by] = at(r, o.drag[1]);
+    const len = Math.hypot(bx - ax, by - ay);
+    const [ux, uy] = [(bx - ax) / len, (by - ay) / len];
+    return `<line class="tb-simed-mslink is-drag" x1="${ax + ux * 38}" y1="${ay + uy * 38}" x2="${bx - ux * 44}" y2="${by - uy * 44}" style="stroke:${r.color}" marker-end="url(#${ids[i]})"/>`;
+  }).join('') : '';
+  return `<svg class="tb-simed-overlay" viewBox="0 0 1920 1200" preserveAspectRatio="none" aria-hidden="true"><defs>${defs}</defs>${arrows}${drag}</svg>${flagsHtml}${failMarks.join('')}`;
+};
+let msSeq = 0;
+const layersRow = (off = []) => `${row(`<nav class="ou-crumbs" aria-label="Хлебные крошки"><ol class="ou-crumbs__list"><li class="ou-crumbs__item"><a class="ou-crumbs__crumb" href="#" onclick="showState(null,'map-routes');return false"><span class="ou-crumbs__label">Карта</span></a></li><li aria-hidden="true" class="ou-crumbs__sep">${ic('chevron-right', 12)}</li><li class="ou-crumbs__item is-current"><span class="ou-crumbs__crumb" aria-current="page"><span class="ou-crumbs__label">Карточка документа</span></span></li></ol></nav>${grow}${routeLayers(off)}`)}<div class="tb-simed-scenelegend" aria-label="Легенда">${ROUTES.filter((r) => !off.includes(r.id)).map((r) => `<span class="tb-simed-maplegend__item"><span class="tb-simed-legend" style="border-top-color:${r.color}"></span>${r.title}</span>`).join('')}<span class="tb-simed-maplegend__item"><span class="tb-simed-scenelegend__disc">${ic('flag', 10)}</span>веха</span><span class="tb-simed-maplegend__item"><span class="tb-simed-scenelegend__disc">${ic('x', 10)}</span>провал маршрута</span><span class="tb-simed-maplegend__item"><span class="tb-simed-routedot-sample"></span>вход в сцену</span><span class="tb-simed-maplegend__item"><span class="tb-simed-routedot-sample is-filled"></span>выход из сцены</span><span class="tb-simed-maplegend__item"><span class="tb-simed-legend tb-simed-legend--arrow"></span>следующая веха</span></div>`;
+const msPanel = `${phead('Маршрут «Кнопка „+ Создать“» › Веха', 'Ввод в «рег. номер»')}
+${ff('Засчитана, если', sel('Значение верное', ['Значение верное', 'Любое значение', 'Совпадает с правилом'], { label: 'Засчитана, если' }))}
+${txt('По правилам поля «рег. номер»: шаблон ^вх[-\\s]?1183$', 'caption tone-muted')}
+${btn('Изменить правила поля', { v: 'ghost', s: 's', icon: 'pencil', go: 'field-def' })}
+${row(`${txt('Способ:', 'body-s')}<span style="--ou-select-min-width:var(--wf-size-120)">${sel('вставка', ['любой', 'набор', 'вставка'], { label: 'Способ ввода' })}</span>`, 'ou-stack--gap-2')}
+${ff('Что дальше', txt('Любая веха: стрелок из этой вехи нет', 'body-s'))}
+${txt('Протяните стрелку к вехе, которая должна идти следующей; несколько стрелок — любая из них; стрелка к выходу — после этой вехи сцена заканчивается', 'caption tone-muted')}
+${btn('Убрать веху', { v: 'ghost', s: 's', icon: 'trash-2' })}`;
+const linkPanel = `${phead('Маршрут «Меню „Файл“» › Порядок', 'тема → Сохранить')}
+${ff('Название ошибки', inp('Сохранил без темы', { label: 'Название ошибки' }))}
+${ff('Сообщение участнику', area('', { label: 'Сообщение участнику' }))}
+${btn('Убрать связь', { v: 'ghost', s: 's', icon: 'trash-2' })}`;
+const failPanel = `${phead('Маршрут «Кнопка „+ Создать“» › Провал', 'Клик «Сохранить»')}
+${ff('Провал, если', `<div class="tb-simed-sw__terms"><div class="tb-simed-sw__row">${sel('Поле пусто', ['Поле пусто', 'Значение поля', 'Поля заполнены', 'Элемент виден'], { label: 'Что проверяем' }).replace('ou-field--s', 'ou-field--s ou-field--full')}${sel('Исполнитель', ['Исполнитель', 'рег. номер', 'тема'], { label: 'Поле' }).replace('ou-field--s', 'ou-field--s ou-field--full')}${ibtn('x', 'Убрать из условия', { s: 'xs' })}</div></div>${btn('и / или', { v: 'ghost', s: 's', icon: 'plus' })}`)}
+${ff('Название ошибки', inp('Сохранил без исполнителя', { label: 'Название ошибки' }))}
+${ff('Сообщение участнику', area('', { label: 'Сообщение участнику' }))}
+${btn('Убрать провал', { v: 'ghost', s: 's', icon: 'trash-2' })}`;
+add('scene-ms-fail', 'Р3', 'карта: провал маршрута в сцене', state({
+  id: 'scene-ms-fail', head: r2head({ mode: 'map' }), left: left(tree({ sel: { kind: 'route', id: 'create' }, stages: true, focus: true })),
+  center: `${layersRow(['keys'])}${sceneCenter('form', { fields: true, faded: new Set(S.form.zones.map((z) => z.id)), extra: msLayer({ off: ['keys'], sel: 'create:fail:Сохранить, если «Исполнитель» пуст' }) }, { fields: true })}`,
+  right: failPanel,
+}));
+/**
+ * Route drawer as a summary (owner, 2026-10-18): the route is edited on the map; here — its name and rating, how it
+ * counts in the score, the scenes it passes with their milestones (a click opens the scene), errors.
+ * @param {{picking?: boolean}} [o] an action of a transition is being chosen on the map
+ * @returns {string}
+ */
+function routeSummary(o = {}) {
+  const r = ROUTES.find((x) => x.id === 'file');
+  const scenes = [['Рабочий стол', '—'], ['Входящие', '—'], ['Входящие · меню «Файл»', '—'], ['Карточка документа', '3 вехи'], ['Карточка · подтверждение', '—'], ['Документ зарегистрирован', 'конец']];
+  const pick = o.picking ? `<div class="ou-banner ou-banner--info ou-banner--sm"><span class="ou-banner__ico">${ic('waypoints', 16)}</span><div class="ou-banner__body"><div class="ou-banner__title">Выберите действие перехода «Карточка → подтверждение»</div></div><div class="ou-banner__actions">${btn('Готово', { v: 'secondary', s: 's' })}</div></div>` : '';
+  return `${phead('Сценарий › Маршруты', r.title)}
+${ff('Название', inp(r.title, { label: 'Название' }))}
+${ff('Оценка', inp(r.rating, { label: 'Оценка', w: 'var(--wf-size-100)' }))}
+${pick}
+<h3 class="ou-text ou-text--heading-s">Как влияет на балл</h3>
+${kv([['Потолок балла', '80 % — при идеальном прохождении'], ['Стоимость', '11,5 · оптимум 10,5 (+1)'], ['При пороге эффективности 0,7', 'не дороже 13 действий']])}
+<h3 class="ou-text ou-text--heading-s">Сцены маршрута</h3>
+<div class="ou-list">${scenes.map(([s, m]) => `<div class="tb-simed-routescene"${s === 'Карточка документа' ? ` onclick="showState(null,'scene-ms-link')" role="button" tabindex="0"` : ''}><span class="tb-simed-layer__swatch" style="background:${r.color}"></span>${txt(s, 'body-s')}${grow}${txt(m, 'caption tone-muted')}${s === 'Карточка документа' ? ic('chevron-right', 14) : ''}</div>`).join('')}</div>
+${txt('Ошибок нет', 'body-s tone-muted')}`;
+}
+add('map-routes', 'Р3', 'карта: маршруты слоями', state({
+  id: 'map-routes', map: true, head: r2head({ mode: 'map' }),
+  center: `${mapTools('Маршруты')}${row(routeLayers())}${mapView2({ routes: true })}`, right: routesPanel(),
+}));
+add('map-routes-off', 'Р3', 'карта: слой маршрута выключен', state({
+  id: 'map-routes-off', map: true, head: r2head({ mode: 'map' }),
+  center: `${mapTools('Маршруты')}${row(routeLayers(['keys'], true))}${mapView2({ routes: true, routesOff: ['keys'] })}`, right: routesPanel(),
+}));
+add('scene-ms', 'Р3', 'карта: вехи в сцене', state({
+  id: 'scene-ms', head: r2head({ mode: 'map' }), left: left(tree({ sel: { kind: 'route', id: 'create' }, stages: true, focus: true })),
+  center: `${layersRow(['keys'])}${sceneCenter('form', { fields: true, faded: new Set(S.form.zones.map((z) => z.id)), extra: msLayer({ off: ['keys'], sel: 'create:num' }) }, { fields: true })}`,
+  right: msPanel,
+}));
+add('scene-ms-link', 'Р3', 'карта: выделена стрелка вех', state({
+  id: 'scene-ms-link', head: r2head({ mode: 'map' }), left: left(tree({ sel: { kind: 'route', id: 'file' }, stages: true, focus: true })),
+  center: `${layersRow(['keys'])}${sceneCenter('form', { fields: true, faded: new Set(S.form.zones.map((z) => z.id)), extra: msLayer({ off: ['keys'], selLink: 'file:topic>save' }) }, { fields: true })}`,
+  right: linkPanel,
+}));
+
+
+/* ── Stage A of the wireframe-gaps plan (2026-10-18): creating a route and its milestones, comparing routes. ── */
+// A new route takes a categorical token of the DS: slate is lost on the dark theme, purple next to the accent, red-orange
+// next to a fail — so yellow, though it is close to the orange of «Сохранение клавишами».
+const NEW_ROUTE = { id: 'new', title: 'Маршрут 4', rating: '1', color: 'var(--ou-cat-digital)', scenes: [], marks: 0 };
+const R4SUB = R2SUB.replace('3 маршрута', '4 маршрута');
+const OTHERS = ROUTES.map((r) => r.id);
+/**
+ * Builds states with the fourth route present in the tree, the layers menu and the map.
+ * @param {() => void} fn adds the states
+ */
+const withNewRoute = (fn) => { ROUTES.push(NEW_ROUTE); try { fn(); } finally { ROUTES.pop(); } };
+// Milestones of the new route on «Карточка документа», each step of the demo adding to the previous one.
+const NEW_MS = {
+  place: [['in', -120, 840], ['corr', 742, 240], ['num', 742, 348], ['out', 1976, 840]],
+  draw: [['in', -120, 840], ['corr', 742, 240], ['num', 742, 348], ['save', 440, 96], ['out', 1976, 840]],
+  enter: [['in', -120, 840, 'ms'], ['corr', 742, 240], ['num', 742, 348], ['save', 440, 96], ['out', 1976, 840]],
+};
+const newLayer = (step, o = {}) => {
+  MS.new = NEW_MS[step];
+  LINKS.new = o.links ?? [];
+  const html = msLayer({ off: OTHERS, ...o });
+  delete MS.new;
+  delete LINKS.new;
+  return html;
+};
+const msRow = (icon, title, kind) => `<div class="tb-simed-routescene"><span class="tb-simed-routescene__ico" style="color:${NEW_ROUTE.color}">${ic(icon, 14)}</span>${txt(title, 'body-s')}${grow}${txt(kind, 'caption tone-muted')}</div>`;
+const newScenePanel = (rows, hint) => `${phead(`Маршрут «${NEW_ROUTE.title}»`, 'Карточка документа')}
+<h3 class="ou-text ou-text--heading-s">Вехи в сцене</h3>
+<div class="ou-stack ou-stack--gap-0">${rows.join('')}</div>
+${txt(hint, 'caption tone-muted')}`;
+const MS_STATUS = `Вехи маршрута «${NEW_ROUTE.title}»: клик по зоне, полю или кружку входа — веха, повторный клик убирает её · от вехи тяните стрелку к следующей · Esc — готово`;
+const sceneMsCenter = (layer, status = MS_STATUS, extraLegend = '') => {
+  const lr = layersRow(OTHERS);
+  const at = lr.lastIndexOf('</div>');
+  return `${lr.slice(0, at)}${extraLegend}${lr.slice(at)}${sceneCenter('form', { fields: true, faded: new Set(S.form.zones.map((z) => z.id)), extra: layer }, { fields: true, status })}`;
+};
+withNewRoute(() => {
+  // «+» of the «Маршруты» row adds a route at once (one child type): the map shows the new, still empty layer.
+  add('route-new', 'Р2', 'маршрут: новый', state({
+    id: 'route-new', head: r2head({ mode: 'map', sub: R4SUB }), left: left(tree({ sel: { kind: 'route', id: 'new' }, stages: true, focus: true })),
+    center: `${mapTools('Маршруты')}${row(routeLayers(OTHERS))}${mapView2({ routes: true, routesOff: OTHERS })}`,
+    right: `${phead('Сценарий › Маршруты', NEW_ROUTE.title)}
+${ff('Название', inp(NEW_ROUTE.title, { label: 'Название' }))}
+${ff('Оценка', inp(NEW_ROUTE.rating, { label: 'Оценка', w: 'var(--wf-size-100)' }))}
+<div class="ou-empty ou-empty--inline"><div class="ou-empty__art">${ic('flag', 24)}</div><div class="ou-empty__content"><h3 class="ou-empty__title">Вех пока нет</h3><p class="ou-empty__desc">Дважды кликните сцену на карте и кликайте зоны и поля — каждая станет вехой маршрута.</p></div></div>`,
+  }));
+  // The second level with the route selected in the tree: a click on a zone or a field puts a flag of the route colour.
+  const save = S.form.zones.find((z) => z.id === 'form-save');
+  const hover = `<div class="tb-simed-mshover" style="${box(save.x, save.y, save.w, save.h)};--rc:${NEW_ROUTE.color}" aria-hidden="true"></div><span class="tb-simed-msflag is-ghost" style="${box(440, 56, 64, 64)};--rc:${NEW_ROUTE.color}" title="Клик — веха «Сохранить»">${ic('flag', 14)}</span>`;
+  add('scene-ms-place', 'Р3', 'карта: поставить веху', state({
+    id: 'scene-ms-place', head: r2head({ mode: 'map', sub: R4SUB }), left: left(tree({ sel: { kind: 'route', id: 'new' }, stages: true, focus: true })),
+    center: sceneMsCenter(`${newLayer('place')}${hover}`),
+    right: newScenePanel([msRow('flag', 'Корреспондент', 'ввод в поле'), msRow('flag', 'рег. номер', 'ввод в поле')], 'Вехи ставятся маршруту, выделенному в дереве. Стрелок нет — вехи засчитываются в любом порядке.'),
+  }));
+  // An arrow is pulled from a milestone; dropped on another milestone it makes that one obligatory next.
+  add('scene-ms-draw', 'Р3', 'карта: протянуть стрелку вех', state({
+    id: 'scene-ms-draw', head: r2head({ mode: 'map', sub: R4SUB }), left: left(tree({ sel: { kind: 'route', id: 'new' }, stages: true, focus: true })),
+    center: sceneMsCenter(newLayer('draw', { drag: ['num', 'save'], sel: 'new:save' }), 'Отпустите на вехе — она станет обязательной следующей после «рег. номер» · на кружке выхода — после этой вехи сцена заканчивается · Esc — отмена'),
+    right: newScenePanel([msRow('flag', 'Корреспондент', 'ввод в поле'), msRow('flag', 'рег. номер', 'ввод в поле'), msRow('flag', 'Сохранить', 'клик')], 'Стрелка задаёт обязательную следующую веху; из вехи без стрелок следующей может быть любая.'),
+  }));
+  // A click on the entry circle makes entering the scene a milestone: the route must pass this scene.
+  add('scene-ms-enter', 'Р3', 'карта: веха входа на сцену', state({
+    id: 'scene-ms-enter', head: r2head({ mode: 'map', sub: R4SUB }), left: left(tree({ sel: { kind: 'route', id: 'new' }, stages: true, focus: true })),
+    center: sceneMsCenter(newLayer('enter', { sel: 'new:in' }), MS_STATUS, `<span class="tb-simed-maplegend__item"><span class="tb-simed-msnode-sample">${ic('flag', 10)}</span>веха «вход на сцену»</span>`),
+    right: `${phead(`Маршрут «${NEW_ROUTE.title}» › Веха`, 'Вход на сцену «Карточка документа»')}
+${ff('Засчитана', txt('Когда участник попал на сцену', 'body-s'))}
+${ff('Что дальше', txt('Любая веха: стрелок из этой вехи нет', 'body-s'))}
+${txt('Протяните стрелку к вехе, которая должна идти первой на сцене; несколько стрелок — любая из них', 'caption tone-muted')}
+${btn('Убрать веху', { v: 'ghost', s: 's', icon: 'trash-2' })}`,
+  }));
+});
+
+
+/**
+ * Adds a click (or a double click) to the first element of a state that starts with the needle.
+ * @param {string} id state
+ * @param {string} needle start of the element, up to and including the class attribute
+ * @param {string} go target state
+ * @param {string} [attr] onclick or ondblclick
+ */
+const wire = (id, needle, go, attr = 'onclick') => {
+  const st = STATES.find((x) => x.id === id);
+  const at = st.html.indexOf(needle);
+  if (at < 0) throw new Error(`wire: ${id}: ${needle}`);
+  st.html = `${st.html.slice(0, at + needle.length)} ${attr}="showState(null,'${go}')"${st.html.slice(at + needle.length)}`;
+};
+// «+» of the selected «Маршруты» row → a new route; a double click on «Карточка документа» → its milestones; the hovered
+// «Сохранить» → the milestone is there and an arrow is pulled from «рег. номер»; the entry circle → entry milestone.
+wire('routes', '<button type="button" class="ou-iconbtn ou-iconbtn--ghost ou-iconbtn--xs" aria-label="Добавить"', 'route-new');
+{
+  // The card of «Карточка документа» is not the first card of the map: insert the double click into that very card.
+  const st = STATES.find((x) => x.id === 'route-new');
+  const t = st.html.indexOf('<div class="tb-simed-card__title">Карточка документа</div>');
+  const open = '<div class="ou-card ou-card--outlined tb-simed-node tb-simed-card"';
+  const c = st.html.lastIndexOf(open, t);
+  if (t < 0 || c < 0) throw new Error('wire: route-new card');
+  st.html = `${st.html.slice(0, c + open.length)} ondblclick="showState(null,'scene-ms-place')"${st.html.slice(c + open.length)}`;
+}
+wire('scene-ms-place', '<span class="tb-simed-msflag is-ghost"', 'scene-ms-draw');
+wire('scene-ms-draw', '<span class="tb-simed-msnode"', 'scene-ms-enter');
+
+
+/* Р4 */
+const tiles = Object.values(MEDIA).map((m) => {
+  const used = Object.values(S).filter((s) => s.elements.some((e) => e.media === m.id)).length;
+  return `<div class="ou-file"${m.id === 'list' ? ' aria-current="true"' : ''}><div class="ou-file__thumb ou-file__thumb--img"><img class="tb-simed-thumb" src="${IMG(m.id)}" alt="" /></div><div class="ou-file__main"><div class="ou-file__name">${m.file.replace('media/', '')}</div><div class="ou-file__meta">${m.w} × ${m.h} · сцен ${used}</div></div></div>`;
+}).join('');
+const libLeftLinked = left(tree({ sel: { scene: 'list', kind: 'scene' } }), 'scenes', true, { images: imagesPane({ folder: 'screens', banner: `<div class="ou-banner ou-banner--info ou-banner--sm"><span class="ou-banner__ico">${ic('folder-sync', 16)}</span><div class="ou-banner__body"><div class="ou-banner__title">Связана с папкой «Регистрация письма»</div><div class="ou-banner__desc">13 файлов</div></div><div class="ou-banner__actions">${btn('Завершить', { v: 'ghost', s: 's', go: 'library' })}</div></div>` }) });
+const libLeft = left(tree({ sel: { scene: 'list', kind: 'scene' } }), 'scenes', true, { images: imagesPane({ folder: 'screens', sel: 'list' }) });
+// The images part expanded beside the tree, and an image dragged from it onto the canvas.
+add('images-open', 'Р1', 'изображения: развёрнуты', state({
+  id: 'images-open', left: left(tree({ sel: { scene: 'form', kind: 'scene' } }), 'scenes', true, { images: imagesPane({ open: ['screens', 'dialogs'] }) }),
+  center: sceneCenter('form', { fields: true }, { fields: true }), right: scenePanel('form'),
+}));
+const cd = MEDIA['file-menu'];
+const dropGhost = `<div class="tb-simed-dropghost" style="${box(640, 320, cd.w, cd.h)}"><img src="${IMG('file-menu')}" alt="" /><span class="tb-simed-zone__tag">${tag('Новый элемент: Меню «Файл»', 'accent')}</span></div>`;
+add('images-drag', 'Р1', 'изображения: перетаскивание на холст', state({
+  id: 'images-drag', left: left(tree({ sel: { scene: 'form', kind: 'scene' } }), 'scenes', true, { images: imagesPane({ open: ['dialogs'], sel: 'file-menu' }) }),
+  center: sceneCenter('form', { fields: true, extra: dropGhost }, { fields: true, status: 'Отпустите — изображение станет элементом сцены «Карточка документа» в точке отпускания' }), right: scenePanel('form'),
+}));
+const LIST_KB = Math.round(fs.statSync(path.join(ROOT, 'docs/specs/sim-scenario/example/media/list.png')).size / 1024);
+add('library', 'Р1', 'галерея', state({
+  id: 'library', head: r2head({ mode: 'gallery' }), left: libLeft,
+  center: galleryTiles('screens', 'list'),
+  right: galleryImagePanel('list', 'Экраны', LIST_KB),
+}));
+// Uploading belongs to the library (owner, 2026-10-18): the files become tiles of the open folder and rows of the
+// images part; refused ones are only listed in the upload report (decision 50), so the selected image stays.
+const UPLOADS = [{ name: 'reestr.png', kb: '214 КБ', pct: 64 }, { name: 'report.png', kb: '160 КБ', pct: 12 }, { name: 'archive-full.png', kb: '2,6 МБ', err: 'Тяжелее 2 МБ' }, { name: 'wide-report.png', kb: '820 КБ', err: 'Шире 3840 px' }];
+add('upload', 'Р1', 'галерея: загрузка', state({
+  id: 'upload', head: r2head({ mode: 'gallery' }),
+  left: left(tree({ sel: { scene: 'list', kind: 'scene' } }), 'scenes', true, { images: imagesPane({ folder: 'screens', sel: 'list', uploads: UPLOADS }) }),
+  center: galleryTiles('screens', 'list', { uploads: UPLOADS }),
+  right: galleryImagePanel('list', 'Экраны', LIST_KB),
+}));
+add('upload-drop', 'Р1', 'галерея: файлы над папкой', state({
+  id: 'upload-drop', head: r2head({ mode: 'gallery' }), left: libLeft,
+  center: galleryTiles('screens', null, { drop: true }),
+  right: galleryImagePanel('list', 'Экраны', LIST_KB),
+}));
+add('library-view', 'Р1', 'галерея: размер превью', state({
+  id: 'library-view', head: r2head({ mode: 'gallery' }), left: libLeft,
+  center: galleryTiles('screens', 'list', { viewMenu: true }),
+  right: galleryImagePanel('list', 'Экраны', LIST_KB),
+}));
+// A nested folder: three crumbs, small icons — rows with a thumbnail.
+const DIR_KB = Math.round(fs.statSync(path.join(ROOT, 'docs/specs/sim-scenario/example', MEDIA['dir-dialog'].file)).size / 1024);
+add('library-small', 'Р1', 'галерея: вложенная папка, мелкие значки', state({
+  id: 'library-small', head: r2head({ mode: 'gallery' }),
+  left: left(tree({ sel: { scene: 'list', kind: 'scene' } }), 'scenes', true, { images: imagesPane({ folder: 'dir', sel: 'dir-dialog', open: ['dialogs', 'dir'] }) }),
+  center: galleryTiles('dir', 'dir-dialog', { view: 's' }),
+  right: galleryImagePanel('dir-dialog', 'Справочник', DIR_KB),
+}));
+add('library-menu', 'Р1', 'галерея: меню изображения', state({
+  id: 'library-menu', head: r2head({ mode: 'gallery' }), left: libLeft,
+  center: galleryTiles('screens', 'list'),
+  right: galleryImagePanel('list', 'Экраны', LIST_KB),
+  overlay: `<div class="ou-menu ou-menu--sm" role="menu" aria-label="Действия с изображением" style="position:fixed;left:calc(var(--wf-size-760) + var(--ou-space-6));top:calc(var(--wf-nav-offset) + var(--wf-size-300));z-index:50"><button type="button" class="ou-menu__item" role="menuitem"><span class="ou-menu__item-ico">${ic('maximize', 16)}</span><span class="ou-menu__item-text"><span class="ou-menu__item-title">Просмотр</span></span><span class="ou-menu__item-meta">Пробел</span></button><button type="button" class="ou-menu__item" role="menuitem"><span class="ou-menu__item-ico">${ic('pencil', 16)}</span><span class="ou-menu__item-text"><span class="ou-menu__item-title">Переименовать</span></span><span class="ou-menu__item-meta">F2</span></button><button type="button" class="ou-menu__item" role="menuitem"><span class="ou-menu__item-ico">${ic('folder-input', 16)}</span><span class="ou-menu__item-text"><span class="ou-menu__item-title">Переместить в папку…</span></span><span class="ou-menu__item-meta"></span></button><div class="ou-menu__divider" role="separator"></div><button type="button" class="ou-menu__item" role="menuitem"><span class="ou-menu__item-ico">${ic('crop', 16)}</span><span class="ou-menu__item-text"><span class="ou-menu__item-title">Вырезать фрагмент…</span></span><span class="ou-menu__item-meta"></span></button><button type="button" class="ou-menu__item" role="menuitem"><span class="ou-menu__item-ico">${ic('replace', 16)}</span><span class="ou-menu__item-text"><span class="ou-menu__item-title">Заменить файл…</span></span><span class="ou-menu__item-meta"></span></button><button type="button" class="ou-menu__item" role="menuitem"><span class="ou-menu__item-ico">${ic('copy', 16)}</span><span class="ou-menu__item-text"><span class="ou-menu__item-title">Копировать</span></span><span class="ou-menu__item-meta">Ctrl+C</span></button><div class="ou-menu__divider" role="separator"></div><button type="button" class="ou-menu__item" role="menuitem" disabled><span class="ou-menu__item-ico">${ic('trash-2', 16)}</span><span class="ou-menu__item-text"><span class="ou-menu__item-title">Удалить</span></span><span class="ou-menu__item-meta">Delete</span></button></div>`,
+}));
+add('library-preview', 'Р1', 'галерея: просмотр', state({
+  id: 'library-preview', head: r2head({ mode: 'gallery' }), left: libLeft,
+  center: galleryTiles('screens', 'list'),
+  right: galleryImagePanel('list', 'Экраны', LIST_KB),
+  overlay: galleryPreview('list', 3, 6),
+}));
+/**
+ * Settings column of the fragment dialog: name, cut shape, frame, transparent colour and the result preview.
+ * @param {object} o
+ * @param {string} o.name
+ * @param {number[]} o.rect frame x, y, w, h
+ * @param {number} [o.shape] 0 rectangle, 1 ellipse, 2 polygon
+ * @param {string} [o.key] transparent colour; absent — none picked yet
+ * @param {string} o.size caption under the preview
+ * @param {string} [o.preview] preview markup (checkerboard tile)
+ * @returns {string}
+ */
+function fragSide(o) {
+  const key = o.key
+    ? `${row(`<button class="ou-color-trigger" type="button" aria-label="Прозрачный цвет"><span class="ou-color-trigger__swatch" style="--swatch: ${o.key};"></span><span class="ou-color-trigger__value">${o.key}</span></button>${ibtn('pipette', 'Взять цвет пипеткой')}${grow}${ibtn('x', 'Убрать прозрачный цвет')}`)}
+<div class="ou-slider ou-slider--h" aria-label="Допуск">
+  <div class="ou-slider__header"><span class="ou-slider__lbl">Допуск</span><span class="ou-slider__val"><strong>12</strong></span></div>
+  <div class="ou-slider__rail"><div class="ou-slider__fill" style="left:0%;right:76%"></div><div role="slider" tabindex="0" class="ou-slider__thumb" style="left:24%" aria-valuemin="0" aria-valuemax="50" aria-valuenow="12" aria-label="Допуск"></div></div>
+</div>${sw('Только фон, соединённый с краем', true)}`
+    : btn('Взять цвет пипеткой', { v: 'ghost', s: 's', icon: 'pipette' });
+  return col(`${ff2('Имя', inp(o.name, { s: 'm', label: 'Имя' }))}${ff2('Форма', seg([{ icon: 'square', aria: 'Прямоугольник' }, { icon: 'circle', aria: 'Эллипс' }, { icon: 'pentagon', aria: 'Многоугольник' }], o.shape ?? 0, { label: 'Форма', iconOnly: true }))}${ff2('Рамка', `<div class="ou-lgrid ou-lgrid--cols-2 ou-lgrid--gap-1">${['X', 'Y', 'Ш', 'В'].map((a, i) => inp(String(o.rect[i]), { affix: a, label: a })).join('')}</div>`)}${ff2('Прозрачный цвет', col(key, 2))}${o.preview ? ff2('Результат', o.preview) : ''}${txt(o.size, 'body-s tone-muted')}`, 4);
+}
+add('fragment', 'Р4', 'вырезка фрагмента', state({
+  id: 'fragment', head: r2head({ mode: 'gallery' }), left: libLeft,
+  center: `<div class="tb-simed-canvas"><img class="tb-simed-el" src="${IMG('list')}" alt="" style="${box(0, 0, 1920, 1200)}" /></div>`, right: galleryImagePanel('list', 'Экраны', LIST_KB),
+  overlay: dialog({
+    size: 'xl', title: 'Вырезать фрагмент', desc: 'Источник: «Справочник корреспондентов» · 1920 × 1200',
+    body: `<div class="ou-lgrid ou-lgrid--gap-6" style="grid-template-columns:minmax(0,1fr) var(--wf-size-240);align-items:start"><div class="tb-simed-canvas"><img class="tb-simed-el" src="${IMG('dir-dialog')}" alt="" style="${box(0, 0, 1920, 1200)}" /><div class="tb-simed-crop tb-simed-crop--ppt" style="${box(480, 168, 960, 888)}"><span class="tb-simed-crop__h tb-simed-crop__h--tl"></span><span class="tb-simed-crop__h tb-simed-crop__h--tr"></span><span class="tb-simed-crop__h tb-simed-crop__h--bl"></span><span class="tb-simed-crop__h tb-simed-crop__h--br"></span><span class="tb-simed-crop__h tb-simed-crop__h--t"></span><span class="tb-simed-crop__h tb-simed-crop__h--b"></span><span class="tb-simed-crop__h tb-simed-crop__h--l"></span><span class="tb-simed-crop__h tb-simed-crop__h--r"></span></div></div>
+${fragSide({ name: 'Окно справочника', rect: [480, 168, 960, 888], size: 'PNG · около 96 КБ' })}</div>`,
+    foot: `${btn('Отмена', { go: 'library' })}${btn('Создать изображение', { v: 'primary', icon: 'crop' })}`,
+  }),
+}));
+add('fragment-menu', 'Р4', 'вырезка: раскрытое меню', state({
+  id: 'fragment-menu', head: r2head({ mode: 'gallery' }), left: libLeft,
+  center: galleryTiles('screens', 'list'), right: galleryImagePanel('list', 'Экраны', LIST_KB),
+  overlay: dialog({
+    size: 'xl', title: 'Вырезать фрагмент', desc: 'Источник: «Входящие с меню „Файл“» — полный скриншот с раскрытым меню · 1920 × 1200',
+    body: `<div class="ou-lgrid ou-lgrid--gap-6" style="grid-template-columns:minmax(0,1fr) var(--wf-size-240);align-items:start"><div class="tb-simed-canvas"><img class="tb-simed-el" src="${IMG('list')}" alt="" style="${box(0, 0, 1920, 1200)}" /><img class="tb-simed-el" src="${IMG('file-menu')}" alt="" style="${box(19, 132, 402, 276)}" /><div class="tb-simed-crop tb-simed-crop--ppt" style="${box(19, 132, 403, 276)}"><span class="tb-simed-crop__h tb-simed-crop__h--tl"></span><span class="tb-simed-crop__h tb-simed-crop__h--tr"></span><span class="tb-simed-crop__h tb-simed-crop__h--bl"></span><span class="tb-simed-crop__h tb-simed-crop__h--br"></span><span class="tb-simed-crop__h tb-simed-crop__h--t"></span><span class="tb-simed-crop__h tb-simed-crop__h--b"></span><span class="tb-simed-crop__h tb-simed-crop__h--l"></span><span class="tb-simed-crop__h tb-simed-crop__h--r"></span></div></div>
+${fragSide({ name: 'Меню «Файл»', rect: [19, 132, 403, 276], size: 'PNG · около 18 КБ' })}</div>`,
+    foot: `${btn('Отмена', { go: 'library' })}${btn('Создать изображение', { v: 'primary', icon: 'crop' })}`,
+  }),
+}));
+// The mark of a choice field cut from the scene's own screenshot (owner, 2026-10-18): an ellipse around the checked
+// radio button, white around it made transparent. A 28 px mark is cut at a magnified view.
+const ZR = [396, 784, 192, 120];
+const zb = (x, y, w, h) => `left:${((x - ZR[0]) / ZR[2]) * 100}%;top:${((y - ZR[1]) / ZR[3]) * 100}%;width:${(w / ZR[2]) * 100}%;height:${(h / ZR[3]) * 100}%`;
+const zoomView = `<div class="ou-stack ou-stack--gap-2"><div class="tb-simed-canvas tb-simed-zoomview">
+<span class="tb-simed-zoomview__radio is-on" style="${zb(422, 800, 28, 28)}"></span><span class="tb-simed-zoomview__opt" style="${zb(466, 800, 122, 28)}">Почта</span>
+<span class="tb-simed-zoomview__radio" style="${zb(422, 848, 28, 28)}"></span><span class="tb-simed-zoomview__opt" style="${zb(466, 848, 122, 28)}">Электронно</span>
+<div class="tb-simed-crop tb-simed-crop--ppt tb-simed-crop--ellipse" style="${zb(420, 798, 32, 32)}"></div>
+<div class="tb-simed-crop__bounds" style="${zb(420, 798, 32, 32)}">${HANDLES}</div>
+</div>${row(`${ibtn('zoom-out', 'Уменьшить')}${txt('600 %', 'body-s')}${ibtn('zoom-in', 'Увеличить')}${ibtn('maximize', 'Показать весь скриншот')}`, 'ou-stack--gap-1')}</div>`;
+const markPreview = `<div class="ou-stack ou-stack--row ou-stack--gap-3" style="align-items:center"><span class="tb-simed-checker"><span class="tb-simed-zoomview__radio is-on is-cut"></span></span>${txt('на прозрачном фоне', 'caption tone-muted')}</div>`;
+add('fragment-mark', 'Р4', 'вырезка: отметка, эллипс', state({
+  id: 'fragment-mark', left: left(tree({ sel: { scene: 'form', kind: 'field', id: 'delivery' } })),
+  center: sceneCenter('form', { selField: 'delivery', fields: true, faded: new Set(S.form.zones.map((z) => z.id)) }, { tool: 4, fields: true }),
+  right: fieldPanel('form', 'delivery'),
+  overlay: dialog({
+    size: 'xl', title: 'Вырезать фрагмент', desc: 'Источник: «Карточка документа» · 1920 × 1200 · изображение отмеченного для поля «Способ доставки»',
+    body: `<div class="ou-lgrid ou-lgrid--gap-6" style="grid-template-columns:minmax(0,1fr) var(--wf-size-240);align-items:start">${zoomView}
+${fragSide({ name: 'Способ доставки — отмечено', rect: [420, 798, 32, 32], shape: 1, key: '#FFFFFF', size: 'PNG · 32 × 32 · около 1 КБ', preview: markPreview })}</div>`,
+    foot: `${btn('Отмена', { go: 'field-choice' })}${btn('Создать изображение', { v: 'primary', icon: 'crop' })}`,
+  }),
+}));
+/**
+ * Form field shorthand for dialog bodies.
+ * @param {string} l
+ * @param {string} c
+ * @returns {string}
+ */
+function ff2(l, c) { return `<div class="ou-formfield"><span class="ou-formfield__lbl">${l}</span>${c}</div>`; }
+add('replace-menu', 'Р1', 'заменить скриншот', state({
+  id: 'replace-menu', left: left(tree({ sel: { scene: 'form', kind: 'el', id: 'bg' } })),
+  center: sceneCenter('form', { selEl: 'bg', fields: true }, { fields: true }),
+  right: elementPanel('form', 'bg', { after: `<div class="ou-menu ou-menu--sm" role="menu" aria-label="Заменить изображение">
+<button type="button" class="ou-menu__item" role="menuitem"><span class="ou-menu__item-ico">${ic('upload', 16)}</span><span class="ou-menu__item-text"><span class="ou-menu__item-title">Из файла…</span></span></button>
+<button type="button" class="ou-menu__item" role="menuitem"><span class="ou-menu__item-ico">${ic('images', 16)}</span><span class="ou-menu__item-text"><span class="ou-menu__item-title">Из галереи…</span></span></button>
+<button type="button" class="ou-menu__item" role="menuitem"><span class="ou-menu__item-ico">${ic('clipboard-paste', 16)}</span><span class="ou-menu__item-text"><span class="ou-menu__item-title">Из буфера обмена</span></span><span class="ou-menu__item-meta">Ctrl+V</span></button>
+</div>` }),
+}));
+add('replace-size', 'Р1', 'скриншот другого размера', state({
+  id: 'replace-size', left: left(tree({ sel: { scene: 'form', kind: 'el', id: 'bg' } })),
+  center: sceneCenter('form', { selEl: 'bg', fields: true }, { fields: true }), right: elementPanel('form', 'bg'),
+  overlay: dialog({
+    size: 'l', icon: 'triangle-alert', tone: 'warning', title: 'Размер не совпадает со сценой', desc: 'form-2026-10.png — 1920 × 1080, сцена — 1920 × 1200',
+    body: `${col(`${seg(['Вписать с полями', 'Растянуть с обрезкой'], 0, { stretch: true, label: 'Как вписать' })}
+<div class="tb-simed-canvas"><img class="tb-simed-el" src="${IMG('form')}" alt="" style="${box(0, 60, 1920, 1080)}" /><div class="tb-simed-margin" style="${box(0, 0, 1920, 60)}"></div><div class="tb-simed-margin" style="${box(0, 1140, 1920, 60)}"></div></div>
+${txt('Поля: сверху 60 px, снизу 60 px', 'body-s tone-muted')}`, 4)}`,
+    foot: `${btn('Отмена', { go: 'scene' })}${btn('Заменить', { v: 'primary', icon: 'replace' })}`,
+  }),
+}));
+add('library-folder', 'Р1', 'галерея связана с папкой', state({
+  id: 'library-folder', head: header({ mode: 'gallery' }), left: libLeftLinked,
+  center: galleryTiles('screens', 'list'),
+  right: galleryImagePanel('list', 'Экраны', LIST_KB),
+}));
+add('paste-recalc', 'Р2', 'вставка: пересчёт', state({
+  id: 'paste-recalc', head: r2head({ sub: 'Контрольный · 2 устройства · 16 сцен · 3 этапа', devices: DEVICES }),
+  left: left(tree({ sel: { kind: 'stage-device', id: 'reg:laptop' }, stages: true, focus: true, devices: DEVICES })),
+  center: sceneCenter('form', { fields: true }, { fields: true }), right: stageDevicePanel(),
+  overlay: dialog({
+    size: 'm', icon: 'info', tone: 'info', title: 'Пересчитать координаты?',
+    desc: 'Вставляется 8 сцен с «Монитор WUXGA» (1920 × 1200) в «Ноутбук» (1366 × 768). Зоны, места полей и элементы можно пересчитать под новый размер.',
+    foot: `${btn('Не пересчитывать', { go: 'paste-clear' })}${btn('Пересчитать', { v: 'primary' })}`,
+  }),
+}));
+add('paste-clear', 'Р2', 'вставка: очистить?', state({
+  id: 'paste-clear', head: r2head({ sub: 'Контрольный · 2 устройства · 16 сцен · 3 этапа', devices: DEVICES }),
+  left: left(tree({ sel: { kind: 'stage-device', id: 'reg:laptop' }, stages: true, focus: true, devices: DEVICES })),
+  center: sceneCenter('form', { fields: true }, { fields: true }), right: stageDevicePanel(),
+  overlay: dialog({
+    size: 'm', icon: 'triangle-alert', tone: 'warning', title: 'Очистить разметку в копиях?',
+    desc: 'Координаты не пересчитаны и не совпадут со скриншотами 1366 × 768. В 8 сценах: 42 зоны, 4 места полей, 23 элемента, 9 сочетаний клавиш.',
+    foot: `${btn('Оставить как есть')}${btn('Очистить', { v: 'primary' })}`,
+  }),
+}));
+add('scene-mirror', 'Р2', 'новая сцена: у других устройств', state({
+  id: 'scene-mirror', head: r2head({ sub: 'Контрольный · 2 устройства · 17 сцен · 3 этапа', devices: DEVICES }),
+  left: left(tree({ sel: { scene: 'form', kind: 'scene' }, stages: true, focus: true, devices: DEVICES })),
+  center: sceneCenter('form', { fields: true }, { fields: true }), right: scenePanel('form', { stage: 'Регистрация' }),
+  overlay: dialog({
+    size: 'm', icon: 'info', tone: 'info', title: 'Создать такую же сцену у «Ноутбук»?',
+    desc: 'Сцена «Карточка · архив» добавлена в этап «Регистрация» устройства «Монитор WUXGA».',
+    foot: `${btn('Не создавать')}${btn('Создать', { v: 'primary' })}`,
+  }),
+}));
+// The device to run on is chosen in the select left of «Тестовый прогон»; here its list is opened.
+add('run-device', 'Р2', 'прогон: выбор устройства', state({
+  id: 'run-device', head: r2head({ sub: 'Контрольный · 2 устройства · 16 сцен · 3 этапа', devices: DEVICES, devicesOpen: true }),
+  left: left(tree({ sel: { scene: 'form', kind: 'scene' }, stages: true, focus: true, devices: DEVICES })),
+  center: sceneCenter('form', { fields: true }, { fields: true }), right: scenePanel('form', { stage: 'Регистрация' }),
+}));
+
+/* ───────────────────────── Notes ───────────────────────── */
+const NOTES = [
+  ['Ширина панелей', 'Р1', '—', 'Панели сворачиваются переключателями в конце панели инструментов («Панель „Структура“» Ctrl+B, «Панель свойств» Ctrl+Alt+B; кнопка нажата, пока панель видна) и пунктами меню «Вид»; свёрнутая панель исчезает, холст занимает место. Границы левой панели и инспектора перетаскиваются, как боковые панели IDE: инспектор 400–640 px, левая панель 320–560 px; ширина запоминается в браузере. Разделы инспектора — во всю ширину панели, без вкладок.'],
+  ['Окно', 'Все', '/author/questions/:id/scenario', 'Слева в шапке — меню редактора: выгрузить и загрузить архив .scenario.zip, закрыть редактор; справа в конце шапки — × «Закрыть редактор», как у отладочного плеера PRD-18; закрытие возвращает в ящик вопроса. Полноэкранное, без AuthorLayout, по образцу approved/prd18-debug-player.html. Модель инспектора, как IDE. Каркас wf-simed — леса эскиза; в продукте Stack / Grid и модульный CSS фичи.'],
+  ['Меню «Вставка»', 'Р1', '—', 'Между «Вид» и «Сценарий»; «Вставка», а не «Вставить» — «Вставить» уже команда буфера обмена в «Правке». Вставляет в сцену на холсте: «Элемент ▸» (из галереи, из файла), «Зона ▸» (прямоугольник, эллипс, многоугольник — включает инструмент рисования), «Поле ▸» (текст, флажок, выбор, список — включает рисование рамки этого вида, затем выбор поля сценария этого вида или «Новое поле…»), «Сочетание клавиш» (новая строка с включённой записью), «Меню ▸» (строка меню, выпадающее). Новое меню сразу открывается в режиме «Задать кликами»: пункты — зоны в порядке кликов. Те же типы — в меню «+» у сцены в дереве.'],
+  ['Конец прогона — реакция', 'Р1, Р2', 'Effect { finish: true, message? } | { fail: true, error?, message? }; в исследовательском { finish: true, finale }; scene.end снят', 'Поля «Конец прогона» у сцены нет. «Завершить прогон» заканчивает прогон, исход решают проверки цели: все прошли — успех, не прошли только некритичные — частичный успех, иначе провал; «Успеха» без проверок нет. «Провал» заканчивает прогон провалом сразу, проверки не смотрятся; название ошибки — в протокол и аналитику. Обе реакции ставятся на любое событие и под условие; реакции, стоящие в ветке перед ними, выполняются (с задержкой), после — нет: проверка предупреждает. Сцена успеха — обычная сцена с «Завершить прогон» на входе; экран провала — сцена с «Провал» на входе. В исследовательском сценарии у «Завершить прогон» — выбор финала и «Целевой финал». В дереве у сцены с концом на входе — значок: circle-stop серый — завершить, ⊗ красный — провал. На карте конец при входе на сцену — значок в правом верхнем углу карточки: ⊗ красный — провал, circle-stop серый — конец по проверкам. Провал по реакции на действие внутри сцены — значок провала вдвое крупнее углового рядом с карточкой и красная стрелка к нему от карточки, подписанная источником и условием («Отмена, если поля заполнены»).'],
+  ['Сохранение', 'Р1', 'сохранённая версия + автокопия (v2-design 5.1, пересмотр решения 2026-10-17)', 'Изменения попадают в вопрос и тесты только по «Сохранить» (кнопка в шапке перед ×, «Файл › Сохранить», Ctrl+S). Кнопка недоступна, если изменений нет или есть ошибки проверки; подсказка говорит почему. Строка состояния: «Сохранено · 14:05» или «Есть несохранённые изменения · участники видят версию от 14:05». Правки сами пишутся в автокопию — страховка от закрытой вкладки и пропавшей связи, «сохранением» она не называется; при следующем входе с непустой автокопией — плашка «восстановить или удалить». «Файл › Вернуть сохранённую версию…» отбрасывает изменения после последнего сохранения, с подтверждением. Закрытие с несохранённым — «Сохранить изменения в сценарии?»: «Не сохранять» (автокопия удаляется), «Отмена», «Сохранить». Отмена отдельных правок — история правок окна (Ctrl+Z).'],
+  ['Дерево «Структура»', 'Р1, Р2', 'сценарий → этап → устройство → сцена', 'Уровень устройства скрыт при одном устройстве; без этапов сцены сразу под сценарием; добавление этапа переносит всё в «Этап 0» и создаёт «Этап 1». На выделенной строке «+» и «…», то же меню по правому клику; перетаскивание в пределах допустимой вложенности. Кнопка «+» у выделенной строки: детей одного типа — добавляет сразу («Зоны» — включает инструмент «Прямоугольник» на холсте, «Сочетания клавиш» — новая строка с включённой записью, «Маршруты» — новый маршрут, этап — новая сцена); нескольких типов — открывает меню типов, как «Создать ▸» в проводнике: у сцены — элемент (из галереи или файла), зона (прямоугольник, эллипс, многоугольник), поле на сцене, сочетание клавиш, меню (строка меню или выпадающее); у сценария при одном устройстве — сцена и этап; у «Действий» — зона и сочетание клавиш. В меню только то, что можно положить в этот узел. Где добавлять нечего — у листьев, «Порядка обхода», устройства в «Устройствах» — кнопки «+» нет. Перетаскивание: сцена — между сценами и между этапами (целевой этап подсвечивается, линия вставки — куда встанет, у линии призрак — миниатюра сцены над колонкой миниатюр, названия строк он не закрывает); элемент — внутри «Элементов» (порядок слоёв); зона и поле на сцене — внутри своих веток; изображение из части «Изображения» — на сцену (новый элемент) или на строку bg (замена скриншота). В недопустимое место — курсор «запрещено», линии вставки нет; отпускание ничего не меняет.'],
+  ['Устройства', 'Р1, Р2', 'variants: preset, type, screen, dpr, scale, порядок', 'Предустановки как в DevTools; пределы масштаба по умолчанию 60–150 % с образцом; порядок в списке — приоритет при равных размерах. Каждое устройство в каждом этапе, пустое — ошибка. Несколько устройств — Р2, планшеты и телефоны — Р5.'],
+  ['Копирование и вставка', 'Р1, Р2', 'новые уникальные id', 'Сцены, зоны, места полей. Вставка в устройство другого размера спрашивает про пересчёт, при отказе — про очистку разметки; новая сцена при нескольких устройствах — «создать такую же у …?».'],
+  ['Левая панель: сценарий и изображения', 'Р1', '—', 'Две сворачиваемые части, как боковая панель VS Code. Сверху — сценарий: вкладки «Структура» и «Реакции». Снизу — «Изображения»: ресурс, из которого собирают сцены, поэтому видны одновременно с деревом. По умолчанию изображения свёрнуты до заголовка (счётчик, «Загрузить», «Открыть галерею»); развёрнутые — папки деревом, изображение — строка с миниатюрой и числом сцен. Высоту задаёт разделитель над изображениями; раскладка (свёрнуто, высота) запоминается у автора. Свёрнутый сценарий — одна строка: шеврон, «Сценарий», число сцен; вкладок в ней нет, изображения забирают всю высоту, разделителя нет; разворачивается шевроном или кликом по заголовку — на той вкладке, где свернули. Обе части сразу не сворачиваются: свернуть вторую — развернуть первую, как в VS Code; убрать панель целиком — Ctrl+B. Развёрнутый сценарий отдельной строки названия не имеет: заголовок — шеврон и вкладки. Строку изображения перетаскивают: на холст — новый элемент в точке отпускания, на сцену в дереве — новая сцена с этим скриншотом, на строку bg — замена скриншота. Клик по строке показывает свойства изображения справа. Изображения вне папок лежат в корне.'],
+  ['Загрузка изображений', 'Р1', 'media[], media[].folder', 'Часть библиотеки, отдельного экрана нет. Файлы бросают на галерею (вся область плиток подсвечивается: «Отпустите — загрузить в „папку“»), на папку в части «Изображения» или выбирают кнопкой «Загрузить» в её заголовке; Ctrl+V вставляет картинку из буфера в открытую папку под именем «Изображение N» (файл «Изображение N.png»). Файлы ложатся в открытую папку: в галерее — плитками с полосой загрузки в начале папки, пока идёт загрузка, в части «Изображения» — строками с процентом. Над плитками сводка: сколько загружается и отклонено, «Отменить загрузку». Ограничения — PNG, JPEG или WebP, до 2 МБ и 3840 px по стороне; отклонённый файл остаётся плиткой и строкой с причиной, пока его не убрать; его свойства справа — причина, «Выбрать другой файл», «Убрать». Загрузка в библиотеку сцен не создаёт: сцену делают перетаскиванием изображения на дерево или «+» у строки сценария, этапа или устройства в дереве — там, где лежат сцены. Исключение — новый сценарий без сцен: скриншоты, брошенные на пустой холст, ложатся в «Все изображения» и сразу становятся сценами по одной на файл.'],
+  ['Галерея', 'Р1', 'media[].folder, mediaFolders', 'Входы: третья кнопка переключателя вида на панели инструментов («Сцена», «Карта», «Галерея изображений» — те же три вида, что в меню «Вид»), кнопка «Открыть галерею» в заголовке изображений, меню «Вид» → «Галерея изображений», Ctrl+Shift+G — галерея открывается на папке, выбранной в изображениях; двойной клик по папке в изображениях — на этой папке. Выход: × над плитками или Esc — возврат к холсту. Над плитками: «Назад» (Alt+←), «На уровень вверх» (Alt+↑), хлебные крошки пути папки (DS Breadcrumbs, клик по крошке — переход в папку), число изображений, размер превью и ×. Размер превью — как «Вид» проводника Windows: огромные, крупные (по умолчанию), обычные значки (без строки размера) и мелкие значки (строки с миниатюрой в колонках); Ctrl + колесо мыши — крупнее или мельче; размер запоминается у автора. Вложенная папка открывается двойным кликом по её плитке. Как файловый менеджер: папки — в части «Изображения» слева («Новая папка», загрузка, связь с папкой в её заголовке), в центре плитки крупных превью папки, справа свойства изображения с полем «Папка». Двойной клик или пробел — окно просмотра: картинка вписана, масштаб, ← → листают папку, Esc закрывает. Перенос в папку — перетаскиванием плитки на папку или полем «Папка». При связи с папкой на диске папки галереи — подпапки.'],
+  ['Скриншоты', 'Р1', 'media, element.media', 'Вставка и замена: Ctrl+V и «Правка › Вставить» работают на холсте сцены и в открытой галерее; вставленное изображение параллельно загружается в библиотеку под именем «Изображение N». Замена: Ctrl+V, перетаскивание файла, «Заменить» — из файла, галереи, буфера. Не тот размер — выбор, как вписать, поля видны на предпросмотре. Правка во внешнем редакторе — через связанную папку галереи (отдельной кнопки нет: открыть файл в другой программе браузер не может); File System Access API (Chrome, Edge, Яндекс), в остальных браузерах пункты погашены. Лимиты: 2 МБ, 3840 px; тяжёлый PNG — в WebP без потерь.'],
+  ['Холст', 'Р1', 'scene.elements, zones, fields', 'По умолчанию сцена вписана в окно целиком, без искажения пропорций; «−» и «+», выбор масштаба и «Вписать в окно» над холстом, Ctrl + колесо мыши — масштаб, Ctrl+0 — вписать. Цвет зоны — роль: путь — сплошная акцентная, дополнительный путь — пунктир, лишний шаг — серый пунктир, ошибочный путь — красная, нейтральная — точки. Изображения — настоящие из docs/specs/sim-scenario/example/media.'],
+  ['«Проверки»', 'Р1', 'shared/sim/validate.ts', 'Валидация всего сценария, живой список внизу; клик по «Где» ведёт к месту. С ошибками недоступен тестовый прогон.'],
+  ['Тестовый прогон', 'Р1, Р2', 'mountPlayer, SimResult', 'Протокол выгружается в Excel значком над ним (в ходе прогона и после): лист «Протокол» — событие за строкой, лист «Итог» — исход, время, стоимость, оси; файл собирает сервер библиотекой exceljs, как прочие выгрузки. Так же называется в ящике вопроса (вместо «Сыграть»). Настоящий плеер поверх редактора (вид — approved sim-scenario-learner). При нескольких устройствах — выбор устройства перед запуском. Протокол: действие, роль, способ, цена. Балла нет; оси с Р2.'],
+  ['Конфликт 409', 'Р1', 'черновик вопроса', '«Скачать мою версию» выгружает .scenario.zip из памяти окна; «Загрузить его версию» берёт черновик с сервера.'],
+  ['Правки не дошли', 'Р1', 'localStorage', 'Копия правок, не дошедших до сервера; при следующем входе — «Отправить» или «Отбросить».'],
+  ['Маршрут и вехи', 'Р2, Р3', 'variant.routes[]: rating, milestones[{ id, on: event, when?, via? }], links[{ from, to, fail? }]', 'Маршрут — слой карты своего цвета (категориальные токены DS), слои включаются в легенде. В дереве «Структура» у маршрута значок его цвета; выделен маршрут — центр показывает карту только с ним, выделен узел «Маршруты» — со всеми; остальные слои можно включить в легенде. На карте сцен маршрут входит в сцену у пустого кружка и выходит у закрашенного; на сцене — счётчик его вех, двойной клик открывает сцену (второй уровень, крошки «Карта › сцена»). Внутри сцены веха — флажок цвета маршрута на зоне или поле; вход и выход сцены — тоже вехи, кружки за границами кадра сцены: вход слева, выход справа. Стрелки — порядок: из вехи без стрелок дальше может идти любая веха; стрелка — следующая веха задана; несколько стрелок — любая из них («или»); стрелка из входа — какая веха обязана быть первой; стрелка к выходу — после этой вехи сцена заканчивается. Флажки и стрелки разных маршрутов не накладываются — у каждого маршрута своё место у цели. Веха засчитана по условию: у поля по умолчанию «Значение верное» по правилам поля, у вехи можно переопределить («Любое значение», «Совпадает с правилом»); у зоны — действие выполнено, можно добавить условие. Стрелка — обязательная последовательность, её нарушение — провал (если прогон не подходит ни под один другой маршрут); у стрелки — название ошибки и сообщение участнику. Выделенная стрелка вех выглядит как выделенная связь карты сцен: толще, со свечением и с маркерами на концах — их перетаскивают на другую веху, вход или выход, чтобы перебазировать связь; Delete удаляет её. У маршрута могут быть свои ловушки в сцене: внутри сцены это веха со значком провала цвета маршрута и расшифровкой условия рядом («Сохранить, если „Исполнитель“ пуст»); в её ящике — условия провала (тот же редактор условий, что у реакций), название ошибки, сообщение. На карте сцен стрелка к значку провала такого маршрута — в его цвете и видна, пока включён его слой; провал самой сцены (реакция) — красный и виден всегда.'],
+
+  ['Проверка цели', 'Р1', 'goal.checks[]: { field, check } | { done: { scene, action? } }', 'Три вида: значение поля (правила PRD-57), действие выполнено (зона или сочетание задействованы хотя бы раз), экран пройден. Критичная и вес — у всех трёх.'],
+  ['Поле на сцене', 'Р1', 'fields[] сцены и fields[] сценария', 'Все свойства поля — в свойствах его места на сцене, без отдельных «общих свойств»: «Основное» (какое поле, место и размер, «Редактируется пользователем»), «Значение» (начальное значение, маска, проба), «Проверка» (как заполняется, когда проверяется, вставка), «Верное значение» (блок правил PRD-57), «Подсказка»; «Текст в поле» — своё у каждого места: шрифт (системные), размер, кнопки B и I, выравнивание, цвет, отступ слева. Узел «Поля» в дереве — те же свойства списком полей.'],
+  ['Маска ввода', 'Р1', 'fields[].mask', '0 — цифра, А — буква, * — буква или цифра, \\ — следующий символ как есть, остальное — постоянные символы; пусто — без маски. «Проба» показывает набранное так, как оно ляжет в поле: «1183» при маске «ВХ-0000» — «ВХ-1183».'],
+  ['Имя изображения', 'Р1', 'media[].title', 'Так изображение называется в галерее, в списках и как файл при выгрузке («Входящие документы.png»). Переименовать на плитке — F2.'],
+  ['Вырезка фрагмента', 'Р4', 'media[] (новое изображение)', 'Рамку тянут за маркеры или вводят числа. Форма вырезки — прямоугольник, эллипс или многоугольник, те же три, что у зоны; всё за пределами формы прозрачно, габарит изображения — по форме. «Прозрачный цвет» берут пипеткой с фрагмента; «Допуск» захватывает полутона сглаженного края, иначе вокруг остаётся ореол; «Только фон, соединённый с краем» убирает цвет заливкой от краёв и не трогает замкнутые области внутри. «Результат» — на шахматной подложке. Без прозрачного цвета допуска и переключателя нет. Новое изображение ложится в папку источника; на сцену его ставят элементом поверх скриншота. Из раздела «Отметка» поля окно открывается на скриншоте этой сцены, крупно — отметка мелкая, — и созданное изображение сразу встаёт в свой слот.'],
+  ['Вписать с полями', 'Р1', 'scene.elements[0]', 'Скриншот другого размера вписывается с полями или растягивается с обрезкой; зоны и места полей остаются на своих координатах.'],
+  ['Строка состояния при рисовании', 'Р1', '—', 'Многоугольник: двойной клик или Enter замыкает, Escape отменяет. Замыкается только при трёх вершинах не на одной прямой.'],
+  ['Веха маршрута без места на сцене', 'Р3', 'routes[].keys: {scene, action}', 'Сочетание клавиш (Ctrl+S) места на холсте не имеет: выделяется в дереве и в списке вех.'],
+  ['Порядок Tab: «Задать кликами»', 'Р2', 'scene.focus.order', 'Режим, в котором по зонам и полям кликают по порядку; номера появляются на холсте.'],
+  ['Стоимость маршрута, прогона, оптимум', 'Р3', 'C(r), C(прогон), C*', 'Стоимость — сумма цен действий (клик 1, фокус 0,5 и т. д.); оптимум — самый дешёвый путь к цели. В интерфейсе — словами, без обозначений формул.'],
+  ['Проверки цели', 'Р1', 'goal.checks', 'Проверяются при входе на сцену успеха.'],
+  ['Галерея, связанная с папкой', 'Р1', 'mediaFolders', 'Папки галереи соответствуют подпапкам связанной папки.'],
+  ['Условие действия', 'Р1', 'when: filled | field+check | visible | all | any | not', 'Список условий одного уровня; при двух и больше — «Все условия» (all) или «Любое условие» (any). Отрицание — в виде условия («Поля не заполнены» — not filled, «Элемент скрыт» — not visible). Значение поля проверяется в момент действия теми же правилами, что «Верное значение». Без условий — «Действие выполняется всегда», ветки «Иначе» нет. Вложенное условие из импорта — строкой «Сложное условие».'],
+  ['Место поля: выбор поля', 'Р1', 'scene.fields[]: {field, x, y, w, h}', 'Инструмент «Место поля»: рамку обводят по полю ввода на скриншоте; у рамки открывается список «Какое поле»: «Новое поле…» (строка для названия, Enter создаёт поле в ветке «Поля» сценария) или поле сценария с числом сцен, где оно стоит. Поле, которое уже стоит на этой сцене, недоступно — одно поле на сцену дважды не ставится. Escape отменяет рамку. Ctrl+C и Ctrl+V места на другую сцену ставят то же поле в те же координаты; поле из ветки «Поля» можно перетащить на холст. Зона так не работает: она принадлежит своей сцене, вставка зоны — копия.'],
+  ['Меню строки сцены: «Сделать стартовой»', 'Р1', 'variant.start', 'Делает сцену стартовой для её устройства: значок circle-play переходит на неё в дереве и на карте. У стартовой сцены пункт недоступен. То же значение — «Стартовая сцена» в свойствах устройства.'],
+  ['Перетаскивание в дереве', 'Р2', 'порядок массивов; stage сцены', 'Строка-источник приглушена, «призрак» у указателя, акцентная линия с кружком — куда ляжет. Сцена — между этапами одного устройства; элемент — слой; зона и сочетание — порядок в своей ветке; поле сценария — на холст (ставит место). Нельзя: сцену в другое устройство, действие или место поля на другую сцену, объект в чужую ветку — линии нет, указатель not-allowed. Escape отменяет, Ctrl+Z возвращает.'],
+  ['Редактируется пользователем', 'Р1', 'scene.fields[].editable; FieldDef.fill выводится', 'Единственный признак поля про ввод: может ли участник вводить в это место поля сам. Отдельного «как заполняется» нет: fill редактор выводит сам — keyboard, если поле редактируемо хотя бы на одной сцене, иначе effect. Вписать значение действием («Вписать значение») можно в любое поле. В дереве признак «ввод» — только у мест поля, где участник вводит.'],
+  ['Видимость — реакция на события', 'Р1', 'scene.onEnter, Effect.delayMs, show/hide/toggle: элемент или field:<поле>', 'Элемент и место поля видимы или скрыты; меняет это только реакция на событие: действие участника или вход на сцену («При входе на сцену» в свойствах сцены). У любой реакции — «Задержка, мс»: пусто — сразу. «Показать», «Скрыть», «Переключить видимость» — для элементов и мест поля. Начальное состояние — глаз в дереве. Плавного появления, очереди «после предыдущего» и «Скрывается сам через» нет: сообщение, которое гаснет само, — «Скрыть … через 3000» в той же реакции, что его показывает.'],
+  ['При вводе (поле на сцене)', 'Р1', 'scene.fields[].onCommit: branches[{when, effects}], otherwise', 'Ввод значения — событие (Enter, Tab, уход из поля). Ветки сверху вниз, срабатывает первая подходящая: «Значение верное» / «Значение неверное» — по правилам поля; «Совпадает с правилом» — своё правило блоком PRD-57 (типичная ошибка); «Поле пустое»; «По условию». Ни одна не подошла — «Иначе». Ветки меняют экран, на оценку не влияют: ошибку считает только проверка поля. Порядок — перетаскиванием за номер. В протоколе — какая ветка сработала. num-error и num-hint-prefix — условные элементы примера.'],
+  ['Вкладка «Реакции»', 'Р1', 'scene.onEnter, zones[]/keys[] when·effects·otherwise, fields[].onCommit', 'Только события, которые добавил автор: сцена → событие → ветки со списком реакций. «+» на строке сцены — меню возможных событий (вход на сцену, клик по каждой зоне, сочетания, ввод в каждое редактируемое место), добавленные недоступны. Реакции правятся только здесь; в свойствах зоны, сочетания, места поля и сцены — раздел «Реакции» со ссылками. Модель не меняется: вкладка — представление тех же данных.'],
+  ['Реакция события — как switch', 'Р1', 'reaction: { branches: [{ when, effects }], otherwise }; when — дерево all / any / not', 'Условия сверху вниз, срабатывает первое подошедшее, иначе — «иначе». Условие — строка меток с «и» / «или» (клик переключает слово) и «не» (из меню метки); «и» сильнее «или», скобок нет. Клик по метке — «Что проверяем» и настройка; у ввода в поле есть виды по введённому значению. Реакция — одна строка «→ …», клик открывает вид, с чем и задержку. «+ и / или» добавляет метку, «+ Добавить реакцию» — строку, «+ Добавить условие» — новое условие перед «иначе».'],
+  ['Блок правил: текст и проба', 'Р1', 'AnswerRuleSet (PRD-57)', 'При «Текст» правила сравнивают слова, при «Число» — числа. «Проверить ответ» — проба: что ввести и какое правило сработало; проба не сохраняется и на статистику не влияет. Эти пояснения в интерфейс не выносятся.'],
+  ['Поле «Выбор» с видом «Список»', 'Р1', 'scene.fields[].view: list; list[x, y, w, h]; options[{value, hit}]', 'Выпадающий список значений — поле «Выбор»; вид задаётся у поля на сцене («Варианты» или «Список»), значения и проверка — у поля сценария. Закрытое поле — рамка, в ней плеер пишет выбранный вариант поверх «Фона под текстом», который закрывает текст скриншота. Раскрытый список — изображение (вырезка со скриншота с раскрытым списком); плеер показывает его сам: клик по полю, Alt+↓ или F4 — открыть, Esc или клик мимо — закрыть без изменения. Строка — зона нажатия варианта; выбранная строка рисуется «Видом выделения», общим с меню. Клавиатура как у списка Windows: в закрытом поле ↑↓ сразу меняют значение; в раскрытом ↑↓ ведут выделение, Enter или клик фиксирует и закрывает. «Выбор в» срабатывает на фиксации. Стоимость: открыть кликом — 1, выбрать строку кликом — 1 (фиксация); Alt+↓, стрелка, Enter — по 0,5. «Значение пункта» у зоны и реакция «вписать выделенное» сняты: их работу делает это поле. Вложенное меню (подменю) — не список: пункты — команды, значения нет; это меню с пунктом «Подменю», а само подменю — элемент, который открывают → или наведение с задержкой и закрывают ← или Esc. Вид выделения у них общий. Подпись, рамка и раскрытый список «Вида документа» дорисованы эскизом: в примере их нет.'],
+  ['Поля «Флажок» и «Выбор»', 'Р1', 'fields[].kind: text | check | choice; options[{label, value}]; scene.fields[].options[{value, x, y, w, h, hit}]', 'Вид поля задаётся у поля сценария. Флажок — значение «да» / «нет», одна рамка на сцене. Выбор — список вариантов; у варианта одно имя: им вариант назван в условиях и на холсте («Способ доставки: Почта»). Плеер подписей не рисует — они уже есть на скриншоте; value — внутренний ключ, автору не показывается. Клик по рамке — ввод: срабатывает событие «Отметка» / «Выбор в» во вкладке «Реакции». У варианта две рамки: «Отметка» — где рисуется отметка (любая форма и размер), «Зона нажатия» — отметка вместе с подписью, как у настоящей радиокнопки и флажка; Пробел выбирает вариант в фокусе. Обе рамки правятся только на холсте: клик выделяет вариант, маркеры есть у отметки и у зоны нажатия, стрелки двигают на 1 px, с Shift — на 10 px. Рамки не обязаны вкладываться одна в другую, но связаны: перетаскивание варианта двигает обе. В ящике координаты справочные, без полей ввода, и кнопки «Выровнять отметку по зоне нажатия» — по левому краю, центру, правому краю, верху, середине, низу; при выделении нескольких вариантов выравнивается каждый по своей зоне. У флажка то же, только рамок одна пара. Клавиатура (решение 35): группа вариантов — один пункт порядка обхода, Tab входит на отмеченный вариант или на первый; стрелки переводят фокус на соседний вариант и сразу выбирают его, с последнего — на первый, и «Выбор в» срабатывает на каждом пройденном варианте; Пробел выбирает вариант в фокусе и ставит или снимает флажок; Enter значения не меняет. Фокус рисуется на зоне нажатия. Стоимость: клик по варианту или флажку — 1 (это и есть фиксация), стрелка и пробел — 0,5, Tab — 0,5 как шаг фокуса. Вид отметки — два изображения, вырезанные из скриншота, одни на все варианты: отмеченного и неотмеченного. Плеер рисует одно из них поверх каждого варианта: скриншот уже несёт чью-то отметку («Почта» на «Карточке документа»), и стереть её можно только картинкой неотмеченного. Поэтому у неотмеченного прозрачны только углы вокруг кружка, середина непрозрачна. Запасной — значок плеера (точка, галочка, заливка рамки; размер в % рамки, цвет, форма рамки) на заливке рамки, которая так же закрывает отметку скриншота. Верное и начальное значение выбираются, а не описываются правилами; в условии — выбор варианта или «да / нет». Подписи «Способ доставки», «Срочный» и кружки на скриншоте «Карточки документа» дорисованы эскизом: в примере их нет.'],
+  ['Устройство тестового прогона', 'Р1, Р2', 'variants[] (порядок — приоритет)', 'Выпадающий список справа от «Тестового прогона», во всех состояниях с этой кнопкой. Кнопка «Проверки» (значок жука и счётчики) — отдельной секцией панели инструментов перед прогоном: красная при ошибках, жёлтая при предупреждениях, блеклая (fg-subtle), когда проблем нет. Пока автор ничего не выбрал, в нём приоритетное устройство — первое в узле «Устройства». Кнопка «Тестовый прогон» запускает прогон на устройстве из списка, своего меню у неё нет. При одном устройстве список показывает его и другого выбора не даёт.'],
+  ['Верное значение поля', 'Р1', 'fields[].check: AnswerRuleSet (shared/answer-check)', 'Те же правила, что у короткого ответа и пропуска (PRD-57): текст или число, любое или все правила, обычное сравнение или регулярное выражение, проба. Разметка — как в approved/prd57-blanks-editor.html, в продукте — компонент AnswerRulesBlock.'],
+  ['Порядок обхода, меню', 'Р2', 'scene.focus, scene.menus[{ id, kind: bar | drop, items[{ zone, key, submenu }], wrap, close, look }] (П1б; было scene.groups)', 'Меню — бывшая «группа стрелок»: она служила только меню, поэтому названа по делу и ведёт себя как меню Windows. Пункты — зоны сцены: «Задать кликами» в ящике меню (новое меню открывается сразу в этом режиме) — клики по зонам на холсте по порядку ставят номера пунктов, повторный клик убирает пункт, Enter — готово, Esc — отмена; как «Задать кликами» у порядка обхода. Порядок потом — перетаскиванием строк; значения у пункта нет: команда выполнилась — и всё. Строка меню: Alt (нажать и отпустить) или F10 ставит выделение на первый пункт, меню ещё не открыто; ←→ — по пунктам строки; ↓ или Enter открывает выделенный — задействует его зону, как клик; Alt+клавиша доступа открывает пункт сразу; Esc или Alt снимают выделение. Выпадающее меню: открытое с клавиатуры — выделен первый пункт, мышью — ничего; ↑↓ — по пунктам, с последнего на первый; Enter или клавиша доступа задействует пункт; → на пункте с подменю открывает подменю, ← закрывает его (в меню верхнего уровня — переход к соседнему меню строки); Esc закрывает один уровень, Alt — всё меню; клик мимо — закрытие. «Закрытие» — что делает плеер при Esc, Alt и клике мимо: переход на сцену (меню — сцена-дубль) или скрытие элемента (подменю — элемент). Наведение с задержкой на пункт с подменю открывает подменю. Меню в порядок обхода не входит: Tab по пунктам не ходит. Стоимость: Alt, F10, стрелка, Enter, клавиша доступа — по 0,5. Вкладки и панели инструментов — не меню: обычные зоны в порядке обхода, Ctrl+Tab — сочетанием клавиш сцены. Перекраска на холсте — настоящая (SVG-фильтр), в продукте — canvas. Вид выделения — общий с полем «Список».'],
+  ['Карта', 'Р3', 'граф одного устройства', 'По умолчанию граф вписан в поле карты целиком; масштаб — как у холста: «−», «+», выбор, «Вписать в окно». Раскладка как схема процесса: путь маршрута с оценкой 1 — одна линия слева направо, петли — над ним, ответвления — под ним; рёбра — прямые или плавные кривые, входят в сторону карточки по прямой; однотипные сцены — одна стопка («Справочник · строки ×5»), раскрывается кликом. Лишние шаги скрыты переключателем; сцена, куда ведут только они, подписана «↳ лишний шаг из …». Связи рисуются на карте, как связи прототипа в Figma: у выделенной карточки точки по краям, от точки тянут стрелку к другой карточке; по отпусканию — меню «Действие для перехода»: «Создать» (новая зона — рисуется на сцене-источнике, новое сочетание клавиш) и «Перенаправить сюда» (существующая зона, сочетание или «клик мимо всех зон»). Выделенная связь — инспектор действия, которое её делает; конец стрелки перетаскивается на другую карточку (сменить цель), Delete удаляет переход, зона остаётся. Миникарта — в правом нижнем углу: все сцены и рамка видимой области, рамку тянут, клик переносит обзор; показ — кнопкой со значком map на панели инструментов. Дорожки — этапы. Рёбра с ⌨ — сочетания клавиш. При нескольких устройствах над картой выбор устройства (в эскизе устройство одно, выбор не нарисован). «Уложить заново» пересчитывает раскладку. Легенда: линии (переход маршрута, лишний шаг, ошибочный путь, провал по действию на сцене — красная стрелка к значку провала), затем значки (⌨ переход сочетанием клавиш, старт, провал при входе на сцену, конец — исход по проверкам цели); образец в легенде такой же, как на карте.'],
+  ['Фрагмент', 'Р4', 'media', 'Вырезка — canvas в браузере, PNG с прозрачностью, новым изображением галереи: форма — путь отсечения (clip), прозрачный цвет — пиксели в пределах допуска по расстоянию в RGB; «соединённый с краем» — заливка от краевых пикселей. Без новых зависимостей.'],
+];
+const MAPPING = [
+  ['Шапка, колонки, нижняя панель', 'Stack / Grid + модульный CSS фичи', '--ou-space-4, --ou-space-6', 'wf-simed* — каркас эскиза'],
+  ['Режимы, инструменты, роли', 'SegmentedControl (ou-seg)', '', ''],
+  ['Дерево', 'Tree (ou-tree, is-selected на узле)', '', 'Миниатюра — tb-simed-thumb'],
+  ['Свойства', 'Accordion (ou-acc), FormField, Input, Select, Switch, Textarea', '', ''],
+  ['Холст, зоны, поля, номера', 'tb-simed-canvas, tb-simed-zone, tb-simed-field, tb-simed-num', '--ou-accent-default, --ou-error-default', 'Предложение в tb-components.css'],
+  ['Карта', 'Card (ou-card) + tb-simed-map, tb-simed-node, tb-simed-edge', '', 'Предложение в tb-components.css'],
+  ['Маршрут', 'tb-simed-route + Select', '', 'Предложение в tb-components.css'],
+  ['Перекраска', 'ColorTrigger (ou-color-trigger), Slider (ou-slider), tb-simed-recolor', '', ''],
+  ['Проверки', 'DataGrid (ou-grid), Tag (ou-tag)', '', ''],
+  ['Инспектор общей части', 'Accordion (ou-acc), FormField, FormGroup, SegmentedControl', '', 'Разделы настроек — аккордеон'],
+  ['Загрузка', 'Uploader (ou-uploader), File (ou-file), ProgressBar (ou-progress)', '', ''],
+  ['Библиотека', 'FileTile (ou-file-tile)', '', ''],
+  ['Конфликт, фрагмент, замена', 'Modal (ou-modal--m, --xl)', '', ''],
+  ['Выбор действия ребра', 'Menu (ou-menu)', '', ''],
+];
+const notes = `<div id="wf-docs" class="wf-state"><div class="wf-docs">
+<section class="wf-notes"><h3 class="wf-notes-title">Пояснения — Wireframe</h3><table><thead><tr><th>Элемент</th><th>Шаг</th><th>Поле API / условие</th><th>Примечание</th></tr></thead><tbody>${NOTES.map((r) => `<tr>${r.map((c) => `<td>${c}</td>`).join('')}</tr>`).join('')}</tbody></table></section>
+<section class="wf-mapping"><h2 class="wf-mapping-title">DS Mapping</h2><table><thead><tr><th>Элемент</th><th>DS-компонент</th><th>Токены</th><th>Источник / примечания</th></tr></thead><tbody>${MAPPING.map((r) => `<tr>${r.map((c) => `<td>${c}</td>`).join('')}</tr>`).join('')}</tbody></table></section>
+</div></div>`;
+
+/* ───────────────────────── Page ───────────────────────── */
+// Navigation by subject (owner, 2026-10-18): sections, the states of the active one, search across all; the step
+// Р1–Р4 is a mark on a state's button, not the grouping. Every state belongs to exactly one section.
+const SECTIONS = [
+  ['Начало', ['empty', 'empty-loaded']],
+  ['Окно и дерево', ['panels-hidden', 'pane-collapsed', 'tree-add', 'tree-menu', 'tree-drag', 'menu-file', 'menu-edit', 'menu-view', 'menu-insert']],
+  ['Холст', ['scene', 'zone', 'polygon', 'element', 'element-affects']],
+  ['Поля', ['field-def', 'field-def-choice', 'field-def-check', 'field', 'field-choice', 'field-check', 'field-list', 'field-pick']],
+  ['Реакции', ['reactions-add', 'zone-cond', 'reactions-kinds', 'reactions-add-case', 'reactions-edit-fx', 'reactions', 'field-commit', 'reactions-choice', 'reactions-hover', 'end-finish', 'end', 'end-cond']],
+  ['Клавиатура', ['key', 'focus-order', 'menu-bar', 'group', 'menu-pick', 'cost']],
+  ['Сценарий и цель', ['scenario', 'scenario-settings', 'scenario-settings-research', 'goal-check', 'research', 'research-zone', 'stage']],
+  ['Устройства', ['device', 'variant', 'devices', 'devices-two', 'scene-mirror', 'paste-recalc', 'paste-clear']],
+  ['Маршруты и карта', ['routes', 'route-new', 'route-edit', 'route-pick', 'map', 'map-select', 'map-link-sel', 'map-link', 'map-link-menu', 'map-opt', 'map-zoom', 'map-routes', 'map-routes-off', 'scene-ms', 'scene-ms-place', 'scene-ms-draw', 'scene-ms-enter', 'scene-ms-link', 'scene-ms-fail']],
+  ['Прогон', ['run-device', 'run', 'run-done', 'run-axes', 'run-research']],
+  ['Изображения', ['images-open', 'images-drag', 'library', 'upload-drop', 'upload', 'library-view', 'library-small', 'library-menu', 'library-preview', 'library-folder', 'replace-menu', 'replace-size', 'fragment', 'fragment-menu', 'fragment-mark']],
+  ['Проверки и сохранение', ['checks', 'checks-clean', 'save-dirty', 'save-close', 'save-revert', 'restore', 'conflict']],
+];
+const LABEL = {
+  'panels-hidden': 'окно: панели свёрнуты', 'tree-menu': 'дерево: меню строки', 'menu-file': 'меню редактора: Файл',
+  'menu-edit': 'меню редактора: Правка', 'menu-view': 'меню редактора: Вид', 'menu-insert': 'меню редактора: Вставка', polygon: 'зона: многоугольник',
+  'field-def': 'поле сценария: текст', field: 'поле на сцене: текст', 'field-pick': 'поле на сцене: какое поле',
+  cost: 'зона: стоимость и клавиатура', 'devices-two': 'устройства: два', 'scene-mirror': 'устройства: новая сцена у других',
+  'paste-recalc': 'устройства: вставка, пересчёт', 'paste-clear': 'устройства: вставка, очистить?',
+  'route-canvas': 'маршрут: на холсте', run: 'прогон', 'run-done': 'прогон: итог', 'replace-menu': 'скриншот: заменить',
+  'replace-size': 'скриншот: другого размера', library: 'галерея: плиткой', fragment: 'вырезка: прямоугольник', conflict: 'сохранение: конфликт версий',
+  restore: 'сохранение: восстановить автокопию',
+};
+{
+  const seen = SECTIONS.flatMap(([, ids]) => ids);
+  const missing = STATES.filter((s) => !seen.includes(s.id)).map((s) => s.id);
+  const unknown = seen.filter((id) => !STATES.some((s) => s.id === id));
+  const twice = seen.filter((id, i) => seen.indexOf(id) !== i);
+  if (missing.length || unknown.length || twice.length) throw new Error(`nav: missing ${missing} unknown ${unknown} twice ${twice}`);
+}
+const byId = Object.fromEntries(STATES.map((s) => [s.id, s]));
+const START = 'scene';
+const startSec = SECTIONS.findIndex(([, ids]) => ids.includes(START));
+const nav = `<nav class="wf-nav" aria-label="Wireframe state switcher">
+<div class="wf-nav__row">${SECTIONS.map(([t], i) => `<button type="button" class="wf-nav-sec${i === startSec ? ' active' : ''}" onclick="showSection(${i})">${t}</button>`).join('')}
+<span class="wf-nav__grow"></span><input class="wf-nav-search" type="search" placeholder="Найти состояние · Ctrl+K" aria-label="Найти состояние" oninput="searchStates(this.value)" />
+<button type="button" onclick="showState(this,'docs')">Пояснения</button>
+<span class="wf-nav-sep"></span>
+<button type="button" onclick="toggleTheme(this)">Dark</button>
+<button type="button" onclick="toggleDensity(this)">Compact</button>
+<button type="button" onclick="toggleAnnots(this)">Аннотации</button></div>
+<div class="wf-nav__row wf-nav__states">${SECTIONS.map(([t, ids], i) => ids.map((id) => `<button type="button" data-sec="${i}" data-name="${(LABEL[id] ?? byId[id].label).toLowerCase()} ${t.toLowerCase()}"${i === startSec ? '' : ' hidden'}${id === START ? ' class="active"' : ''} onclick="showState(this,'${id}')"><span class="wf-nav-found">${t} · </span>${LABEL[id] ?? byId[id].label}<span class="wf-nav-step">${byId[id].step}</span></button>`).join('')).join('')}<span class="wf-nav-empty" hidden>Ничего не найдено</span></div>
+</nav>`;
+const body = STATES.map((s) => s.html.replace('class="wf-state"', `class="wf-state${s.id === 'scene' ? ' active' : ''}"`)).join('\n');
+const sprite = `<svg class="wf-sprite" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">${[...USED].sort().map(iconSymbol).join('')}
+<filter id="tb-recolor-demo" color-interpolation-filters="sRGB"><feColorMatrix type="matrix" values="-0.893 0 0 0 1.077  -0.618 0 0 0 1.053  -0.078 0 0 0 1.007  0 0 0 1 0"/></filter></svg>`;
+
+const html = `<!doctype html>
+<html lang="ru" class="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <!--
+    Wireframe: редактор сценария «Сценарий в ИС», десктоп, шаги Р1–Р4 на модели v2 с фокусом (П1б).
+    Файл: docs/wireframes/sim-scenario-editor.html
+    Статус: на согласовании. Основание: docs/specs/sim-scenario/v2-design.md, разделы 1.1–1.2, 2, 5.
+    Сгенерирован из эталона docs/specs/sim-scenario/example/scenario.json генератором в scratch сессии;
+    правки после согласования — вручную. Этапы и маршруты эталону добавлены только здесь.
+
+    Окно одно для всех шагов: шапка, дерево сцен, холст, свойства справа, проверки внизу; режим
+    «Карта» заменяет дерево и холст; общая часть сценария — в инспекторе корня дерева; «Проверить» — слой поверх.
+  -->
+  <title>Редактор сценария</title>
+  <link rel="stylesheet" href="/docs/wireframes/ds/skillum-ds.css?v=4" />
+  <link rel="stylesheet" href="/docs/wireframes/prd7-shared.css?v=4" />
+  <script defer src="/docs/wireframes/prd7-shared.js?v=2"></script>
+  <link rel="stylesheet" href="/docs/wireframes/ds/wf-utils.css?v=4" />
+  <link rel="stylesheet" href="/docs/wireframes/tb-components.css?v=87" />
+  <style>
+    /* ─── Эскизный фрейм ─── */
+    body { --wf-nav-offset: var(--wf-size-52); }
+    .wf-sprite { display: none; }
+    .wf-state { display: none; padding-top: var(--wf-nav-offset); }
+    .wf-state.active { display: block; }
+    .wf-state > .ou-modal-root { top: var(--wf-nav-offset); }
+    .wf-c { text-align: center; }
+    .wf-c .ou-grid__th { justify-content: center; }
+    .wf-docs { padding: var(--ou-space-6); }
+
+    /* ─── Faux-chrome окна редактора: ЛЕСА эскиза (прецедент — wf-player в prd18-debug-player.html).
+       В продукте окно собирается из Stack / Grid и модульного CSS фичи; wf-* в прод-код не переносятся. */
+    .wf-simed { height: calc(100vh - var(--wf-nav-offset)); display: flex; flex-direction: column; background: var(--ou-bg-page); font-family: var(--ou-font-family-base); }
+    .wf-simed__bar { display: flex; align-items: center; gap: var(--ou-space-4); padding: var(--ou-space-4) var(--ou-space-6); background: var(--ou-bg-elevated); border-bottom: var(--wf-border-w) solid var(--ou-border-soft); }
+    .wf-simed__bar > * { flex: none; }
+    .tb-simed-menubar { display: flex; gap: 0; margin-left: calc(-1 * var(--ou-space-2)); }
+    .tb-simed-toolbar { display: flex; align-items: center; gap: var(--ou-space-1); padding: var(--ou-space-1) var(--ou-space-6); background: var(--ou-bg-elevated); border-bottom: var(--wf-border-w) solid var(--ou-border-soft); }
+    .tb-simed-toolbar > * { flex: none; }
+    .tb-simed-toolbar .ou-iconbtn { font-size: var(--wf-size-24); }
+    .tb-simed-toolbar > .ou-separator--vertical { align-self: stretch; margin: var(--ou-space-1) 0; }
+    .wf-simed__sep { align-self: stretch; width: var(--wf-border-w); background: var(--ou-border-soft); }
+    .wf-simed__bar > .wf-simed__title { flex: 1 1 auto; display: flex; flex-direction: column; gap: var(--ou-space-1); min-width: 0; }
+    .wf-simed__title > * { min-width: 0; }
+    .wf-simed__banner { padding: var(--ou-space-4) var(--ou-space-6) 0; }
+    .wf-simed__body { flex: 1; min-height: 0; display: grid; grid-template-columns: var(--wf-size-360) minmax(0, 1fr) var(--wf-size-400); }
+    .wf-simed__body--map { grid-template-columns: minmax(0, 1fr) var(--wf-size-400); }
+    .wf-simed__body--noleft { grid-template-columns: minmax(0, 1fr) var(--wf-size-400); }
+    .wf-simed__body--noright { grid-template-columns: var(--wf-size-360) minmax(0, 1fr); }
+    .wf-simed__body--nopanels { grid-template-columns: minmax(0, 1fr); }
+    .wf-simed__body--run { grid-template-columns: minmax(0, 1fr) var(--wf-size-560); }
+    .wf-simed__left, .wf-simed__right { min-height: 0; overflow: auto; background: var(--ou-bg-elevated); padding: var(--ou-space-6); display: flex; flex-direction: column; gap: var(--ou-space-4); }
+    .wf-simed__left > *, .wf-simed__right > *, .wf-simed__center > * { flex: none; }
+    .wf-simed__left { border-right: var(--wf-border-w) solid var(--ou-border-soft); }
+    .wf-simed__left--panes { padding: 0; gap: 0; overflow: hidden; }
+    .wf-simed__right { border-left: var(--wf-border-w) solid var(--ou-border-soft); }
+    .wf-simed__center { min-width: 0; min-height: 0; overflow: auto; padding: var(--ou-space-6); display: flex; flex-direction: column; gap: var(--ou-space-4); }
+    .wf-simed__tools { display: flex; align-items: center; gap: var(--ou-space-4); flex-wrap: wrap; }
+    .wf-simed__dock { background: var(--ou-bg-elevated); border-top: var(--wf-border-w) solid var(--ou-border-soft); }
+    /* Bottom panel: its height is the author's (the splitter on top); one scroll inside — a DS grid scrolls itself and keeps its header. */
+    .tb-simed-problems { position: relative; display: flex; flex-direction: column; gap: var(--ou-space-1); height: var(--tb-dock-h, var(--wf-size-280)); padding: var(--ou-space-1) var(--ou-space-6) var(--ou-space-4); border-top: var(--wf-border-w) solid var(--ou-border-soft); border-bottom: var(--wf-border-w) solid var(--ou-border-soft); box-sizing: border-box; }
+    .tb-simed-statusbar { display: flex; align-items: center; gap: var(--ou-space-1); padding: 0 var(--ou-space-4); min-height: var(--wf-size-36); }
+    .tb-simed-statusbar > .ou-separator--vertical { align-self: stretch; margin: var(--ou-space-2) var(--ou-space-1); }
+    .wf-simed__docklist { flex: 1; min-height: 0; overflow: auto; }
+    /* An (i) next to a field label opens a DS tip; at the right edge of the inspector the bubble aligns to its end. */
+    .ou-formfield__lbl .ou-tip { margin-left: var(--ou-space-1); vertical-align: -2px; color: var(--ou-fg-muted); cursor: help; }
+    .wf-tip-end[data-placement="bottom"] .ou-tip__bubble { left: auto; right: 0; --ou-tip-tx: 0; }
+    .ou-formfield__lbl .ou-tip__bubble { width: var(--wf-size-240); font-weight: 400; }
+    .wf-simed__docklist:has(> .ou-grid) { display: flex; flex-direction: column; gap: var(--ou-space-1); overflow: hidden; }
+    .wf-simed__docklist > .ou-grid { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+    .wf-simed__docklist > .ou-grid > .ou-grid__scroll { max-height: none; }
+    .wf-runplayer { border: var(--wf-border-w) solid var(--ou-border-soft); border-radius: var(--ou-radius-m); overflow: hidden; background: var(--ou-bg-elevated); }
+    .wf-runplayer__bar { display: flex; align-items: center; gap: var(--ou-space-4); padding: var(--ou-space-4) var(--ou-space-6); border-bottom: var(--wf-border-w) solid var(--ou-border-soft); }
+    .wf-runplayer__bar > * { flex: none; }
+    .wf-runplayer__bar > :first-child { flex: 1 1 auto; min-width: 0; }
+    .wf-runplayer__stage { padding: var(--ou-space-6); }
+    .wf-simed__body { position: relative; }
+    .wf-simed__right .ou-acc--plain, .wf-simed__left .ou-acc--plain { margin-inline: calc(-1 * var(--ou-space-5)); }
+    /* Buttons in a column of the inspector keep their own width and stand at the left edge, as DS forms do. */
+    .wf-simed__right .ou-stack:not(.ou-stack--row) > .ou-btn { align-self: flex-start; }
+    .wf-simed__right .ou-formgroup > .ou-btn { justify-self: start; }
+    /* The product resets buttons in preflight.css; the wireframe has no preflight, as in approved/prd18-debug-player.html. */
+    .ou-tree__toggle { border: 0; background: transparent; padding: 0; cursor: pointer; }
+    .tb-simed-preview { width: calc(100vw - var(--ou-space-12)); max-width: none; height: calc(100vh - var(--wf-nav-offset) - var(--ou-space-12)); display: flex; flex-direction: column; }
+    .tb-simed-preview__body { flex: 1 1 0; min-height: 0; display: flex; }
+    .tb-simed-preview__body > .wf-simed__view { flex: 1 1 0; min-height: 0; }
+    .wf-simed__center > .wf-simed__view { flex: 1 1 0; min-height: var(--wf-size-220); }
+    .wf-simed__view { container-type: size; display: flex; align-items: center; justify-content: center; }
+    .wf-simed__view > .tb-simed-canvas { width: min(100cqw, 160cqh); flex: none; }
+    .wf-simed__center:has(> .wf-simed__view) { overflow: hidden; }
+    .wf-runplayer:has(.wf-simed__view) { flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; }
+    .wf-runplayer__stage.wf-simed__view { flex: 1 1 0; min-height: 0; }
+    .wf-simed__mapfit { display: block; width: 100%; height: 100%; }
+    .wf-simed__mapfit .tb-simed-map { border: 0; }
+    .wf-modal-tall { height: calc(100vh - var(--wf-nav-offset) - var(--ou-space-12)); }
+    .wf-modal-scroll { flex: 1; padding-top: var(--ou-space-6); }
+  </style>
+  <style data-wf-template-overrides>
+    .wf-nav { position: fixed; top: 0; left: 0; right: 0; z-index: 9999; display: flex; align-items: center; gap: var(--ou-space-1); padding: var(--ou-space-1) var(--ou-space-4); background: var(--ou-bg-elevated); border-bottom: var(--wf-border-w) solid var(--ou-border-soft); box-shadow: var(--ou-shadow-xs); color: var(--ou-fg-default); flex-wrap: wrap; }
+    .wf-nav-title { font: var(--ou-text-body-s); font-weight: 600; color: var(--ou-fg-muted); margin-left: var(--ou-space-1); white-space: nowrap; }
+    .wf-nav { flex-direction: column; align-items: stretch; gap: var(--ou-space-1); }
+    .wf-nav__row { display: flex; align-items: center; gap: var(--ou-space-1); flex-wrap: wrap; }
+    .wf-nav__grow { flex: 1; }
+    .wf-nav__states { padding-top: var(--ou-space-1); border-top: var(--wf-border-w) solid var(--ou-border-soft); }
+    .wf-nav button.wf-nav-sec { border-color: transparent; font-weight: 600; }
+    .wf-nav button.wf-nav-sec.active { background: transparent; color: var(--ou-accent-default); border-color: transparent; box-shadow: inset 0 calc(var(--wf-border-w) * -2) 0 var(--ou-accent-default); border-radius: 0; }
+    .wf-nav-step { margin-left: var(--ou-space-1); font: var(--ou-text-caption); color: var(--ou-fg-muted); }
+    .wf-nav button.active .wf-nav-step { color: inherit; opacity: 0.8; }
+    .wf-nav-found { display: none; color: var(--ou-fg-muted); }
+    .wf-nav.is-searching .wf-nav-found { display: inline; }
+    .wf-nav button.active .wf-nav-found { color: inherit; }
+    .wf-nav-search { width: var(--wf-size-240); padding: var(--ou-space-1) var(--ou-space-2); border: var(--wf-border-w) solid var(--ou-border-soft); border-radius: var(--ou-radius-s); background: var(--ou-bg-page); color: var(--ou-fg-default); font: var(--ou-text-body-s); }
+    .wf-nav-empty { font: var(--ou-text-body-s); color: var(--ou-fg-muted); }
+  </style>
+</head>
+<body class="ou ou--light ou--normal">
+${sprite}
+${nav}
+${body}
+${notes}
+<script>
+  (function () {
+    function navOffset() {
+      var nav = document.querySelector('.wf-nav');
+      if (nav) document.body.style.setProperty('--wf-nav-offset', nav.offsetHeight + 'px');
+    }
+    window.addEventListener('resize', navOffset);
+    document.addEventListener('DOMContentLoaded', function () {
+      navOffset();
+      var want = new URLSearchParams(location.search).get('state');
+      if (want) showState(null, want);
+      if (new URLSearchParams(location.search).get('theme') === 'dark') toggleTheme(null);
+    });
+  }());
+  function navStates() { return document.querySelectorAll('.wf-nav__states button'); }
+  window.showSection = function showSection(i) {
+    var search = document.querySelector('.wf-nav-search');
+    if (search && search.value) { search.value = ''; searchStates(''); }
+    document.querySelectorAll('.wf-nav-sec').forEach(function (b, k) { b.classList.toggle('active', k === i); });
+    navStates().forEach(function (b) { b.hidden = b.getAttribute('data-sec') !== String(i); });
+    var nav = document.querySelector('.wf-nav');
+    if (nav) document.body.style.setProperty('--wf-nav-offset', nav.offsetHeight + 'px');
+  };
+  window.searchStates = function searchStates(q) {
+    var nav = document.querySelector('.wf-nav');
+    var words = q.trim().toLowerCase().split(/\\s+/).filter(Boolean);
+    var shown = 0;
+    nav.classList.toggle('is-searching', words.length > 0);
+    if (!words.length) {
+      var cur = document.querySelector('.wf-nav-sec.active');
+      var idx = Array.prototype.indexOf.call(document.querySelectorAll('.wf-nav-sec'), cur);
+      navStates().forEach(function (b) { b.hidden = b.getAttribute('data-sec') !== String(idx); });
+    } else {
+      navStates().forEach(function (b) {
+        var name = b.getAttribute('data-name');
+        var hit = words.every(function (w) { return name.indexOf(w) >= 0; });
+        b.hidden = !hit;
+        if (hit) shown += 1;
+      });
+    }
+    document.querySelector('.wf-nav-empty').hidden = !words.length || shown > 0;
+    document.body.style.setProperty('--wf-nav-offset', nav.offsetHeight + 'px');
+  };
+  document.addEventListener('keydown', function (e) {
+    var search = document.querySelector('.wf-nav-search');
+    if ((e.ctrlKey || e.metaKey) && (e.key === 'k' || e.key === 'л')) { e.preventDefault(); search.focus(); search.select(); }
+    if (e.key === 'Escape' && document.activeElement === search) { search.value = ''; searchStates(''); search.blur(); }
+  });
+  window.showState = function showState(btn, id) {
+    var target = document.getElementById('wf-' + id);
+    if (!target) return;
+    document.querySelectorAll('.wf-state').forEach(function (el) { el.classList.toggle('active', el === target); });
+    var own = null;
+    document.querySelectorAll('.wf-nav button[onclick*="showState"]').forEach(function (b) {
+      var on = btn ? b === btn : (b.getAttribute('onclick') || '').indexOf("'" + id + "'") >= 0;
+      b.classList.toggle('active', on);
+      if (on && b.hasAttribute('data-sec')) own = b;
+    });
+    // Opened by address or found by search: the state's own section becomes the active one.
+    var search = document.querySelector('.wf-nav-search');
+    if (own && !(search && search.value)) showSection(Number(own.getAttribute('data-sec')));
+    else if (own && btn) { var sec = Number(own.getAttribute('data-sec')); search.value = ''; searchStates(''); showSection(sec); }
+    try { history.replaceState(null, '', '?state=' + id + location.hash); } catch (err) { /* file: or sandbox */ }
+    window.scrollTo(0, 0);
+  };
+  window.toggleTheme = function toggleTheme(btn) {
+    var dark = document.body.classList.toggle('ou--dark');
+    document.body.classList.toggle('ou--light', !dark);
+    document.documentElement.classList.toggle('dark', dark);
+    document.documentElement.classList.toggle('light', !dark);
+    if (btn) { btn.textContent = dark ? 'Light' : 'Dark'; btn.classList.toggle('active', dark); }
+  };
+  window.toggleDensity = function toggleDensity(btn) {
+    var compact = document.body.classList.toggle('ou--compact');
+    document.body.classList.toggle('ou--normal', !compact);
+    btn.textContent = compact ? 'Normal' : 'Compact';
+    btn.classList.toggle('active', compact);
+  };
+  window.toggleAnnots = function toggleAnnots(btn) {
+    var on = document.body.classList.toggle('wf-annots-on');
+    btn.classList.toggle('active', on);
+  };
+</script>
+</body>
+</html>
+`;
+fs.writeFileSync(path.join(ROOT, 'docs/wireframes/sim-scenario-editor.html'), html);
+console.log(`states: ${STATES.length}, bytes: ${html.length}, icons: ${USED.size}`);
+void [FT, ibtn, STAGES];

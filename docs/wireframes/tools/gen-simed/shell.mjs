@@ -1,0 +1,410 @@
+/**
+ * @module gen-simed/shell
+ * @description Window chrome of the scenario editor wireframe: header, scene tree, bottom checks
+ * dock and the per-state layout wrapper. The chrome is the same in every state, so the window
+ * structure does not change between editor steps R1-R4.
+ */
+import { endOf, ROUTES, SC, V, S, MEDIA, SCENE_TITLE, ROLE, FT, FD, IMG, zt, ic, btn, ibtn, seg, sel, tag, txt, row, grow, sw, esc } from './lib.mjs';
+
+/** Stages used from step R2 on (illustrative: the reference scenario has none). */
+export const STAGES = [
+  { id: 'start', title: 'Начало работы', scenes: ['home', 'outgoing', 'list', 'list-menu', 'list-delete', 'deleted'] },
+  { id: 'reg', title: 'Регистрация', scenes: ['form', 'form-dir', 'form-dir-sel-0', 'form-dir-sel-1', 'form-dir-sel-2', 'form-dir-sel-3', 'form-dir-sel-4', 'form-exec'] },
+  { id: 'save', title: 'Сохранение', scenes: ['form-confirm', 'done'] },
+];
+
+/**
+ * Header of the editor window.
+ * @param {object} o
+ * @param {string} [o.sub] subtitle
+ * @param {'scene'|'map'} [o.mode]
+ * @param {number} [o.err] errors count
+ * @param {number} [o.warn] warnings count
+ * @param {boolean} [o.empty] nothing to check or save yet
+ * @param {boolean} [o.noCanvas] the center has no scene canvas, so the toolbar has no zoom (the context goes with the center)
+ * @param {boolean} [o.dirty] unsaved edits
+ * @returns {string}
+ */
+export function header(o = {}) {
+  const { sub = 'Контрольный · Монитор WUXGA · 16 сцен', mode = 'scene', err = 0, warn = 2, empty, save = err ? 'errors' : 'ok', runGo = 'run', menu, runMenu, devices = DEVICES.slice(0, 1), devicesOpen, noCanvas } = o;
+  // The device to run on: a select right of «Тестовый прогон», in every state with that button; the button just runs
+  // (owner, 2026-10-18). With one device the select shows it and offers nothing else.
+  const runDevice = devices && devices.length
+    ? `<span style="position:relative;display:inline-flex;--ou-select-min-width:var(--wf-size-150)">${sel(devices[0].title, devices.map((d) => d.title), { label: 'Устройство прогона' })}${devicesOpen ? `<div class="ou-menu ou-menu--sm" role="listbox" aria-label="Устройство прогона" style="position:absolute;left:0;top:calc(100% + var(--ou-space-1));z-index:50;white-space:nowrap">${devices.map((d, i) => `<button type="button" class="ou-menu__item${i === 0 ? ' is-selected' : ''}" role="option" aria-selected="${i === 0}"><span class="ou-menu__item-ico">${ic(d.icon, 16)}</span><span class="ou-menu__item-text"><span class="ou-menu__item-title">${d.title}</span></span><span class="ou-menu__item-meta">${d.size}</span></button>`).join('')}</div>` : ''}</span>`
+    : '';
+  // «Сохранить» is the only way edits reach the question and the tests (owner, 2026-10-18); the automatic write is an
+  // autocopy against lost work and is not called saving.
+  const saveText = { ok: [ic('cloud-check', 16), 'Сохранено · 14:05'], dirty: [ic('circle-dot', 16), 'Есть несохранённые изменения · участники видят версию от 14:05'], errors: [ic('circle-dot', 16), 'Есть несохранённые изменения, сохранить мешают ошибки · участники видят версию от 14:05'], offline: [ic('cloud-off', 16), 'Нет связи: сохранить нельзя, изменения в автокопии этого браузера'], draft: [ic('circle-dot', 16), 'Есть несохранённые изменения'], fresh: [ic('circle-dot', 16), 'Есть несохранённые изменения'] }[save];
+  const saveHint = { ok: 'Изменений нет', dirty: 'Сохранить (Ctrl+S)', errors: 'Исправьте ошибки, чтобы сохранить', offline: 'Нет связи с сервером', draft: 'Сохранить (Ctrl+S)', fresh: 'Исправьте ошибки, чтобы сохранить' }[save];
+  const saveBtn = btn('Сохранить', { v: 'primary', s: 's', icon: 'save', dis: !(save === 'dirty' || save === 'draft') }).replace('<button ', `<button title="${saveHint}" `);
+  const checks = `<span class="ou-stack ou-stack--row ou-stack--ai-center ou-stack--gap-1">${ibtn('bug', 'Проверки', { s: 'l', go: 'checks' }).replace('<button ', err ? '<button style="color:var(--ou-error-default)" ' : (warn ? '<button style="color:var(--ou-warning-default)" ' : '<button style="color:var(--ou-fg-subtle)" '))}${err ? tag(String(err), 'error') : ''}${warn ? tag(String(warn), 'warning') : ''}</span>`;
+  const errBtn = `<button type="button" class="ou-btn ou-btn--ghost ou-btn--s" onclick="showState(null,'checks')"><span class="ou-btn__ico">${ic('circle-x', 14)}</span><span>${err ? `${err} ${err === 1 ? 'ошибка' : 'ошибки'}` : 'Ошибок нет'}</span></button>`;
+  const warnBtn = `<button type="button" class="ou-btn ou-btn--ghost ou-btn--s" onclick="showState(null,'checks')"><span class="ou-btn__ico">${ic('triangle-alert', 14)}</span><span>${warn ? `${warn} предупр.` : 'Предупреждений нет'}</span></button>`;
+  // Counters appear only when there is something to count; a clean scenario leaves the status bar to the save state.
+  const counters = `${err ? errBtn : ''}${warn ? warnBtn : ''}`;
+  const status = `${counters}${counters ? '<span class="ou-separator ou-separator--vertical" role="separator"></span>' : ''}${row(`${saveText[0]}${txt(saveText[1], 'body-s tone-muted')}`)}`;
+  const menus = [['Файл', 'menu-file'], ['Правка', 'menu-edit'], ['Вид', 'menu-view'], ['Вставка', 'menu-insert'], ['Сценарий', '']]
+    .map(([l, go]) => `<button type="button" class="ou-btn ou-btn--${menu === l ? 'secondary' : 'ghost'} ou-btn--s"${go ? ` onclick="showState(null,'${go}')"` : ''}><span>${l}</span></button>`).join('');
+  const vsep = '<span class="ou-separator ou-separator--vertical" role="separator"></span>';
+  const group = (h) => `<div class="ou-iconbtn-group">${h}</div>`;
+  const modeBtns = group(`${ibtn('square-mouse-pointer', 'Сцена', { s: 'm', active: mode !== 'map' && mode !== 'gallery', go: 'scene' })}${ibtn('waypoints', 'Карта', { s: 'm', active: mode === 'map', go: 'map' })}${ibtn('layout-grid', 'Галерея изображений (Ctrl+Shift+G)', { s: 'm', active: mode === 'gallery', go: 'library' })}`);
+  return `<header class="wf-simed__bar">
+  <div class="wf-simed__title">
+    ${row(`<h1 class="ou-text ou-text--heading-s">Регистрация входящего письма</h1>${txt(sub, 'body-s tone-muted truncate')}`)}
+    <nav class="tb-simed-menubar" aria-label="Меню редактора">${menus}</nav>
+  </div>
+  ${saveBtn}
+  ${ibtn('x', 'Закрыть редактор', { s: 'm', go: save === 'dirty' ? 'save-close' : undefined })}
+</header>
+<!--wf-status:${encodeURIComponent(status)}-->
+<div class="tb-simed-toolbar" role="toolbar" aria-label="Панель инструментов">
+  ${group(`${ibtn('undo-2', 'Отменить (Ctrl+Z)', { s: 'l', dis: empty })}${ibtn('redo-2', 'Повторить (Ctrl+Shift+Z)', { s: 'l', dis: true })}`)}
+  ${vsep}
+  ${group(`${ibtn('scissors', 'Вырезать (Ctrl+X)', { s: 'l', dis: empty })}${ibtn('copy', 'Копировать (Ctrl+C)', { s: 'l', dis: empty })}${ibtn('clipboard-paste', 'Вставить (Ctrl+V)', { s: 'l', dis: empty })}${ibtn('trash-2', 'Удалить (Delete)', { s: 'l', dis: empty })}`)}
+  ${vsep}
+  ${modeBtns}
+  ${vsep}
+  <!--wf-ctx-->
+  ${empty || noCanvas || mode === 'gallery' ? '' : zoomCtl(mode === 'map' ? 'Вписать · 42 %' : '62 %')}
+  ${vsep}
+  ${checks}
+  ${vsep}
+  ${runMenu ? `<span style="position:relative;display:inline-flex">${ibtn('monitor-play', 'Тестовый прогон', { s: 'l', active: true })}${runMenu}</span>` : ibtn('monitor-play', 'Тестовый прогон', { s: 'l', dis: empty || err > 0, go: runGo })}${runDevice}
+  ${vsep}
+  ${group(`${ibtn('panel-left', 'Панель «Структура» (Ctrl+B)', { s: 'l', active: true })}${ibtn('panel-right', 'Панель свойств (Ctrl+Alt+B)', { s: 'l', active: true })}`)}
+</div>`;
+}
+
+/**
+ * Tree node.
+ * @param {object} o
+ * @returns {string}
+ */
+/**
+ * Icon of a field by its kind: text, «Выбор», «Флажок».
+ * @param {string} id field id
+ * @returns {string}
+ */
+export const fieldIcon = (id) => (Object.values(S).some((s) => (s.fields ?? []).some((p) => p.field === id && p.view === 'list'))
+  ? 'square-chevron-down'
+  : ({ choice: 'circle-dot', check: 'square-check' }[FD[id]?.kind] ?? 'text-cursor-input'));
+
+export function node(o) {
+  const { label, meta = '', tags = '', thumb, sel, open, kids, icon, mono } = o;
+  const leaf = !kids;
+  return `<li class="ou-tree__node${leaf ? ' is-leaf' : ''}${open ? ' is-open' : ''}${sel ? ' is-selected' : ''}${o.cls ? ` ${o.cls}` : ''}" role="treeitem"><div class="ou-tree__row"><button type="button" class="ou-tree__toggle"${open ? ' aria-expanded="true"' : ''} aria-label="${open ? 'Свернуть' : 'Развернуть'}">${ic('chevron-right', 12)}</button>${thumb ? `<img class="tb-simed-thumb" src="${thumb}" alt="" />` : ''}${icon ? `<span class="ou-tree__ico"${o.iconColor ? ` style="color:${o.iconColor}"` : ''}>${ic(icon, 16)}</span>` : ''}<span class="ou-tree__label" title="${String(label).replace(/<[^>]*>/g, '').replace(/"/g, '&quot;')}">${mono ? `<span class="ou-text ou-text--mono-s">${label}</span>` : label}</span>${sel ? '' : tags}${meta && !sel ? `<span class="ou-tree__meta">${meta}</span>` : ''}${o.trail ?? ''}${sel ? `${(!leaf || o.canAdd) && !o.noAdd ? ibtn('plus', 'Добавить', { s: 'xs' }) : ''}${ibtn('ellipsis', 'Действия', { s: 'xs' })}` : ''}</div>${kids ? `<ul class="ou-tree__children" role="group">${kids}</ul>` : ''}</li>`;
+}
+
+/**
+ * End mark of a scene for the tree and the map.
+ * @param {string} id scene id
+ * @param {boolean} research research kind
+ * @returns {string}
+ */
+export function endTags(id, research) {
+  let t = '';
+  if (id === V.start) t += `<span role="img" aria-label="Старт" title="Старт" style="display:inline-flex;color:var(--ou-accent-default)">${ic('circle-play', 16)}</span>`;
+  if (research) {
+    if (id === 'done') t += tag('финал', 'success');
+    if (id === 'deleted') t += tag('финал', 'neutral');
+    return t;
+  }
+  const end = endOf(id);
+  if (end === 'finish') t += `<span role="img" aria-label="Завершить прогон: исход по проверкам цели" title="Завершить прогон: исход по проверкам цели" style="display:inline-flex;color:var(--ou-fg-muted)">${ic('circle-stop', 16)}</span>`;
+  if (end === 'fail') t += `<span role="img" aria-label="Провал" title="Провал" style="display:inline-flex;color:var(--ou-error-default)">${ic('circle-x', 16)}</span>`;
+  return t;
+}
+
+/**
+ * Children of an expanded scene: elements, zones, fields, keys, focus order and groups.
+ * @param {string} id scene id
+ * @param {object} sel selection {kind, id}
+ * @param {object} o tree options
+ * @returns {string}
+ */
+function sceneKids(id, sel, o) {
+  const sc = S[id];
+  // The «Элементы» branch is the layers panel: the top row is the top layer, as in graphics editors. The eye is
+  // «изначально скрыт»; the scene screenshot (first element) always stays at the bottom and is locked.
+  const els = sc.elements.map((e, i) => {
+    const base = i === 0;
+    const trail = base
+      ? `<span class="ou-tree__meta" role="img" aria-label="Скриншот сцены — всегда внизу" title="Скриншот сцены — всегда внизу" style="display:inline-flex">${ic('lock', 14)}</span>`
+      : ibtn(e.hidden ? 'eye-off' : 'eye', e.hidden ? 'Изначально скрыт — показать' : 'Виден — скрыть изначально', { s: 'xs' });
+    return node({ label: e.id, mono: true, thumb: IMG(e.media), sel: sel.kind === 'el' && sel.id === e.id, trail });
+  }).reverse().join('');
+  const zones = (sc.zones ?? []).map((z) => node({ label: zt(z.id), icon: 'mouse-pointer-click', meta: o.research ? (z.role === 'neutral' ? 'нейтральная' : '') : ROLE[z.role], sel: sel.kind === 'zone' && sel.id === z.id })).join('')
+    // A zone being drawn is already a node of the tree, selected, as on the canvas.
+    + (sel.kind === 'zone' && sel.id === '__new' && sel.scene === id ? node({ label: 'Новая зона', icon: 'mouse-pointer-click', meta: 'рисуется', sel: true }) : '');
+  // A field placement can be hidden at first and shown by an effect, as an element: the same eye.
+  const fields = (sc.fields ?? []).map((p) => node({ label: FT[p.field], icon: fieldIcon(p.field), sel: sel.kind === 'field' && sel.id === p.field, trail: (p.editable ? '<span class="ou-tree__meta" role="img" title="Редактируется пользователем" aria-label="Редактируется пользователем">' + ic('user-pen', 14) + '</span>' : '') + ibtn(p.hidden ? 'eye-off' : 'eye', p.hidden ? 'Изначально скрыто — показать' : 'Видно — скрыть изначально', { s: 'xs' }) })).join('');
+  const keys = (sc.keys ?? []).map((k) => node({ label: k.keys, icon: 'keyboard', meta: ROLE[k.role] ?? '', sel: sel.kind === 'key' && sel.id === k.id })).join('');
+  // Zones and key bindings are actions (one ActionBase in the model); focus order and arrow groups only move the focus.
+  let out = '';
+  out += node({ label: 'Элементы', meta: String(sc.elements.length), open: true, kids: els });
+  if (fields) out += node({ label: 'Поля', meta: String(sc.fields.length), open: sel.kind === 'field', kids: fields });
+  let acts = '';
+  if (zones) acts += node({ label: 'Зоны', meta: String(sc.zones.length), open: sel.kind !== 'field' && sel.kind !== 'key', kids: zones });
+  if (keys) acts += node({ label: 'Сочетания клавиш', meta: String(sc.keys.length), open: sel.kind === 'key', kids: keys });
+  const nActs = (sc.zones ?? []).length + (sc.keys ?? []).length;
+  if (acts) out += node({ label: 'Действия', meta: String(nActs), open: sel.kind !== 'field' && sel.kind !== 'order' && sel.kind !== 'group', kids: acts });
+  if (o.focus) {
+    let nav = node({ label: 'Порядок обхода', icon: 'list-ordered', meta: id === 'form' ? '10' : '—', sel: sel.kind === 'order' });
+    if (o.groups && o.groups.length) nav += node({ label: 'Меню', meta: String(o.groups.length), open: true, kids: o.groups.map((g) => node({ label: g, icon: g === 'Строка меню' ? 'panel-top' : 'square-menu', sel: sel.kind === 'group' })).join('') });
+    out += node({ label: 'Навигация клавиатурой', open: sel.kind === 'order' || sel.kind === 'group' || !!(o.groups && o.groups.length), kids: nav });
+  }
+  return out;
+}
+
+/**
+ * Scene tree of the left column.
+ * @param {object} [o]
+ * @param {{scene?: string, kind?: string, id?: string}} [o.sel] selection
+ * @param {boolean} [o.stages] group by stages (R2+)
+ * @param {boolean} [o.research] research kind marks
+ * @param {boolean} [o.focus] focus order branch (R2+)
+ * @param {string[]} [o.only] limit to these scenes (upload)
+ * @param {string[]} [o.groups] arrow groups of the expanded scene
+ * @param {boolean} [o.folded] directory folded into one scene by a group (R2)
+ * @param {{id: string, before: string}} [o.drag] a scene being dragged and the scene it will land in front of
+ * @returns {string}
+ */
+export function tree(o = {}) {
+  const sel = o.sel ?? {};
+  let ids = o.only ?? V.scenes.map((s) => s.id);
+  if (o.folded) ids = ids.filter((id) => !/^form-dir-sel-/.test(id));
+  const sceneNode = (id) => {
+    const sc = S[id];
+    const expanded = sel.scene === id && sel.kind !== 'device';
+    const zones = (sc.zones ?? []).length;
+    const title = o.folded && id === 'form-dir' ? 'Справочник корреспондентов' : SCENE_TITLE[id];
+    return node({
+      label: title, thumb: IMG(sc.elements[sc.elements.length - 1].media === 'save-error' ? 'form' : sc.elements[0].media),
+      tags: endTags(id, o.research), meta: zones ? `${zones}` : '', open: expanded,
+      sel: sel.scene === id && sel.kind === 'scene', kids: expanded ? sceneKids(id, sel, o) : '',
+      cls: o.drag?.id === id ? 'is-dragging' : '',
+    });
+  };
+  // Drag in progress: the insertion line stands before the scene the dragged one will land in front of.
+  // The ghost of the dragged row rides on the line, only the thumbnail, over the thumbnails column, so it hides no row name; the stage
+  // that receives the scene is highlighted.
+  const dropline = o.drag ? `<li class="tb-simed-dropline" role="presentation" aria-hidden="true"><span class="tb-simed-dragghost" title="${SCENE_TITLE[o.drag.id]}"><img class="tb-simed-thumb" src="${IMG(S[o.drag.id].elements[0].media)}" alt="" /></span></li>` : '';
+  const empty = !ids.length;
+  const devs = o.devices ?? DEVICES.slice(0, 1);
+  const emptyRow = node({ label: '<span class="ou-text ou-text--body-s ou-text--tone-muted">Сцен пока нет</span>' });
+  /**
+   * Scenes of one stage: straight under the stage with one device, under a device folder with several.
+   * @param {string[]} list scene ids of the stage on the first device
+   * @param {string} stageId
+   * @returns {string}
+   */
+  const stageBody = (list, stageId) => {
+    const scenes = list.length ? list.map((id) => `${o.drag?.before === id ? dropline : ''}${sceneNode(id)}`).join('') : emptyRow;
+    if (devs.length === 1) return scenes;
+    return devs.map((d, i) => node({
+      label: d.title, icon: d.icon, meta: i === 0 ? `сцен ${list.length}` : 'сцен 0', open: true,
+      sel: sel.kind === 'stage-device' && sel.id === `${stageId}:${d.id}`,
+      tags: i === 0 ? '' : tag('нет сцен', 'error'), kids: i === 0 ? scenes : emptyRow,
+    })).join('');
+  };
+  let stageNodes;
+  if (o.stages) {
+    stageNodes = STAGES.map((st) => {
+      const list = st.scenes.filter((id) => ids.includes(id));
+      return node({ label: st.title, icon: 'layers', meta: `сцен ${list.length}`, open: !(o.collapsed ?? []).includes(st.id), sel: sel.kind === 'stage' && sel.id === st.id, kids: stageBody(list, st.id), cls: o.drag && list.includes(o.drag.before) ? 'is-droptarget' : '' });
+    }).join('');
+  } else {
+    stageNodes = stageBody(ids, 'all');
+  }
+  const fieldKids = empty ? '' : SC.fields.map((f) => node({ label: f.title, icon: fieldIcon(f.id), sel: sel.kind === 'field-def' && sel.id === f.id })).join('');
+  const fields = node({ label: 'Поля', icon: 'text-cursor-input', meta: String(empty ? 0 : SC.fields.length), open: sel.kind === 'field-def', kids: fieldKids });
+  const checkKids = empty ? '' : SC.goal.checks.map((c) => node({ label: FT[c.field], icon: 'circle-check', meta: `${c.critical ? 'критичная · ' : ''}вес ${c.weight}`, sel: sel.kind === 'check' && sel.id === c.field })).join('');
+  const goal = o.research ? '' : node({ label: 'Цель', icon: 'target', meta: `проверок ${empty ? 0 : SC.goal.checks.length}`, open: sel.kind === 'check', kids: checkKids });
+  const deviceKids = devs.map((d) => node({ label: d.title, icon: d.icon, meta: d.size, sel: sel.kind === 'device' && sel.id === d.id })).join('');
+  const devices = node({ label: 'Устройства', icon: 'monitor-smartphone', meta: String(devs.length), open: sel.kind === 'device' || sel.kind === 'devices' || devs.length > 1, sel: sel.kind === 'devices', kids: deviceKids });
+  // A route carries its map colour into the tree (owner, 2026-10-18).
+  const routeNodes = ROUTES.map((r) => node({ label: r.title, icon: 'route', iconColor: r.color, meta: `оценка ${r.rating}`, sel: sel.kind === 'route' && sel.id === r.id })).join('');
+  const routesOpen = sel.kind === 'route' || sel.kind === 'routes';
+  const routeKids = devs.length === 1 ? routeNodes : devs.map((d, i) => node({ label: d.title, icon: d.icon, meta: i === 0 ? '3' : '0', open: i === 0 && routesOpen, kids: i === 0 ? routeNodes : '' })).join('');
+  const routes = (o.routes ?? !!o.focus) && !empty ? node({ label: 'Маршруты', icon: 'route', meta: String(ROUTES.length), open: routesOpen, sel: sel.kind === 'routes', kids: routeKids }) : '';
+  const root = node({ label: 'Регистрация входящего письма', icon: 'clipboard-list', open: true, sel: sel.kind === 'scenario', kids: `${fields}${goal}${devices}${routes}${stageNodes}` });
+  return `<ul class="ou-tree ou-tree--guides ou-tree--compact" role="tree" aria-label="Структура сценария">${root}</ul>`;
+}
+
+/** Devices of the illustrative scenario, in priority order. */
+export const DEVICES = [
+  { id: 'wuxga', title: 'Монитор WUXGA', size: '1920 × 1200', icon: 'monitor' },
+  { id: 'laptop', title: 'Ноутбук', size: '1366 × 768', icon: 'laptop' },
+];
+
+/**
+ * Left column in two collapsible parts, as the side bar of VS Code (owner, 2026-10-18): the scenario on top —
+ * «Структура» and «Реакции» — and the images below, a resource the scenes are built from; the splitter between
+ * them sets the height. Collapsed, the images part keeps only its header.
+ * @param {string} inner content of the scenario part under its tabs
+ * @param {'scenes'|'reactions'} [tab]
+ * @param {boolean} [actions=true] show create actions under the tree
+ * @param {{images?: string, topCollapsed?: boolean, imagesCount?: number}} [o] content of the expanded images part (absent — collapsed); the
+ *   scenario part collapsed to its header — the images part then takes the whole height; `imagesCount` overrides the
+ *   number of images in its header (a new scenario has none)
+ * @returns {string}
+ */
+export function left(inner, tab = 'scenes', actions = true, o = {}) {
+  const tabs = `<nav class="ou-tabs ou-tabs--underline ou-tabs--s ou-tabs--stretch"><div class="ou-tabs__list" role="tablist" aria-label="Сценарий">
+    <button type="button" class="ou-tabs__tab${tab === 'scenes' ? ' is-active' : ''}" role="tab" aria-selected="${tab === 'scenes'}" onclick="showState(null,'scene')">Структура</button>
+    <button type="button" class="ou-tabs__tab${tab === 'reactions' ? ' is-active' : ''}" role="tab" aria-selected="${tab === 'reactions'}" onclick="showState(null,'reactions')">Реакции</button>
+  </div></nav>`;
+  const top = `<div class="tb-simed-pane__head">${ibtn('chevron-down', 'Свернуть сценарий', { s: 'xs', go: 'pane-collapsed' })}${tabs}</div>`;
+  // Collapsed, the scenario part is one header row: no tabs without content under them.
+  const topCollapsed = `<section class="tb-simed-pane is-collapsed" aria-label="Сценарий"><div class="tb-simed-pane__head">${ibtn('chevron-right', 'Развернуть сценарий', { s: 'xs', go: 'images-open' })}${txt('Сценарий', 'body-s w-semibold')}<span class="ou-tree__meta">${Object.keys(S).length} сцен</span></div></section>`;
+  // No «+ Сцена» above the tree (decision 21): the «+» of the row that holds scenes (scenario, stage or device) adds one.
+  const act = '';
+  const open = !!o.images;
+  const imgHead = `<div class="tb-simed-pane__head">${ibtn(open ? 'chevron-down' : 'chevron-right', open ? 'Свернуть изображения' : 'Развернуть изображения', { s: 'xs', go: open ? 'scene' : 'images-open' })}${txt('Изображения', 'body-s w-semibold')}<span class="ou-tree__meta">${o.imagesCount ?? Object.keys(MEDIA).length}</span>${grow}${open ? `${ibtn('folder-plus', 'Новая папка', { s: 'xs' })}${ibtn('folder-sync', 'Связать с папкой…', { s: 'xs', go: 'library-folder' })}` : ''}${ibtn('upload', 'Загрузить изображения', { s: 'xs', go: 'upload' })}${ibtn('layout-grid', 'Открыть галерею (Ctrl+Shift+G)', { s: 'xs', go: 'library' })}</div>`;
+  const images = `<section class="tb-simed-pane tb-simed-pane--images${open ? ' is-open' : ''}${o.topCollapsed ? ' is-full' : ''}" aria-label="Изображения">${open && !o.topCollapsed ? '<div class="tb-simed-splitter tb-simed-splitter--top" role="separator" aria-orientation="horizontal" aria-label="Высота панели изображений" tabindex="0"></div>' : ''}${imgHead}${open ? `<div class="tb-simed-pane__body">${o.images}</div>` : ''}</section>`;
+  const scenario = o.topCollapsed ? topCollapsed : `<section class="tb-simed-pane" aria-label="Сценарий">${top}<div class="tb-simed-pane__body">${act}${inner}</div></section>`;
+  return `<aside class="wf-simed__left wf-simed__left--panes">${scenario}${images}</aside>`;
+}
+
+/**
+ * Bottom dock with live checks.
+ * @param {object} [o]
+ * @param {boolean} [o.open] expanded
+ * @param {number} [o.err]
+ * @param {number} [o.warn]
+ * @param {string} [o.list] expanded list markup
+ * @returns {string}
+ */
+export function dock(o = {}) {
+  const { open, err = 0, warn = 2, list = '', title = 'Проверки' } = o;
+  const sum = `${err ? tag(`${err} ${err === 1 ? 'ошибка' : 'ошибки'}`, 'error') : txt('Ошибок нет', 'body-s tone-muted')}${warn ? tag(`${warn} предупр.`, 'warning') : ''}`;
+  void sum;
+  const panel = open ? `<section class="tb-simed-problems" aria-label="${title}"><div class="tb-simed-splitter tb-simed-splitter--top" role="separator" aria-orientation="horizontal" aria-label="Высота панели" tabindex="0"></div>${row(`${txt(title, 'body-s w-semibold')}${grow}${ibtn('x', 'Закрыть панель', { go: 'scene' })}`)}<div class="wf-simed__docklist">${list}</div></section>` : '';
+  return `<div class="wf-simed__dock">${panel}<footer class="tb-simed-statusbar" role="status" aria-label="Строка состояния"><!--wf-statusbar--></footer></div>`;
+}
+
+/**
+ * Right-panel heading: parent path and object title.
+ * @param {string} parent
+ * @param {string} title
+ * @param {string} [actions] extra actions markup
+ * @returns {string}
+ */
+export function phead(parent, title, actions = '') {
+  return `<div class="ou-stack ou-stack--gap-1">${txt(parent, 'caption tone-muted')}${row(`<h2 class="ou-text ou-text--heading-s">${title}</h2>${grow}${actions}${ibtn('ellipsis', 'Действия')}`)}</div>`;
+}
+
+/**
+ * Complete editor state.
+ * @param {object} p
+ * @param {string} p.id state id
+ * @param {string} [p.head] header markup
+ * @param {string} [p.banner] banner under the header
+ * @param {string} [p.left] left column markup (omitted in map mode)
+ * @param {string} p.center center markup
+ * @param {string} [p.right] right column markup
+ * @param {string} [p.dock] dock markup
+ * @param {string} [p.overlay] modal or popover over the window
+ * @param {boolean} [p.map] map mode layout
+ * @returns {string}
+ */
+export function state(p) {
+  if (p.hide?.length) {
+    const hideL = p.hide.includes('left');
+    const hideR = p.hide.includes('right');
+    const body = !hideL && hideR ? 'wf-simed__body--noright' : hideL && !hideR ? 'wf-simed__body--noleft' : 'wf-simed__body--nopanels';
+    const inner = state({ ...p, hide: undefined });
+    let out = inner.replace('<div class="wf-simed__body">', `<div class="wf-simed__body ${body}">`);
+    if (hideL) {
+      out = out.replace(/<aside class="wf-simed__left[^"]*">[\s\S]*?<\/aside>/, '').replace(/<div class="tb-simed-splitter tb-simed-splitter--left"[^>]*><\/div>/, '')
+        .replace(/class="(ou-iconbtn[^"]*) is-active"( aria-label="Панель «Структура»)/, 'class="$1"$2');
+    }
+    if (hideR) {
+      out = out.replace(/<aside class="wf-simed__right">[\s\S]*?<\/aside>/, '').replace(/<div class="tb-simed-splitter tb-simed-splitter--right"[^>]*><\/div>/, '')
+        .replace(/class="(ou-iconbtn[^"]*) is-active"( aria-label="Панель свойств)/, 'class="$1"$2');
+    }
+    return out;
+  }
+  const body = p.map
+    ? `<div class="wf-simed__body wf-simed__body--map"><div class="tb-simed-splitter tb-simed-splitter--right" role="separator" aria-orientation="vertical" aria-label="Ширина панели свойств" tabindex="0"></div><section class="wf-simed__center">${p.center}</section><aside class="wf-simed__right"><div class="ou-formgroup ou-formgroup--one" style="grid-template-columns:minmax(0,1fr)">${p.right ?? ''}</div></aside></div>`
+    : `<div class="wf-simed__body"><div class="tb-simed-splitter tb-simed-splitter--left" role="separator" aria-orientation="vertical" aria-label="Ширина левой панели" tabindex="0"></div><div class="tb-simed-splitter tb-simed-splitter--right" role="separator" aria-orientation="vertical" aria-label="Ширина панели свойств" tabindex="0"></div>${p.left ?? ''}<section class="wf-simed__center">${p.center}</section><aside class="wf-simed__right"><div class="ou-formgroup ou-formgroup--one" style="grid-template-columns:minmax(0,1fr)">${p.right ?? ''}</div></aside></div>`;
+  const m = /<!--wf-ctx:([^>]*)-->/.exec(p.center ?? '');
+  const mapCtx = `${ibtn('map', 'Миникарта', { s: 'l', active: p.minimap !== false })}<span class="ou-separator ou-separator--vertical" role="separator"></span>`;
+  const ctx = m ? decodeURIComponent(m[1]) : (p.map ? mapCtx : sceneTools());
+  const vsepRe = /(<span class="ou-separator ou-separator--vertical" role="separator"><\/span>\s*){2,}/g;
+  const rawHead = (p.head ?? header()).replace('<!--wf-ctx-->', ctx).replace(vsepRe, '<span class="ou-separator ou-separator--vertical" role="separator"></span>\n  ');
+  const sm = /<!--wf-status:([^>]*)-->/.exec(rawHead);
+  const head = rawHead.replace(/<!--wf-status:[^>]*-->/, '');
+  const statusHtml = sm ? decodeURIComponent(sm[1]) : '';
+  const dockHtml = (p.dock ?? dock()).replace('<!--wf-statusbar-->', statusHtml);
+  // The «Проверки» button is a toggle of the problems panel: pressed while the panel is open.
+  // «Проверки» and «Реакции» are toggles of the bottom panel: pressed while their panel is open.
+  const docked = /<section class="tb-simed-problems" aria-label="([^"]+)"/.exec(dockHtml)?.[1];
+  const headOut = docked ? head.replace(new RegExp(`class="(ou-iconbtn[^"]*)"( aria-label="${docked}")`), 'class="$1 is-active" aria-pressed="true"$2') : head;
+  return `<div id="wf-${p.id}" class="wf-state">
+<div class="wf-simed">
+${headOut}
+${p.banner ?? ''}
+${body}
+${dockHtml}
+</div>
+${p.overlay ?? ''}
+</div>`;
+}
+
+/**
+ * Canvas toolbar of the scene mode.
+ * @param {object} [o]
+ * @param {number} [o.tool] active tool index: 0 select, 1 rect, 2 ellipse, 3 polygon, 4 field
+ * @param {boolean} [o.fields]
+ * @param {boolean} [o.order] focus order view
+ * @param {boolean} [o.focusPreview]
+ * @param {string} [o.route] active route chip
+ * @param {string} [o.status] status line on the right
+ * @returns {string}
+ */
+/**
+ * Zoom control of the canvas and the map: out, current value with presets, in, fit to the window.
+ * @param {string} value current zoom, e.g. «62 %»
+ * @returns {string}
+ */
+export function zoomCtl(value) {
+  return row(`${ibtn('minus', 'Уменьшить', { s: 'l' })}<span style="display:inline-flex;--ou-select-min-width:var(--wf-size-100)">${sel(value, ['Вписать в окно', '50 %', '100 %', '150 %', '200 %'], { label: 'Масштаб' })}</span>${ibtn('plus', 'Увеличить', { s: 'l' })}${ibtn('maximize', 'Вписать в окно', { s: 'l' })}`, 'ou-stack--gap-1');
+}
+
+export function tools(o = {}) {
+  const { tool = 0, fields = false, order = false, focusPreview = false, status } = o;
+  return `<!--wf-ctx:${encodeURIComponent(sceneTools({ tool, fields, order, focusPreview }))}-->${status ? row(txt(status, 'body-s tone-muted')) : ''}`;
+}
+
+/**
+ * Drawing tools and display toggles of the scene mode, as toolbar buttons.
+ * @param {{tool?: number, fields?: boolean, order?: boolean, focusPreview?: boolean}} [o]
+ * @returns {string}
+ */
+export function sceneTools(o = {}) {
+  const { tool = 0, fields = false, order = false, focusPreview = false } = o;
+  const vsep = '<span class="ou-separator ou-separator--vertical" role="separator"></span>';
+  const drawing = [['mouse-pointer-2', 'Выбор (V)'], ['square', 'Прямоугольная зона (R)'], ['circle', 'Эллипс (E)'], ['pentagon', 'Многоугольник (P)'], ['text-cursor-input', 'Место поля (F)']]
+    .map(([i, l], n) => ibtn(i, l, { s: 'l', active: n === tool })).join('');
+  // Two groups, as in the tree: what is on the scene (fields, action zones) and how the keyboard focus moves.
+  const show = [['rectangle-ellipsis', 'Показывать поля', fields], ['square-dashed', 'Показывать зоны действий', true]]
+    .map(([i, l, on]) => ibtn(i, l, { s: 'l', active: on })).join('');
+  const nav = [['list-ordered', 'Показывать порядок обхода', order], ['focus', 'Показывать вид в фокусе', focusPreview]]
+    .map(([i, l, on]) => ibtn(i, l, { s: 'l', active: on })).join('');
+  return `<div class="ou-iconbtn-group">${drawing}</div>${vsep}<div class="ou-iconbtn-group">${show}</div>${vsep}<div class="ou-iconbtn-group">${nav}</div>${vsep}`;
+}
+
+/**
+ * Caption under the canvas.
+ * @param {string} id scene id
+ * @param {string} [extra]
+ * @returns {string}
+ */
+export function caption(id, extra = '') {
+  const sc = S[id];
+  const z = (sc.zones ?? []).length; const f = (sc.fields ?? []).length; const k = (sc.keys ?? []).length;
+  return row(`${txt(`${SCENE_TITLE[id]} · <span class="ou-text ou-text--mono-s">${id}</span> · 1920 × 1200 · зон ${z} · полей ${f} · сочетаний ${k}`, 'body-s tone-muted')}${grow}${extra}`);
+}
+
+export { esc };
