@@ -3320,3 +3320,4 @@
 .tb-simed-rx { display: flex; flex-direction: column; min-width: 0; }
 .tb-simed-rx > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tb-simed-rx__act { color: var(--ou-fg-muted); }
+.tb-simed-rx__if { display: inline-flex; vertical-align: -2px; margin-right: var(--ou-space-1); color: var(--ou-fg-muted); }
