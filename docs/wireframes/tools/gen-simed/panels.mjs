@@ -131,7 +131,6 @@ export function scenePanel(id, o = {}) {
   return `${phead('Монитор WUXGA › Сцена', SCENE_TITLE[id])}
 ${ff('Название', inp(SCENE_TITLE[id], { label: 'Название' }))}
 ${ff('Идентификатор', inp(id, { label: 'Идентификатор' }))}
-${ff('Клик мимо всех зон', sel(sc.onMissGoto ? `Ошибка и переход: ${SCENE_TITLE[sc.onMissGoto]}` : 'Ошибка, без перехода', ['Ошибка, без перехода', ...SCENE_OPTS.map((t) => `Ошибка и переход: ${t}`)], { label: 'Промах' }))}
 ${ff('Размер сцены', sel('Как у устройства · 1920 × 1200', ['Как у устройства · 1920 × 1200', 'Свой размер'], { label: 'Размер' }))}
 ${ff('Реакции', reactionsLink(id, `scene:${id}`, o.over))}`;
 }
