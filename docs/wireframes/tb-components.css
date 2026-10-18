@@ -3362,3 +3362,13 @@
 .tb-simed-sw__cursor { position: absolute; right: var(--ou-space-4); bottom: -10px; color: var(--ou-fg-default); pointer-events: none; }
 .tb-simed-sw__term > .tb-simed-sw__cursor { right: auto; left: 60%; bottom: -12px; }
 .tb-simed-sw__fx.is-hover { position: relative; }
+/* Variant «В» (2026-10-18): a condition is a bordered list of rows of DS fields; «и» / «или» is a narrow select between
+   rows; «не» is a small switch at the row's start. */
+.tb-simed-sw__terms { display: flex; flex-direction: column; width: 100%; border: var(--wf-border-w) solid var(--ou-border-soft); border-radius: var(--ou-radius-m); }
+.tb-simed-sw__row { display: flex; flex-direction: column; gap: var(--ou-space-1); padding: var(--ou-space-2); }
+.tb-simed-sw__rowhead { display: flex; align-items: center; gap: var(--ou-space-2); }
+.tb-simed-sw__neg { display: inline-flex; align-items: center; gap: var(--ou-space-1); flex-shrink: 0; }
+.tb-simed-sw__params { display: flex; flex-direction: column; gap: var(--ou-space-1); align-items: stretch; padding-left: var(--ou-space-10); }
+.tb-simed-sw__params > .ou-btn { align-self: flex-start; }
+.tb-simed-sw__join { display: flex; align-items: center; gap: var(--ou-space-2); padding: 0 var(--ou-space-2); border-top: var(--wf-border-w) solid var(--ou-border-soft); border-bottom: var(--wf-border-w) solid var(--ou-border-soft); background: var(--ou-bg-surface-2); --ou-select-min-width: 0; }
+.tb-simed-sw__join .ou-select { width: var(--wf-size-100); }
