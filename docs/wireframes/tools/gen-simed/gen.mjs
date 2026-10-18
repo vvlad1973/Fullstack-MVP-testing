@@ -11,6 +11,10 @@ import {
   txt, grid, kpi, canvas, box, HANDLES, ff, area,
 } from './lib.mjs';
 import { mapView2 } from './map2.mjs';
+import {
+  MENUS, OVERRIDE, CTX, frames, levelPicture, recolored, contextPicture, pointer, expanders, menuDescNodes, placeNodes, menuDescPanel,
+  barPlacePanel, dropPlacePanel, pickPanel, contextPlacePanel,
+} from './menus.mjs';
 import { galleryTiles, galleryImagePanel, galleryPreview, imagesPane, uploadReport } from './gallery.mjs';
 import { scenarioPanel, fieldDefPanel, goalCheckPanel, stagePanel } from './inspector.mjs';
 import { deviceProps, devicesPanel, stageDevicePanel } from './devices.mjs';
@@ -18,7 +22,7 @@ import { DEVICES } from './shell.mjs';
 import { lookOverlay, pipetteOverlay, lookPanel } from './look.mjs';
 import { header, tree, left, dock, state, tools, caption, endTags, STAGES, zoomCtl, phead, node } from './shell.mjs';
 import {
-  scenePanel, zonePanel, elementPanel, fieldPanel, keyPanel, variantPanel, routePanel, routesPanel, orderPanel, groupPanel,
+  scenePanel, zonePanel, elementPanel, fieldPanel, keyPanel, variantPanel, routePanel, routesPanel, orderPanel,
   imagePanel, dialog, reactionsTree, eventPanel, addEventMenu,
 } from './panels.mjs';
 
@@ -176,22 +180,29 @@ function protocol(n) {
  * @param {string} [o.result] result block markup
  * @param {boolean} [o.research]
  * @param {string} [o.clock]
+ * @param {string} [o.title] window title instead of «Тестовый прогон»
+ * @param {string} [o.sub] line under the title
+ * @param {string} [o.controls] header controls instead of the start point, «Показать зоны» and «Начать заново»
+ * @param {string} [o.extra] overlay over the player's scene
+ * @param {Array<string[]>} [o.protocolRows] protocol rows instead of the common demo run
+ * @param {number} [o.actions] number of actions in the protocol heading
+ * @param {string} [o.misses] the misses tile
  * @returns {string}
  */
 function runState(o) {
   const vals = o.scene === 'done' ? {} : o.vals ?? { corr: 'ООО «Ромашка»', num: 'ВХ-1183', topic: '' };
   const head = `<header class="wf-simed__bar">
   ${btn('К редактированию', { v: 'ghost', s: 's', icon: 'arrow-left', go: 'scene' })}
-  <div class="wf-simed__title"><h1 class="ou-text ou-text--heading-s">Тестовый прогон</h1>${txt(`Регистрация входящего письма · Монитор WUXGA 1920 × 1200${o.research ? ' · исследовательский' : ''}`, 'body-s tone-muted')}</div>
+  <div class="wf-simed__title"><h1 class="ou-text ou-text--heading-s">${o.title ?? 'Тестовый прогон'}</h1>${txt(o.sub ?? `Регистрация входящего письма · Монитор WUXGA 1920 × 1200${o.research ? ' · исследовательский' : ''}`, 'body-s tone-muted')}</div>
   ${grow}
-  ${row(`${txt('Начать', 'body-s')}${sel('С начала', ['С начала', 'С выбранной сцены: Карточка документа'], { label: 'Откуда начать' })}`)}
+  ${o.controls ?? `${row(`${txt('Начать', 'body-s')}${sel('С начала', ['С начала', 'С выбранной сцены: Карточка документа'], { label: 'Откуда начать' })}`)}
   ${sw('Показать зоны', false)}
-  ${btn('Начать заново', { icon: 'rotate-ccw' })}
+  ${btn('Начать заново', { icon: 'rotate-ccw' })}`}
 </header>`;
   const bar = `<div class="wf-runplayer__bar">${txt(TASK, 'body-s')}${grow}${row(`${ic('clock', 16)}${txt(o.clock ?? '0:52', 'body-s w-semibold')}`)}${o.research ? btn('Я закончил', { s: 's', icon: 'flag' }) : ''}${btn('Выйти досрочно', { v: 'ghost', s: 's', icon: 'log-out' })}</div>`;
-  const player = `<div class="wf-runplayer">${bar}<div class="wf-runplayer__stage wf-simed__view">${canvas(o.scene, { zones: false, extra: values(o.scene, vals) })}</div></div>`;
-  const prot = grid(['Время', 'Действие', 'Способ', 'Цена'], protocol(o.rows).map(([a, b, c, d, e]) => [a, row(b + c, 'ou-stack--wrap'), d, e]), { center: [0, 3] });
-  const right = `${o.result ?? ''}${row(`<h2 class="ou-text ou-text--heading-s">Протокол</h2>${grow}${txt(`действий ${Math.max(0, o.rows - 2)}`, 'body-s tone-muted')}${ibtn('file-spreadsheet', 'Выгрузить протокол в Excel', { s: 'm' })}`)}${prot}<div class="ou-lgrid ou-lgrid--cols-3 ou-lgrid--gap-1">${kpi('время', o.clock ?? '0:52')}${kpi('промахов', '1')}${kpi('подсказок', '0')}</div>`;
+  const player = `<div class="wf-runplayer">${bar}<div class="wf-runplayer__stage wf-simed__view">${canvas(o.scene, { zones: false, extra: values(o.scene, vals) + (o.extra ?? '') })}</div></div>`;
+  const prot = grid(['Время', 'Действие', 'Способ', 'Цена'], (o.protocolRows ?? protocol(o.rows)).map(([a, b, c, d, e]) => [a, row(b + c, 'ou-stack--wrap'), d, e]), { center: [0, 3] });
+  const right = `${o.result ?? ''}${row(`<h2 class="ou-text ou-text--heading-s">Протокол</h2>${grow}${txt(`действий ${o.actions ?? Math.max(0, o.rows - 2)}`, 'body-s tone-muted')}${ibtn('file-spreadsheet', 'Выгрузить протокол в Excel', { s: 'm' })}`)}${prot}<div class="ou-lgrid ou-lgrid--cols-3 ou-lgrid--gap-1">${kpi('время', o.clock ?? '0:52')}${kpi('промахов', o.misses ?? '1')}${kpi('подсказок', '0')}</div>`;
   return `<div id="wf-${o.id}" class="wf-state"><div class="wf-simed">${head}<div class="wf-simed__body wf-simed__body--run"><section class="wf-simed__center">${player}</section><aside class="wf-simed__right">${right}</aside></div></div></div>`;
 }
 
@@ -387,6 +398,15 @@ add('polygon', 'Р1', 'многоугольник', state({
 }));
 void POLY;
 
+// A zone held by an element (decision 58): under the element in the tree, moves, shows and hides with it — the buttons of
+// a dialog belong to the dialog.
+const dlg = S['list-delete'].elements.find((e) => e.id === 'dialog');
+add('zone-element', 'Р2', 'зона: принадлежит элементу', state({
+  id: 'zone-element', head: header({ sub: 'Контрольный · Монитор WUXGA · 16 сцен · 3 этапа · 3 маршрута' }),
+  left: left(tree({ sel: { scene: 'list-delete', kind: 'zone', id: 'delete-yes' }, stages: true, focus: true, owners: { 'delete-yes': 'dialog', 'delete-no': 'dialog' } })),
+  center: sceneCenter('list-delete', { selZone: 'delete-yes', faded: new Set(['delete-no']), extra: `<div class="tb-simed-group" style="${box(dlg.x - 4, dlg.y - 4, dlg.w + 8, dlg.h + 8)}"><span class="tb-simed-group__tag">${tag('Элемент: dialog', 'info')}</span></div>` }),
+  right: zonePanel('list-delete', 'delete-yes', { r2: true, owner: 'dialog' }),
+}));
 add('element-affects', 'Р1', 'элемент: что на него влияет', state({
   id: 'element-affects', left: left(tree({ sel: { scene: 'form', kind: 'el', id: 'save-error' } })),
   center: sceneCenter('form', { selEl: 'save-error', showHidden: true, fields: true }, { fields: true }),
@@ -701,35 +721,77 @@ add('focus-order', 'Р2', 'порядок обхода', state({
   center: sceneCenter('form', { fields: true, nums: fo.nums, extra: fo.extra, faded: new Set() }, { fields: true, order: true }),
   right: orderPanel(),
 }));
-const menu = S['list-menu'].elements.find((e) => e.id === 'menu');
-const mz = S['list-menu'].zones.find((z) => z.id === 'menu-create');
-const recolorPreview = `<img src="${IMG('file-menu')}" alt="" style="${box(menu.x, menu.y, menu.w, menu.h)};filter:url(#tb-recolor-demo);clip-path:inset(${((mz.y - menu.y) / menu.h * 100).toFixed(2)}% ${((menu.x + menu.w - mz.x - mz.w) / menu.w * 100).toFixed(2)}% ${((menu.y + menu.h - mz.y - mz.h) / menu.h * 100).toFixed(2)}% ${((mz.x - menu.x) / menu.w * 100).toFixed(2)}%)" />
-<div class="tb-simed-group" style="${box(24, 134, 394, 266)}"><span class="tb-simed-group__tag">${tag('Меню «Файл»', 'info')}</span></div>`;
-// The menu bar of «Входящие»: Alt or F10 puts the highlight on «Файл»; ↓ or Enter opens it (the zone's own reaction).
-const lf = S.list.zones.find((z) => z.id === 'list-file');
-const barPreview = `<div class="tb-simed-hit tb-simed-hit--row is-on" style="${box(lf.x, lf.y, lf.w, lf.h)}" aria-hidden="true"></div>
-<div class="tb-simed-group" style="${box(lf.x - 4, lf.y - 4, 460, lf.h + 8)}"><span class="tb-simed-group__tag">${tag('Строка меню', 'info')}</span></div>`;
-add('menu-bar', 'Р2', 'меню: строка меню', state({
-  id: 'menu-bar', head: r2head(), left: left(tree({ sel: { scene: 'list', kind: 'group' }, stages: true, focus: true, groups: ['Строка меню'] })),
-  center: sceneCenter('list', { extra: barPreview, faded: new Set(S.list.zones.map((z) => z.id)) }, { focusPreview: true, status: 'Alt нажат · в фокусе: «Файл»' }),
-  right: groupPanel('bar'),
+/* Menus on the model of decisions 58 and 60 (owner, 2026-10-18): the description is the scenario's, the scene holds its
+   place — frames of the items on the screenshot, the picture of an expanded level with its frames, overrides. The zone
+   «Файл» of the example is replaced by the frame of the menu bar item, so the menu states draw «Входящие» without it. */
+const LIST_ZONES = S.list.zones.filter((z) => z.id !== 'list-file');
+const LIST_FADED = new Set(LIST_ZONES.map((z) => z.id));
+const menuLeft = (place, o = {}) => left(tree({ sel: { scene: 'list', kind: 'place' }, stages: true, focus: true, menus: menuDescNodes(), menuPlaces: placeNodes(place, o), menuPlacesCount: o.context ? 3 : 2 }));
+const listCenter = (extra, toolOpts = {}) => sceneCenter('list', { zoneList: LIST_ZONES, faded: LIST_FADED, extra }, toolOpts);
+// The place of the menu bar: a frame per item of the description, numbered in its order; Alt puts the highlight on «Файл».
+add('menu-bar', 'Р2', 'меню: место строки меню', state({
+  id: 'menu-bar', head: r2head(), left: menuLeft('bar'),
+  center: listCenter(frames('bar', { hot: 0, nums: true }), { focusPreview: true, status: 'Alt нажат · выделен «Файл» · рамки 4 из 4 пунктов описания' }),
+  right: barPlacePanel(),
 }));
-// Items of a menu are clicked on the canvas in order, as the Tab order is (owner, 2026-10-18).
-add('menu-pick', 'Р2', 'меню: пункты кликами', state({
-  id: 'menu-pick', head: r2head(), left: left(tree({ sel: { scene: 'list-menu', kind: 'group' }, stages: true, focus: true, groups: ['Меню «Файл»'] })),
-  center: sceneCenter('list-menu', { nums: { 'menu-create': { n: '1', kind: 'focus' }, 'menu-other': { n: '2', kind: 'focus' } }, faded: new Set() }, { status: 'Кликните зоны пунктов по порядку · повторный клик убирает пункт · Enter — готово · Esc — отмена' }),
-  right: groupPanel('drop', { picking: true }),
+// The place of the expanded level «Файл»: its picture where the player shows it, a frame per item; one item has its own
+// reaction on this scene.
+add('group', 'Р2', 'меню: место выпадающего уровня', state({
+  id: 'group', head: r2head(), left: menuLeft('drop'),
+  center: listCenter(`${levelPicture()}${recolored(0)}${frames('drop', { cur: OVERRIDE.item, noTag: true })}`, { focusPreview: true, status: 'Уровень «Файл» раскрыт для правки · выделен «Создать входящий»' }),
+  right: dropPlacePanel(),
 }));
-add('group', 'Р2', 'меню: выпадающее', state({
-  id: 'group', head: r2head(), left: left(tree({ sel: { scene: 'list-menu', kind: 'group' }, stages: true, focus: true, groups: ['Меню «Файл»'] })),
-  center: sceneCenter('list-menu', { extra: recolorPreview, faded: new Set(['menu-other', 'menu-create']) }, { focusPreview: true, status: 'В фокусе: «Создать входящий»' }),
-  right: groupPanel(),
+// Frames are set item by item of the description, not by clicks on zones: the author pulls the frame of the item named in
+// the panel, Tab goes to the next one.
+add('menu-pick', 'Р2', 'меню: рамки пунктов', state({
+  id: 'menu-pick', head: r2head(), left: menuLeft('drop'),
+  center: listCenter(`${levelPicture()}${frames('drop', { nums: true, cur: 2, skip: [3], noTag: true })}`, { status: 'Рамка пункта «Импорт» · тяните по картинке · Tab — следующий пункт · Enter — готово · Esc — отмена' }),
+  right: pickPanel(2),
+}));
+// The description of a menu at the scenario root; the canvas shows the scene where it stands.
+add('menu-desc', 'Р2', 'меню: описание', state({
+  id: 'menu-desc', head: r2head(), left: left(tree({ sel: { kind: 'menu' }, stages: true, focus: true, menus: menuDescNodes('bar') })),
+  center: listCenter(frames('bar', { nums: true }), { status: 'Строка меню стоит на 1 сцене: Входящие' }),
+  right: menuDescPanel('bar', { open: 0 }),
+}));
+// The place of the context menu (decision 60): the object it opens on, the picture at a sample click point, its frames.
+const tbl = S.list.zones.find((z) => z.id === 'list-table');
+add('menu-context', 'Р2', 'меню: место контекстного меню', state({
+  id: 'menu-context', head: r2head(), left: menuLeft('context', { context: true }),
+  center: listCenter(`<div class="tb-simed-group" style="${box(tbl.x, tbl.y, tbl.w, tbl.h)}"><span class="tb-simed-group__tag">${tag('Открывается на: Таблица', 'info')}</span></div>${contextPicture()}${frames('context')}${pointer()}`, { status: `Образец: правый клик в точке ${CTX.x}, ${CTX.y} · в плеере меню открывается у указателя` }),
+  right: contextPlacePanel(),
 }));
 add('run-axes', 'Р2', 'прогон: оси и оптимум', runState({
   id: 'run-axes', scene: 'done', rows: 13, clock: '1:12',
   result: `<div class="ou-card ou-card--outlined ou-card--sm"><div class="ou-card__header">${row(`<h2 class="ou-text ou-text--heading-s">Прогон завершён</h2>${grow}${tag('цель достигнута', 'success')}`)}</div><div class="ou-card__body">${col(`<div class="ou-lgrid ou-lgrid--cols-2 ou-lgrid--gap-1">${kpi('Результат', '1,00')}${kpi('Эффективность', '0,71')}${kpi('Точность', '0,95')}${kpi('Время', 'выкл.')}</div>
 ${kv([['Маршрут', 'Меню «Файл» · оценка 0,8'], ['Стоимость прогона', '13'], ['Стоимость маршрута', '11,5'], ['Оптимум', '10,5']])}
 ${btn('Показать оптимум на карте', { v: 'ghost', s: 's', icon: 'waypoints', go: 'map-opt' })}`, 4)}</div></div>`,
+}));
+// «Записать маршрут» (decision 59): a test run where every accepted action becomes a milestone of the route; opening the
+// menu is a step, the engaged item is the milestone. The moment before the click on «Создать входящий».
+add('route-record', 'Р3', 'маршрут: записать', runState({
+  id: 'route-record', scene: 'list', clock: '0:05', vals: {}, actions: 2, misses: '0',
+  title: 'Запись маршрута', sub: 'Маршрут «Меню „Файл“» · Регистрация входящего письма · Монитор WUXGA 1920 × 1200',
+  controls: `${tag('идёт запись', 'error')}${btn('Остановить запись', { v: 'primary', icon: 'circle-stop', go: 'scene-ms-menu' })}${btn('Отменить запись', { v: 'ghost', icon: 'x', go: 'route-edit' })}`,
+  extra: `${levelPicture()}${pointer(220, 168)}`,
+  protocolRows: [
+    ['0:00', 'Вход: Рабочий стол', '', '', ''],
+    ['0:03', '«Входящие»', tag('веха 1', 'accent'), 'мышь', '1'],
+    ['0:05', 'Alt+Ф: раскрыто меню «Файл»', tag('шаг', 'neutral'), 'клавиатура', '0,5'],
+  ],
+  result: `<div class="ou-card ou-card--outlined ou-card--sm"><div class="ou-card__header">${row(`<h2 class="ou-text ou-text--heading-s">Маршрут «Меню „Файл“»</h2>${grow}${tag('вех 1', 'accent')}`)}</div><div class="ou-card__body">${col(`${kv([['Записывается', 'каждое принятое действие — веха, по порядку'], ['Не вехи', 'раскрытие и закрытие меню, промахи'], ['Вехи до записи', 'остаются, записанные добавляются']])}
+${txt('После остановки маршрут открывается на карте: лишние вехи и стрелки — например, между полями, которые заполняются в любом порядке, — снимаются там', 'caption tone-muted')}`, 4)}</div></div>`,
+}));
+// The context menu in the run (decision 60): a right click on «Таблица» opens the picture at the pointer, its top left
+// corner at the click point; the protocol keeps the point, so a replay puts the menu at the same place.
+add('run-context', 'Р2', 'прогон: контекстное меню', runState({
+  id: 'run-context', scene: 'list', clock: '0:07', vals: {}, actions: 2, misses: '0',
+  extra: `${contextPicture()}${pointer()}`,
+  protocolRows: [
+    ['0:00', 'Вход: Рабочий стол', '', '', ''],
+    ['0:03', '«Входящие»', tag('путь', 'accent'), 'мышь', '1'],
+    ['0:07', `Правый клик: «Таблица» · точка ${CTX.x}, ${CTX.y}`, tag(`открыто: ${MENUS.context.title}`, 'info'), 'мышь', '1'],
+  ],
 }));
 add('run-research', 'Р2', 'прогон: исследовательский', runState({
   id: 'run-research', scene: 'done', rows: 13, clock: '1:20', research: true,
@@ -822,7 +884,7 @@ const msLayer = (o = {}) => {
   return `<svg class="tb-simed-overlay" viewBox="0 0 1920 1200" preserveAspectRatio="none" aria-hidden="true"><defs>${defs}</defs>${arrows}${drag}</svg>${flagsHtml}${failMarks.join('')}`;
 };
 let msSeq = 0;
-const layersRow = (off = []) => `${row(`<nav class="ou-crumbs" aria-label="Хлебные крошки"><ol class="ou-crumbs__list"><li class="ou-crumbs__item"><a class="ou-crumbs__crumb" href="#" onclick="showState(null,'map-routes');return false"><span class="ou-crumbs__label">Карта</span></a></li><li aria-hidden="true" class="ou-crumbs__sep">${ic('chevron-right', 12)}</li><li class="ou-crumbs__item is-current"><span class="ou-crumbs__crumb" aria-current="page"><span class="ou-crumbs__label">Карточка документа</span></span></li></ol></nav>${grow}${routeLayers(off)}`)}<div class="tb-simed-scenelegend" aria-label="Легенда">${ROUTES.filter((r) => !off.includes(r.id)).map((r) => `<span class="tb-simed-maplegend__item"><span class="tb-simed-legend" style="border-top-color:${r.color}"></span>${r.title}</span>`).join('')}<span class="tb-simed-maplegend__item"><span class="tb-simed-scenelegend__disc">${ic('flag', 10)}</span>веха</span><span class="tb-simed-maplegend__item"><span class="tb-simed-scenelegend__disc">${ic('x', 10)}</span>провал маршрута</span><span class="tb-simed-maplegend__item"><span class="tb-simed-routedot-sample"></span>вход в сцену</span><span class="tb-simed-maplegend__item"><span class="tb-simed-routedot-sample is-filled"></span>выход из сцены</span><span class="tb-simed-maplegend__item"><span class="tb-simed-legend tb-simed-legend--arrow"></span>следующая веха</span></div>`;
+const layersRow = (off = [], scene = 'Карточка документа') => `${row(`<nav class="ou-crumbs" aria-label="Хлебные крошки"><ol class="ou-crumbs__list"><li class="ou-crumbs__item"><a class="ou-crumbs__crumb" href="#" onclick="showState(null,'map-routes');return false"><span class="ou-crumbs__label">Карта</span></a></li><li aria-hidden="true" class="ou-crumbs__sep">${ic('chevron-right', 12)}</li><li class="ou-crumbs__item is-current"><span class="ou-crumbs__crumb" aria-current="page"><span class="ou-crumbs__label">${scene}</span></span></li></ol></nav>${grow}${routeLayers(off)}`)}<div class="tb-simed-scenelegend" aria-label="Легенда">${ROUTES.filter((r) => !off.includes(r.id)).map((r) => `<span class="tb-simed-maplegend__item"><span class="tb-simed-legend" style="border-top-color:${r.color}"></span>${r.title}</span>`).join('')}<span class="tb-simed-maplegend__item"><span class="tb-simed-scenelegend__disc">${ic('flag', 10)}</span>веха</span><span class="tb-simed-maplegend__item"><span class="tb-simed-scenelegend__disc">${ic('x', 10)}</span>провал маршрута</span><span class="tb-simed-maplegend__item"><span class="tb-simed-routedot-sample"></span>вход в сцену</span><span class="tb-simed-maplegend__item"><span class="tb-simed-routedot-sample is-filled"></span>выход из сцены</span><span class="tb-simed-maplegend__item"><span class="tb-simed-legend tb-simed-legend--arrow"></span>следующая веха</span></div>`;
 const msPanel = `${phead('Маршрут «Кнопка „+ Создать“» › Веха', 'Ввод в «рег. номер»')}
 ${ff('Засчитана, если', sel('Значение верное', ['Значение верное', 'Любое значение', 'Совпадает с правилом'], { label: 'Засчитана, если' }))}
 ${txt('По правилам поля «рег. номер»: шаблон ^вх[-\\s]?1183$', 'caption tone-muted')}
@@ -863,7 +925,8 @@ ${pick}
 ${kv([['Потолок балла', '80 % — при идеальном прохождении'], ['Стоимость', '11,5 · оптимум 10,5 (+1)'], ['При пороге эффективности 0,7', 'не дороже 13 действий']])}
 <h3 class="ou-text ou-text--heading-s">Сцены маршрута</h3>
 <div class="ou-list">${scenes.map(([s, m]) => `<div class="tb-simed-routescene"${s === 'Карточка документа' ? ` onclick="showState(null,'scene-ms-link')" role="button" tabindex="0"` : ''}><span class="tb-simed-layer__swatch" style="background:${r.color}"></span>${txt(s, 'body-s')}${grow}${txt(m, 'caption tone-muted')}${s === 'Карточка документа' ? ic('chevron-right', 14) : ''}</div>`).join('')}</div>
-${txt('Ошибок нет', 'body-s tone-muted')}`;
+${txt('Ошибок нет', 'body-s tone-muted')}
+${btn('Записать маршрут', { v: 'secondary', s: 's', icon: 'circle-dot', go: 'route-record' })}`;
 }
 add('map-routes', 'Р3', 'карта: маршруты слоями', state({
   id: 'map-routes', map: true, head: r2head({ mode: 'map' }),
@@ -982,6 +1045,48 @@ wire('routes', '<button type="button" class="ou-iconbtn ou-iconbtn--ghost ou-ico
   const c = st.html.lastIndexOf(open, t);
   if (t < 0 || c < 0) throw new Error('wire: route-new card');
   st.html = `${st.html.slice(0, c + open.length)} ondblclick="showState(null,'scene-ms-place')"${st.html.slice(c + open.length)}`;
+}
+// The second level of the map on «Входящие» (decision 58): the screenshot has no open menu, so a marker on an item of
+// the menu bar expands its level on the canvas, as the player would; a click on an item of the open level is a milestone.
+{
+  const route = ROUTES.find((r) => r.id === 'file');
+  const keep = [MS.file, LINKS.file];
+  MS.file = [['in', -120, 700], ['item', 340, 176], ['out', 1976, 700]];
+  LINKS.file = [['in', 'item'], ['item', 'out']];
+  const layer = msLayer({ off: ['create', 'keys'], sel: 'file:item' });
+  // Folded, the milestone of «Создать входящий» gathers at the visible ancestor «Файл», signed with its path; the arrows
+  // go to that flag.
+  MS.file = [['in', -120, 700], ['item', 83, 140], ['out', 1976, 700]];
+  const foldedLayer = msLayer({ off: ['create', 'keys'] });
+  [MS.file, LINKS.file] = keep;
+  const foldedPath = `<span class="tb-simed-mscond" style="left:${(24 / 1920) * 100}%;top:${(184 / 1200) * 100}%;--rc:${route.color}">Файл › Создать входящий</span>`;
+  const path = `<span class="tb-simed-mscond" style="left:${(452 / 1920) * 100}%;top:${(148 / 1200) * 100}%;--rc:${route.color}">Файл › Создать входящий</span>`;
+  // The object with a context menu carries its own marker (decision 60).
+  const ctxMarker = `<span style="${box(tbl.x + tbl.w - 56, tbl.y + 8, 48, 48)};position:absolute;display:flex;z-index:5">${ibtn('square-menu', 'Раскрыть контекстное меню «Меню строки списка»', { s: 'xs' })}</span>`;
+  const lr = layersRow(['create', 'keys'], 'Входящие');
+  const at = lr.lastIndexOf('</div>');
+  const legend = `<span class="tb-simed-maplegend__item">${ic('chevron-down', 12)}раскрыть меню на холсте</span>`;
+  add('scene-ms-menu', 'Р3', 'карта: веха на пункте меню', state({
+    id: 'scene-ms-menu', head: r2head({ mode: 'map' }), left: left(tree({ sel: { kind: 'route', id: 'file' }, stages: true, focus: true })),
+    center: `${lr.slice(0, at)}${legend}${lr.slice(at)}${sceneCenter('list', { zoneList: LIST_ZONES, faded: LIST_FADED, extra: `${frames('bar', { quiet: true })}${levelPicture()}${frames('drop', { quiet: true })}${expanders(0, 'scene-ms-menu-folded')}${ctxMarker}${path}${layer}` }, { status: 'Вехи маршрута «Меню „Файл“»: клик по пункту раскрытого меню — веха · маркер у пункта строки меню раскрывает уровень, веха при этом не ставится · Esc — готово' })}`,
+    right: `${phead('Маршрут «Меню „Файл“» › Веха', 'Пункт «Файл › Создать входящий»')}
+${ff('Засчитана, если', txt('Пункт задействован: клик, Enter или клавиша доступа', 'body-s'))}
+${ff('Пункт меню', sel('Меню › Файл › Создать входящий', ['Меню › Файл › Создать входящий', 'Меню › Файл › Создать исходящий', 'Меню › Файл › Импорт', 'Меню › Файл › Печать списка', 'Меню строки списка › Открыть'], { label: 'Пункт меню' }), { desc: 'Веху-пункт можно выбрать и без холста — списком пунктов описаний' })}
+${ff('Сцена', sel('Любая, где стоит меню', ['Любая, где стоит меню', 'Входящие'], { label: 'Сцена' }))}
+${ff('Что дальше', txt('Выход из сцены: после этой вехи сцена заканчивается', 'body-s'))}
+${txt('Когда меню свёрнуто, флажки вех его пунктов собираются у пункта строки меню с подписью пути; выделение вехи раскрывает меню до её пункта', 'caption tone-muted')}
+${btn('Убрать веху', { v: 'ghost', s: 's', icon: 'trash-2' })}`,
+  }));
+  // The same scene with the menu folded: nothing is selected (a selected milestone would expand its menu); the panel is
+  // the route's milestones on this scene.
+  add('scene-ms-menu-folded', 'Р3', 'карта: вехи свёрнутого меню', state({
+    id: 'scene-ms-menu-folded', head: r2head({ mode: 'map' }), left: left(tree({ sel: { kind: 'route', id: 'file' }, stages: true, focus: true })),
+    center: `${lr.slice(0, at)}${legend}${lr.slice(at)}${sceneCenter('list', { zoneList: LIST_ZONES, faded: LIST_FADED, extra: `${frames('bar', { quiet: true })}${expanders(-1, 'scene-ms-menu')}${ctxMarker}${foldedPath}${foldedLayer}` }, { status: 'Вехи маршрута «Меню „Файл“»: вехи свёрнутого меню собраны у «Файл» · клик по флажку выделяет веху и раскрывает меню до её пункта · Esc — готово' })}`,
+    right: `${phead('Маршрут «Меню „Файл“»', 'Входящие')}
+<h3 class="ou-text ou-text--heading-s">Вехи в сцене</h3>
+<div class="ou-stack ou-stack--gap-0"><div class="tb-simed-routescene" onclick="showState(null,'scene-ms-menu')" role="button" tabindex="0"><span class="tb-simed-routescene__ico" style="color:${route.color}">${ic('flag', 14)}</span>${txt('Файл › Создать входящий', 'body-s')}${grow}${txt('пункт меню', 'caption tone-muted')}${ic('chevron-right', 14)}</div></div>
+${txt('Меню свёрнуто: флажки вех его пунктов стоят у пункта строки меню с подписью пути, стрелки идут к этому флажку. Маркер над «Файл» раскрывает меню на холсте', 'caption tone-muted')}`,
+  }));
 }
 wire('scene-ms-place', '<span class="tb-simed-msflag is-ghost"', 'scene-ms-draw');
 wire('scene-ms-draw', '<span class="tb-simed-msnode"', 'scene-ms-enter');
@@ -1230,7 +1335,7 @@ const NOTES = [
   ['Поля «Флажок» и «Выбор»', 'Р1', 'fields[].kind: text | check | choice; options[{label, value}]; scene.fields[].options[{value, x, y, w, h, hit}]', 'Вид поля задаётся у поля сценария. Флажок — значение «да» / «нет», одна рамка на сцене. Выбор — список вариантов; у варианта одно имя: им вариант назван в условиях и на холсте («Способ доставки: Почта»). Плеер подписей не рисует — они уже есть на скриншоте; value — внутренний ключ, автору не показывается. Клик по рамке — ввод: срабатывает событие «Отметка» / «Выбор в» во вкладке «Реакции». У варианта две рамки: «Отметка» — где рисуется отметка (любая форма и размер), «Зона нажатия» — отметка вместе с подписью, как у настоящей радиокнопки и флажка; Пробел выбирает вариант в фокусе. Обе рамки правятся только на холсте: клик выделяет вариант, маркеры есть у отметки и у зоны нажатия, стрелки двигают на 1 px, с Shift — на 10 px. Рамки не обязаны вкладываться одна в другую, но связаны: перетаскивание варианта двигает обе. В ящике координаты справочные, без полей ввода, и кнопки «Выровнять отметку по зоне нажатия» — по левому краю, центру, правому краю, верху, середине, низу; при выделении нескольких вариантов выравнивается каждый по своей зоне. У флажка то же, только рамок одна пара. Клавиатура (решение 35): группа вариантов — один пункт порядка обхода, Tab входит на отмеченный вариант или на первый; стрелки переводят фокус на соседний вариант и сразу выбирают его, с последнего — на первый, и «Выбор в» срабатывает на каждом пройденном варианте; Пробел выбирает вариант в фокусе и ставит или снимает флажок; Enter значения не меняет. Фокус рисуется на зоне нажатия. Стоимость: клик по варианту или флажку — 1 (это и есть фиксация), стрелка и пробел — 0,5, Tab — 0,5 как шаг фокуса. Вид отметки — два изображения, вырезанные из скриншота, одни на все варианты: отмеченного и неотмеченного. Плеер рисует одно из них поверх каждого варианта: скриншот уже несёт чью-то отметку («Почта» на «Карточке документа»), и стереть её можно только картинкой неотмеченного. Поэтому у неотмеченного прозрачны только углы вокруг кружка, середина непрозрачна. Запасной — значок плеера (точка, галочка, заливка рамки; размер в % рамки, цвет, форма рамки) на заливке рамки, которая так же закрывает отметку скриншота. Верное и начальное значение выбираются, а не описываются правилами; в условии — выбор варианта или «да / нет». Подписи «Способ доставки», «Срочный» и кружки на скриншоте «Карточки документа» дорисованы эскизом: в примере их нет.'],
   ['Устройство тестового прогона', 'Р1, Р2', 'variants[] (порядок — приоритет)', 'Выпадающий список справа от «Тестового прогона», во всех состояниях с этой кнопкой. Кнопка «Проверки» (значок жука и счётчики) — отдельной секцией панели инструментов перед прогоном: красная при ошибках, жёлтая при предупреждениях, блеклая (fg-subtle), когда проблем нет. Пока автор ничего не выбрал, в нём приоритетное устройство — первое в узле «Устройства». Кнопка «Тестовый прогон» запускает прогон на устройстве из списка, своего меню у неё нет. При одном устройстве список показывает его и другого выбора не даёт.'],
   ['Верное значение поля', 'Р1', 'fields[].check: AnswerRuleSet (shared/answer-check)', 'Те же правила, что у короткого ответа и пропуска (PRD-57): текст или число, любое или все правила, обычное сравнение или регулярное выражение, проба. Разметка — как в approved/prd57-blanks-editor.html, в продукте — компонент AnswerRulesBlock.'],
-  ['Порядок обхода, меню', 'Р2', 'scene.focus, scene.menus[{ id, kind: bar | drop, items[{ zone, key, submenu }], wrap, close, look }] (П1б; было scene.groups)', 'Меню — бывшая «группа стрелок»: она служила только меню, поэтому названа по делу и ведёт себя как меню Windows. Пункты — зоны сцены: «Задать кликами» в ящике меню (новое меню открывается сразу в этом режиме) — клики по зонам на холсте по порядку ставят номера пунктов, повторный клик убирает пункт, Enter — готово, Esc — отмена; как «Задать кликами» у порядка обхода. Порядок потом — перетаскиванием строк; значения у пункта нет: команда выполнилась — и всё. Строка меню: Alt (нажать и отпустить) или F10 ставит выделение на первый пункт, меню ещё не открыто; ←→ — по пунктам строки; ↓ или Enter открывает выделенный — задействует его зону, как клик; Alt+клавиша доступа открывает пункт сразу; Esc или Alt снимают выделение. Выпадающее меню: открытое с клавиатуры — выделен первый пункт, мышью — ничего; ↑↓ — по пунктам, с последнего на первый; Enter или клавиша доступа задействует пункт; → на пункте с подменю открывает подменю, ← закрывает его (в меню верхнего уровня — переход к соседнему меню строки); Esc закрывает один уровень, Alt — всё меню; клик мимо — закрытие. «Закрытие» — что делает плеер при Esc, Alt и клике мимо: переход на сцену (меню — сцена-дубль) или скрытие элемента (подменю — элемент). Наведение с задержкой на пункт с подменю открывает подменю. Меню в порядок обхода не входит: Tab по пунктам не ходит. Стоимость: Alt, F10, стрелка, Enter, клавиша доступа — по 0,5. Вкладки и панели инструментов — не меню: обычные зоны в порядке обхода, Ctrl+Tab — сочетанием клавиш сцены. Перекраска на холсте — настоящая (SVG-фильтр), в продукте — canvas. Вид выделения — общий с полем «Список».'],
+  ['Порядок обхода, меню', 'Р2', 'scene.focus; menus[{ id, kind: bar | drop | context, items[{ label, key, submenu, effects }], wrap, look }] в корне; scene.menus[{ menu, items, levels, override, close, on }] (решения 58, 60; было scene.menus с пунктами-зонами, решение 36)', 'Меню устроено как поле: описание — собственность сценария (узел «Меню» в корне дерева), на сцене стоит его место (ветка «Меню» сцены). Описание: вид, пункты с подписью и клавишей доступа, подменю — ссылка на выпадающее меню, реакции пункта, переход с последнего на первый, вид выделения; меняется пункт — меняется на всех сценах. Место: рамки пунктов на скриншоте, для каждого выпадающего уровня — картинка раскрытого уровня и рамки пунктов на ней, переопределение реакции пункта на этой сцене. Рамки ставятся по пунктам описания: панель называет пункт, автор тянет его рамку по картинке, Tab — следующий пункт. Раскрывает и закрывает меню плеер: пункт с подменю — кликом, ↓, Enter, →, клавишей доступа или наведением с задержкой; Esc — один уровень, Alt и задействованный пункт — всё меню, клик вне раскрытых картинок — всё меню, дальше клик не проходит. Закрытие — лишний шаг (Esc и Alt — 0,5, клик мимо — 1), не промах. Контекстное меню — третий вид описания; его место называет объекты, на которых оно открывается (зоны, места полей, элементы, вся сцена), картинка появляется у указателя левым верхним углом в точке клика, Shift+F10 — у левого нижнего угла объекта. Меню в порядок обхода не входит. Сцена-дубль раскрытого меню остаётся допустимой. Перекраска на холсте — настоящая (SVG-фильтр), в продукте — canvas. Вид выделения — общий с полем «Список».'],
   ['Карта', 'Р3', 'граф одного устройства', 'По умолчанию граф вписан в поле карты целиком; масштаб — как у холста: «−», «+», выбор, «Вписать в окно». Раскладка как схема процесса: путь маршрута с оценкой 1 — одна линия слева направо, петли — над ним, ответвления — под ним; рёбра — прямые или плавные кривые, входят в сторону карточки по прямой; однотипные сцены — одна стопка («Справочник · строки ×5»), раскрывается кликом. Лишние шаги скрыты переключателем; сцена, куда ведут только они, подписана «↳ лишний шаг из …». Связи рисуются на карте, как связи прототипа в Figma: у выделенной карточки точки по краям, от точки тянут стрелку к другой карточке; по отпусканию — меню «Действие для перехода»: «Создать» (новая зона — рисуется на сцене-источнике, новое сочетание клавиш) и «Перенаправить сюда» (существующая зона, сочетание или «клик мимо всех зон»). Выделенная связь — инспектор действия, которое её делает; конец стрелки перетаскивается на другую карточку (сменить цель), Delete удаляет переход, зона остаётся. Миникарта — в правом нижнем углу: все сцены и рамка видимой области, рамку тянут, клик переносит обзор; показ — кнопкой со значком map на панели инструментов. Дорожки — этапы. Рёбра с ⌨ — сочетания клавиш. При нескольких устройствах над картой выбор устройства (в эскизе устройство одно, выбор не нарисован). «Уложить заново» пересчитывает раскладку. Легенда: линии (переход маршрута, лишний шаг, ошибочный путь, провал по действию на сцене — красная стрелка к значку провала), затем значки (⌨ переход сочетанием клавиш, старт, провал при входе на сцену, конец — исход по проверкам цели); образец в легенде такой же, как на карте.'],
   ['Фрагмент', 'Р4', 'media', 'Вырезка — canvas в браузере, PNG с прозрачностью, новым изображением галереи: форма — путь отсечения (clip), прозрачный цвет — пиксели в пределах допуска по расстоянию в RGB; «соединённый с краем» — заливка от краевых пикселей. Без новых зависимостей.'],
 ];
@@ -1262,14 +1367,14 @@ const notes = `<div id="wf-docs" class="wf-state"><div class="wf-docs">
 const SECTIONS = [
   ['Начало', ['empty', 'empty-loaded']],
   ['Окно и дерево', ['panels-hidden', 'pane-collapsed', 'tree-add', 'tree-menu', 'tree-drag', 'menu-file', 'menu-edit', 'menu-view', 'menu-insert']],
-  ['Холст', ['scene', 'zone', 'polygon', 'element', 'element-affects']],
+  ['Холст', ['scene', 'zone', 'polygon', 'element', 'element-affects', 'zone-element']],
   ['Поля', ['field-def', 'field-def-choice', 'field-def-check', 'field', 'field-choice', 'field-check', 'field-list', 'field-pick']],
   ['Реакции', ['reactions-add', 'zone-cond', 'reactions-kinds', 'reactions-add-case', 'reactions-edit-fx', 'reactions', 'field-commit', 'reactions-choice', 'reactions-hover', 'end-finish', 'end', 'end-cond']],
-  ['Клавиатура', ['key', 'focus-order', 'menu-bar', 'group', 'menu-pick', 'cost']],
+  ['Клавиатура', ['key', 'focus-order', 'menu-bar', 'group', 'menu-pick', 'cost', 'menu-desc', 'menu-context']],
   ['Сценарий и цель', ['scenario', 'scenario-settings', 'scenario-settings-research', 'goal-check', 'research', 'research-zone', 'stage', 'look', 'look-pick', 'look-fonts', 'look-font-pick', 'look-font-custom', 'field-inherit']],
   ['Устройства', ['device', 'variant', 'devices', 'devices-two', 'scene-mirror', 'paste-recalc', 'paste-clear']],
-  ['Маршруты и карта', ['routes', 'route-new', 'route-edit', 'route-pick', 'map', 'map-select', 'map-link-sel', 'map-link', 'map-link-menu', 'map-opt', 'map-zoom', 'map-routes', 'map-routes-off', 'scene-ms', 'scene-ms-place', 'scene-ms-draw', 'scene-ms-enter', 'scene-ms-link', 'scene-ms-fail']],
-  ['Прогон', ['run-device', 'run', 'run-done', 'run-axes', 'run-research']],
+  ['Маршруты и карта', ['routes', 'route-new', 'route-edit', 'route-pick', 'map', 'map-select', 'map-link-sel', 'map-link', 'map-link-menu', 'map-opt', 'map-zoom', 'map-routes', 'map-routes-off', 'scene-ms', 'scene-ms-place', 'scene-ms-draw', 'scene-ms-enter', 'scene-ms-link', 'scene-ms-fail', 'scene-ms-menu', 'scene-ms-menu-folded']],
+  ['Прогон', ['run-device', 'run', 'run-done', 'run-axes', 'run-research', 'route-record', 'run-context']],
   ['Изображения', ['images-open', 'images-drag', 'library', 'upload-drop', 'upload', 'library-view', 'library-small', 'library-menu', 'library-preview', 'library-folder', 'replace-menu', 'replace-size', 'fragment', 'fragment-menu', 'fragment-mark']],
   ['Проверки и сохранение', ['checks', 'checks-clean', 'save-dirty', 'save-close', 'save-revert', 'restore', 'conflict']],
 ];
@@ -1291,6 +1396,14 @@ const LABEL = {
   if (missing.length || unknown.length || twice.length) throw new Error(`nav: missing ${missing} unknown ${unknown} twice ${twice}`);
 }
 const byId = Object.fromEntries(STATES.map((s) => [s.id, s]));
+// Card numbers of editor-screens.md («### 7.3. Title (`id`)»): the nav shows them so a state leads to its description.
+// A state without a card stops the build — the numbers never drift from the file.
+const CARD = Object.fromEntries([...fs.readFileSync(path.join(ROOT, 'docs/specs/sim-scenario/editor-screens.md'), 'utf8')
+  .matchAll(/^### (\d+\.\d+)\. .*\(`([a-z0-9-]+)`\)\s*$/gm)].map((m) => [m[2], m[1]]));
+{
+  const noCard = STATES.filter((s) => !CARD[s.id]).map((s) => s.id);
+  if (noCard.length) throw new Error(`no card in editor-screens.md: ${noCard}`);
+}
 const START = 'scene';
 const startSec = SECTIONS.findIndex(([, ids]) => ids.includes(START));
 const nav = `<nav class="wf-nav" aria-label="Wireframe state switcher">
@@ -1301,7 +1414,7 @@ const nav = `<nav class="wf-nav" aria-label="Wireframe state switcher">
 <button type="button" onclick="toggleTheme(this)">Dark</button>
 <button type="button" onclick="toggleDensity(this)">Compact</button>
 <button type="button" onclick="toggleAnnots(this)">Аннотации</button></div>
-<div class="wf-nav__row wf-nav__states">${SECTIONS.map(([t, ids], i) => ids.map((id) => `<button type="button" data-sec="${i}" data-name="${(LABEL[id] ?? byId[id].label).toLowerCase()} ${t.toLowerCase()}"${i === startSec ? '' : ' hidden'}${id === START ? ' class="active"' : ''} onclick="showState(this,'${id}')"><span class="wf-nav-found">${t} · </span>${LABEL[id] ?? byId[id].label}<span class="wf-nav-step">${byId[id].step}</span></button>`).join('')).join('')}<span class="wf-nav-empty" hidden>Ничего не найдено</span></div>
+<div class="wf-nav__row wf-nav__states">${SECTIONS.map(([t, ids], i) => ids.map((id) => `<button type="button" data-sec="${i}" data-name="${CARD[id]} ${(LABEL[id] ?? byId[id].label).toLowerCase()} ${t.toLowerCase()}"${i === startSec ? '' : ' hidden'}${id === START ? ' class="active"' : ''} onclick="showState(this,'${id}')"><span class="wf-nav-found">${t} · </span><span class="wf-nav-num">${CARD[id]}</span>${LABEL[id] ?? byId[id].label}<span class="wf-nav-step">${byId[id].step}</span></button>`).join('')).join('')}<span class="wf-nav-empty" hidden>Ничего не найдено</span></div>
 </nav>`;
 const body = STATES.map((s) => s.html.replace('class="wf-state"', `class="wf-state${s.id === 'scene' ? ' active' : ''}"`)).join('\n');
 const sprite = `<svg class="wf-sprite" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">${[...USED].sort().map(iconSymbol).join('')}
@@ -1418,6 +1531,7 @@ const html = `<!doctype html>
     .wf-nav__states { padding-top: var(--ou-space-1); border-top: var(--wf-border-w) solid var(--ou-border-soft); }
     .wf-nav button.wf-nav-sec { border-color: transparent; font-weight: 600; }
     .wf-nav button.wf-nav-sec.active { background: transparent; color: var(--ou-accent-default); border-color: transparent; box-shadow: inset 0 calc(var(--wf-border-w) * -2) 0 var(--ou-accent-default); border-radius: 0; }
+    .wf-nav-num { margin-right: var(--ou-space-1); font-variant-numeric: tabular-nums; font-weight: 600; }
     .wf-nav-step { margin-left: var(--ou-space-1); font: var(--ou-text-caption); color: var(--ou-fg-muted); }
     .wf-nav button.active .wf-nav-step { color: inherit; opacity: 0.8; }
     .wf-nav-found { display: none; color: var(--ou-fg-muted); }

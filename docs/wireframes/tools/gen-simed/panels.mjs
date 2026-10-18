@@ -145,6 +145,7 @@ ${ff('Реакции', reactionsLink(id, `scene:${id}`, o.over))}`;
  * @param {object} [o.over] override zone fields
  * @param {string} [o.shapeIdx] shape index 0..2
  * @param {string} [o.errMsg] error message under effects
+ * @param {string} [o.owner] id of the element that holds the zone (decision 58)
  * @returns {string}
  */
 export function zonePanel(sceneId, zoneId, o = {}) {
@@ -158,6 +159,7 @@ export function zonePanel(sceneId, zoneId, o = {}) {
     : `${xywh([z.x, z.y, z.w, z.h])}${shapeIdx === 0 ? ff('Скругление углов', inp(String(z.radius ?? 0), { label: 'Скругление', w: 'var(--wf-size-120)' })) : ''}`;
   const basics = col(`
 ${ff('Название', inp(zt(zoneId), { label: 'Название' }))}
+${o.owner ? ff('Принадлежит элементу', sel(o.owner, ['Сцене', ...S[sceneId].elements.slice(1).map((e) => e.id)], { label: 'Принадлежит элементу' }), { desc: `Зона двигается, показывается и скрывается вместе с элементом «${o.owner}»; её место отсчитывается от элемента` }) : ''}
 ${ff('Форма', seg([{ icon: 'square', aria: 'Прямоугольник' }, { icon: 'circle', aria: 'Эллипс' }, { icon: 'pentagon', aria: 'Многоугольник' }], shapeIdx, { label: 'Форма', iconOnly: true }))}
 ${geom}
 ${ff('Роль', sel(roleVal, roleOpts, { label: 'Роль' }))}
@@ -378,28 +380,6 @@ ${row(`${btn('Взять цвет со сцены', { v: 'ghost', s: 's', icon: 
 </div>`;
   return `${ff('Вид выделения', seg(['Рамка плеера', 'Перекраска', 'Изображение'], active, { stretch: true, label: 'Вид выделения' }))}
 ${active === 1 ? recolor : ''}`;
-}
-
-/**
- * A menu of the scene (owner, 2026-10-18; formerly «группа стрелок»): its items are zones, it behaves like a Windows
- * menu — a menu bar is entered with Alt or F10, a drop-down menu is walked with ↑↓, → opens a submenu, Esc closes a
- * level, an access key engages its item.
- * @param {'bar'|'drop'} [kind]
- * @param {{picking?: boolean}} [o] items being set by clicks on the canvas
- * @returns {string}
- */
-export function groupPanel(kind = 'drop', o = {}) {
-  const bar = kind === 'bar';
-  const items = bar ? [['Файл', 'Ф', true]] : [['Создать входящий', 'С', false], ['Другие пункты', '', false]];
-  const grid = `<div class="ou-lgrid ou-lgrid--gap-1" style="grid-template-columns:auto minmax(0,1fr) var(--wf-size-72)${bar ? '' : ' auto'} auto;align-items:center;--ou-select-min-width:0"><span></span>${txt('Пункт', 'caption tone-muted')}${txt('Клавиша', 'caption tone-muted')}${bar ? '' : `<span class="tb-simed-colcenter">${txt('Подменю', 'caption tone-muted')}</span>`}<span></span>${items.map(([t, k, sub]) => `<span class="tb-simed-rx__if" title="Перетащите, чтобы изменить порядок">${ic('grip-vertical', 16)}</span>${txt(t, 'body-s')}${inp(k, { label: `Клавиша доступа: ${t}`, ph: '—' })}${bar ? '' : `<span class="tb-simed-colcenter">${swBare(sub, `Подменю: ${t}`)}</span>`}${ibtn('x', 'Убрать из меню', { s: 'xs' })}`).join('')}</div>`;
-  return `${phead(bar ? 'Входящие › Меню' : 'Входящие · меню «Файл» › Меню', bar ? 'Строка меню' : 'Меню «Файл»')}
-${ff('Название', inp(bar ? 'Строка меню' : 'Меню «Файл»', { label: 'Название' }))}
-${ff('Вид меню', seg(['Строка меню', 'Выпадающее'], bar ? 0 : 1, { stretch: true, label: 'Вид меню' }))}
-${ff('Пункты', `${grid}${o.picking ? btn('Готово (Enter)', { v: 'primary', s: 's', icon: 'check', go: 'group' }) : btn('Задать кликами', { v: 'secondary', s: 's', icon: 'mouse-pointer-click', go: 'menu-pick' })}`)}
-${bar ? '' : sw('С последнего пункта на первый', true)}
-${bar ? '' : ff('Закрытие: Esc, Alt, клик мимо', sel('Перейти на сцену: Входящие', ['Перейти на сцену: Входящие', 'Скрыть элемент: меню'], { label: 'Закрытие' }))}
-<hr class="ou-separator ou-separator--horizontal" />
-${lookBlock(1)}`;
 }
 
 /**

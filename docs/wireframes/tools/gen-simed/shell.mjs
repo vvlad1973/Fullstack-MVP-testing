@@ -131,9 +131,12 @@ function sceneKids(id, sel, o) {
     const trail = base
       ? `<span class="ou-tree__meta" role="img" aria-label="Скриншот сцены — всегда внизу" title="Скриншот сцены — всегда внизу" style="display:inline-flex">${ic('lock', 14)}</span>`
       : ibtn(e.hidden ? 'eye-off' : 'eye', e.hidden ? 'Изначально скрыт — показать' : 'Виден — скрыть изначально', { s: 'xs' });
-    return node({ label: e.id, mono: true, thumb: IMG(e.media), sel: sel.kind === 'el' && sel.id === e.id, trail });
+    // A zone held by an element lies under it in the tree and moves, shows and hides with it (decision 58).
+    const owned = (sc.zones ?? []).filter((z) => o.owners?.[z.id] === e.id);
+    const kids = owned.map((z) => node({ label: zt(z.id), icon: 'mouse-pointer-click', meta: ROLE[z.role], sel: sel.kind === 'zone' && sel.id === z.id })).join('');
+    return node({ label: e.id, mono: true, thumb: IMG(e.media), sel: sel.kind === 'el' && sel.id === e.id, trail, meta: owned.length ? `зон ${owned.length}` : '', kids: kids || undefined, open: !!kids });
   }).reverse().join('');
-  const zones = (sc.zones ?? []).map((z) => node({ label: zt(z.id), icon: 'mouse-pointer-click', meta: o.research ? (z.role === 'neutral' ? 'нейтральная' : '') : ROLE[z.role], sel: sel.kind === 'zone' && sel.id === z.id })).join('')
+  const zones = (sc.zones ?? []).filter((z) => !o.owners?.[z.id]).map((z) => node({ label: zt(z.id), icon: 'mouse-pointer-click', meta: o.research ? (z.role === 'neutral' ? 'нейтральная' : '') : ROLE[z.role], sel: sel.kind === 'zone' && sel.id === z.id })).join('')
     // A zone being drawn is already a node of the tree, selected, as on the canvas.
     + (sel.kind === 'zone' && sel.id === '__new' && sel.scene === id ? node({ label: 'Новая зона', icon: 'mouse-pointer-click', meta: 'рисуется', sel: true }) : '');
   // A field placement can be hidden at first and shown by an effect, as an element: the same eye.
@@ -147,12 +150,13 @@ function sceneKids(id, sel, o) {
   if (zones) acts += node({ label: 'Зоны', meta: String(sc.zones.length), open: sel.kind !== 'field' && sel.kind !== 'key', kids: zones });
   if (keys) acts += node({ label: 'Сочетания клавиш', meta: String(sc.keys.length), open: sel.kind === 'key', kids: keys });
   const nActs = (sc.zones ?? []).length + (sc.keys ?? []).length;
-  if (acts) out += node({ label: 'Действия', meta: String(nActs), open: sel.kind !== 'field' && sel.kind !== 'order' && sel.kind !== 'group', kids: acts });
+  if (acts) out += node({ label: 'Действия', meta: String(nActs), open: sel.kind !== 'field' && sel.kind !== 'order' && sel.kind !== 'place', kids: acts });
   if (o.focus) {
-    let nav = node({ label: 'Порядок обхода', icon: 'list-ordered', meta: id === 'form' ? '10' : '—', sel: sel.kind === 'order' });
-    if (o.groups && o.groups.length) nav += node({ label: 'Меню', meta: String(o.groups.length), open: true, kids: o.groups.map((g) => node({ label: g, icon: g === 'Строка меню' ? 'panel-top' : 'square-menu', sel: sel.kind === 'group' })).join('') });
-    out += node({ label: 'Навигация клавиатурой', open: sel.kind === 'order' || sel.kind === 'group' || !!(o.groups && o.groups.length), kids: nav });
+    const nav = node({ label: 'Порядок обхода', icon: 'list-ordered', meta: id === 'form' ? '10' : '—', sel: sel.kind === 'order' });
+    out += node({ label: 'Навигация клавиатурой', open: sel.kind === 'order', kids: nav });
   }
+  // Places of menus on the scene (decision 58): the description is the scenario's, the scene holds where it stands.
+  if (o.menuPlaces && sel.scene === id) out += node({ label: 'Меню', icon: 'square-menu', meta: String(o.menuPlacesCount ?? 2), open: true, kids: o.menuPlaces });
   return out;
 }
 
@@ -164,7 +168,10 @@ function sceneKids(id, sel, o) {
  * @param {boolean} [o.research] research kind marks
  * @param {boolean} [o.focus] focus order branch (R2+)
  * @param {string[]} [o.only] limit to these scenes (upload)
- * @param {string[]} [o.groups] arrow groups of the expanded scene
+ * @param {string} [o.menus] children of the scenario's «Меню» node: descriptions of menus (decision 58)
+ * @param {string} [o.menuPlaces] children of the expanded scene's «Меню» node: places of menus
+ * @param {number} [o.menuPlacesCount] how many places the scene holds
+ * @param {Record<string, string>} [o.owners] zone id → id of the element that holds it
  * @param {boolean} [o.folded] directory folded into one scene by a group (R2)
  * @param {{id: string, before: string}} [o.drag] a scene being dragged and the scene it will land in front of
  * @returns {string}
@@ -218,6 +225,7 @@ export function tree(o = {}) {
   }
   const fieldKids = empty ? '' : SC.fields.map((f) => node({ label: f.title, icon: fieldIcon(f.id), sel: sel.kind === 'field-def' && sel.id === f.id })).join('');
   const fields = node({ label: 'Поля', icon: 'text-cursor-input', meta: String(empty ? 0 : SC.fields.length), open: sel.kind === 'field-def', kids: fieldKids });
+  const menus = o.menus ? node({ label: 'Меню', icon: 'square-menu', meta: '3', open: true, sel: sel.kind === 'menus', kids: o.menus }) : '';
   const checkKids = empty ? '' : SC.goal.checks.map((c) => node({ label: FT[c.field], icon: 'circle-check', meta: `${c.critical ? 'критичная · ' : ''}вес ${c.weight}`, sel: sel.kind === 'check' && sel.id === c.field })).join('');
   const goal = o.research ? '' : node({ label: 'Цель', icon: 'target', meta: `проверок ${empty ? 0 : SC.goal.checks.length}`, open: sel.kind === 'check', kids: checkKids });
   // «Вид информационной системы» (decision 48): the look inside the frame and the scenario's fonts, one node of the common part.
@@ -229,7 +237,7 @@ export function tree(o = {}) {
   const routesOpen = sel.kind === 'route' || sel.kind === 'routes';
   const routeKids = devs.length === 1 ? routeNodes : devs.map((d, i) => node({ label: d.title, icon: d.icon, meta: i === 0 ? '3' : '0', open: i === 0 && routesOpen, kids: i === 0 ? routeNodes : '' })).join('');
   const routes = (o.routes ?? !!o.focus) && !empty ? node({ label: 'Маршруты', icon: 'route', meta: String(ROUTES.length), open: routesOpen, sel: sel.kind === 'routes', kids: routeKids }) : '';
-  const root = node({ label: 'Регистрация входящего письма', icon: 'clipboard-list', open: true, sel: sel.kind === 'scenario', kids: `${fields}${goal}${look}${devices}${routes}${stageNodes}` });
+  const root = node({ label: 'Регистрация входящего письма', icon: 'clipboard-list', open: true, sel: sel.kind === 'scenario', kids: `${fields}${menus}${goal}${look}${devices}${routes}${stageNodes}` });
   return `<ul class="ou-tree ou-tree--guides ou-tree--compact" role="tree" aria-label="Структура сценария">${root}</ul>`;
 }
 
