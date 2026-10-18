@@ -3341,3 +3341,24 @@
 .tb-simed-sw__case > .ou-btn { margin-left: var(--ou-space-5); }
 .tb-simed-sw__empty { border-style: dashed; color: var(--ou-fg-muted); }
 .tb-simed-sw__fx.is-editing { background: var(--ou-bg-hover); border-radius: var(--ou-radius-s); }
+/* What can be clicked looks like it: a label has a chevron, a reaction line lights up with a pencil on hover, the word
+   between labels shows the swap icon, the ⑂ of a condition turns into a grip. `.is-hover` draws hover in the sketch. */
+.tb-simed-sw__chip { gap: var(--ou-space-1); cursor: pointer; }
+.tb-simed-sw__chip > svg { color: var(--ou-fg-muted); flex-shrink: 0; }
+.tb-simed-sw__chip:hover, .tb-simed-sw__chip.is-hover { border-color: var(--ou-accent-default); background: var(--ou-accent-soft); }
+.tb-simed-sw__op { display: inline-flex; align-items: center; gap: 2px; }
+.tb-simed-sw__op > svg { opacity: 0; color: var(--ou-fg-muted); }
+.tb-simed-sw__op:hover > svg, .tb-simed-sw__op.is-hover > svg { opacity: 1; }
+.tb-simed-sw__op.is-hover { background: var(--ou-bg-hover); }
+.tb-simed-sw__fx { cursor: pointer; border-radius: var(--ou-radius-s); padding-top: 2px; padding-bottom: 2px; padding-right: var(--ou-space-1); }
+.tb-simed-sw__fx:hover, .tb-simed-sw__fx.is-hover { background: var(--ou-bg-hover); }
+.tb-simed-sw__edit { visibility: hidden; }
+.tb-simed-sw__fx:hover .tb-simed-sw__edit, .tb-simed-sw__fx.is-hover .tb-simed-sw__edit, .tb-simed-sw__fx.is-editing .tb-simed-sw__edit { visibility: visible; }
+.tb-simed-sw__handle { display: inline-flex; cursor: grab; }
+.tb-simed-sw__grip { display: none; }
+.tb-simed-sw__when:hover .tb-simed-sw__handle > .tb-simed-rx__if:first-child, .tb-simed-sw__case.is-hover .tb-simed-sw__handle > .tb-simed-rx__if:first-child { display: none; }
+.tb-simed-sw__when:hover .tb-simed-sw__grip, .tb-simed-sw__case.is-hover .tb-simed-sw__grip { display: inline-flex; }
+.tb-simed-sw__case.is-hover > .tb-simed-sw__when { background: var(--ou-bg-hover); border-radius: var(--ou-radius-s); }
+.tb-simed-sw__cursor { position: absolute; right: var(--ou-space-4); bottom: -10px; color: var(--ou-fg-default); pointer-events: none; }
+.tb-simed-sw__term > .tb-simed-sw__cursor { right: auto; left: 60%; bottom: -12px; }
+.tb-simed-sw__fx.is-hover { position: relative; }
