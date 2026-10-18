@@ -3321,3 +3321,21 @@
 .tb-simed-rx > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tb-simed-rx__act { color: var(--ou-fg-muted); }
 .tb-simed-rx__if { display: inline-flex; vertical-align: -2px; margin-right: var(--ou-space-1); color: var(--ou-fg-muted); }
+
+/* Proposal (sim editor, 2026-10-18): an event's reaction read like a switch. A condition is a line of labels joined by
+   «и» / «или» (a click toggles the word), «не» before a label; its reactions are one line each «→ …». Conditions are
+   separated by a thin rule; «иначе» comes last. */
+.tb-simed-sw { display: flex; flex-direction: column; }
+.tb-simed-sw__case { display: flex; flex-direction: column; align-items: flex-start; gap: var(--ou-space-1); padding: var(--ou-space-3) 0; border-top: var(--wf-border-w) solid var(--ou-border-soft); }
+.tb-simed-sw__case:first-child { border-top: 0; padding-top: 0; }
+.tb-simed-sw__when { display: flex; align-items: flex-start; gap: var(--ou-space-2); width: 100%; }
+.tb-simed-sw__when > .tb-simed-rx__if { margin-top: var(--ou-space-1); }
+.tb-simed-sw__expr { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: var(--ou-space-1); }
+.tb-simed-sw__term { display: inline-flex; align-items: center; gap: var(--ou-space-1); }
+.tb-simed-sw__not { font: var(--ou-text-body-s); font-weight: 600; color: var(--ou-fg-default); }
+.tb-simed-sw__op { border: 0; background: none; padding: 0 var(--ou-space-1); font: var(--ou-text-body-s); color: var(--ou-accent-default); cursor: pointer; border-radius: var(--ou-radius-s); }
+.tb-simed-sw__op:hover { background: var(--ou-bg-hover); }
+.tb-simed-sw__op--add { color: var(--ou-fg-muted); }
+.tb-simed-sw__fx { display: flex; align-items: center; gap: var(--ou-space-2); width: 100%; padding-left: var(--ou-space-6); }
+.tb-simed-sw__fx > .ou-text { flex: 1; min-width: 0; }
+.tb-simed-sw__case > .ou-btn { margin-left: var(--ou-space-5); }
