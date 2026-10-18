@@ -3314,3 +3314,9 @@
 .tb-simed-dropline { position: relative; height: 2px; margin: -1px 0 -1px var(--ou-space-8); list-style: none; background: var(--ou-accent-default); }
 .tb-simed-dropline::before { content: ""; position: absolute; left: calc(-1 * var(--ou-space-2)); top: -3px; width: 8px; height: 8px; box-sizing: border-box; border: 2px solid var(--ou-accent-default); border-radius: 50%; background: var(--ou-bg-elevated); }
 .tb-simed-dragghost { position: absolute; left: var(--ou-space-6); top: var(--ou-space-2); z-index: 5; white-space: nowrap; display: flex; align-items: center; gap: var(--ou-space-2); padding: var(--ou-space-1) var(--ou-space-3); border-radius: var(--ou-radius-s); background: var(--ou-bg-elevated); box-shadow: var(--ou-shadow-md); pointer-events: none; opacity: .92; }
+
+/* Proposal (sim editor, 2026-10-18): a branch row of the «Реакции» tab is two lines — the condition, then «→» and
+   what happens; each line ends with an ellipsis on its own. */
+.tb-simed-rx { display: flex; flex-direction: column; min-width: 0; }
+.tb-simed-rx > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tb-simed-rx__act { color: var(--ou-fg-muted); }
