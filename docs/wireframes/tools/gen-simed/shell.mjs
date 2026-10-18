@@ -4,7 +4,7 @@
  * dock and the per-state layout wrapper. The chrome is the same in every state, so the window
  * structure does not change between editor steps R1-R4.
  */
-import { endOf, ROUTES, SC, V, S, MEDIA, SCENE_TITLE, ROLE, FT, FD, IMG, zt, ic, btn, ibtn, seg, sel, tag, txt, row, grow, sw, esc } from './lib.mjs';
+import { endOf, ROUTES, SC, V, S, MEDIA, SCENE_TITLE, ROLE, FT, FD, IMG, zt, ic, ibtn, seg, sel, tag, txt, row, grow, sw, esc } from './lib.mjs';
 
 /** Stages used from step R2 on (illustrative: the reference scenario has none). */
 export const STAGES = [
@@ -36,7 +36,8 @@ export function header(o = {}) {
   // autocopy against lost work and is not called saving.
   const saveText = { ok: [ic('cloud-check', 16), 'Сохранено · 14:05'], dirty: [ic('circle-dot', 16), 'Есть несохранённые изменения · участники видят версию от 14:05'], errors: [ic('circle-dot', 16), 'Есть несохранённые изменения, сохранить мешают ошибки · участники видят версию от 14:05'], offline: [ic('cloud-off', 16), 'Нет связи: сохранить нельзя, изменения в автокопии этого браузера'], draft: [ic('circle-dot', 16), 'Есть несохранённые изменения'], fresh: [ic('circle-dot', 16), 'Есть несохранённые изменения'] }[save];
   const saveHint = { ok: 'Изменений нет', dirty: 'Сохранить (Ctrl+S)', errors: 'Исправьте ошибки, чтобы сохранить', offline: 'Нет связи с сервером', draft: 'Сохранить (Ctrl+S)', fresh: 'Исправьте ошибки, чтобы сохранить' }[save];
-  const saveBtn = btn('Сохранить', { v: 'primary', s: 's', icon: 'save', dis: !(save === 'dirty' || save === 'draft') }).replace('<button ', `<button title="${saveHint}" `);
+  // «Сохранить» is the first button of the toolbar, an icon only (owner, 2026-10-19); the hint says why it is disabled.
+  const saveBtn = ibtn('save', 'Сохранить', { s: 'l', dis: !(save === 'dirty' || save === 'draft') }).replace('title="Сохранить"', `title="${saveHint}"`);
   const checks = `<span class="ou-stack ou-stack--row ou-stack--ai-center ou-stack--gap-1">${ibtn('bug', 'Проверки', { s: 'l', go: 'checks' }).replace('<button ', err ? '<button style="color:var(--ou-error-default)" ' : (warn ? '<button style="color:var(--ou-warning-default)" ' : '<button style="color:var(--ou-fg-subtle)" '))}${err ? tag(String(err), 'error') : ''}${warn ? tag(String(warn), 'warning') : ''}</span>`;
   const errBtn = `<button type="button" class="ou-btn ou-btn--ghost ou-btn--s" onclick="showState(null,'checks')"><span class="ou-btn__ico">${ic('circle-x', 14)}</span><span>${err ? `${err} ${err === 1 ? 'ошибка' : 'ошибки'}` : 'Ошибок нет'}</span></button>`;
   const warnBtn = `<button type="button" class="ou-btn ou-btn--ghost ou-btn--s" onclick="showState(null,'checks')"><span class="ou-btn__ico">${ic('triangle-alert', 14)}</span><span>${warn ? `${warn} предупр.` : 'Предупреждений нет'}</span></button>`;
@@ -53,11 +54,12 @@ export function header(o = {}) {
     ${row(`<h1 class="ou-text ou-text--heading-s">Регистрация входящего письма</h1>${txt(sub, 'body-s tone-muted truncate')}`)}
     <nav class="tb-simed-menubar" aria-label="Меню редактора">${menus}</nav>
   </div>
-  ${saveBtn}
   ${ibtn('x', 'Закрыть', { s: 'm', go: save === 'dirty' ? 'save-close' : undefined })}
 </header>
 <!--wf-status:${encodeURIComponent(status)}-->
 <div class="tb-simed-toolbar" role="toolbar" aria-label="Панель инструментов">
+  ${group(saveBtn)}
+  ${vsep}
   ${group(`${ibtn('undo-2', 'Отменить (Ctrl+Z)', { s: 'l', dis: empty })}${ibtn('redo-2', 'Повторить (Ctrl+Shift+Z)', { s: 'l', dis: true })}`)}
   ${vsep}
   ${group(`${ibtn('scissors', 'Вырезать (Ctrl+X)', { s: 'l', dis: empty })}${ibtn('copy', 'Копировать (Ctrl+C)', { s: 'l', dis: empty })}${ibtn('clipboard-paste', 'Вставить (Ctrl+V)', { s: 'l', dis: empty })}${ibtn('trash-2', 'Удалить (Delete)', { s: 'l', dis: empty })}`)}
