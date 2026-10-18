@@ -849,13 +849,13 @@ const msLayer = (o = {}) => {
   const node = (r, id, x, y, kind) => {
     const sel = o.sel === `${r.id}:${id}` ? ' is-selected' : '';
     // A trap of the route: the fail symbol in the route colour, its condition decoded beside it.
-    if (id.startsWith('fail:')) return `<span class="tb-simed-msfailnode${sel}" style="${box(x, y - 40, 64, 64)};--rc:${r.color}" role="img" aria-label="${r.title}: провал — ${id.slice(5)}" title="${r.title}: провал — ${id.slice(5)}">${ic('x', 16)}</span><span class="tb-simed-mscond" style="left:${((x + 72) / 1920) * 100}%;top:${((y - 40 + 12) / 1200) * 100}%;--rc:${r.color}">${id.slice(5)}</span>`;
-    if (id === 'in' || id === 'out') return `<span class="tb-simed-msnode${id === 'out' ? ' is-out' : ''}${kind === 'ms' ? ' is-ms' : ''}${sel}" style="${box(x, y - 40, 64, 64)};--rc:${r.color}" title="${r.title}: ${kind === 'ms' ? 'веха «вход на сцену»' : id === 'in' ? 'вход в сцену' : 'выход из сцены'}">${kind === 'ms' ? ic('flag', 14) : ''}</span>`;
-    return `<span class="tb-simed-msflag${sel}" style="${box(x, y - 40, 64, 64)};--rc:${r.color}" title="${r.title}: веха">${ic('flag', 14)}</span>`;
+    if (id.startsWith('fail:')) return `<span class="tb-simed-msfailnode${sel}" style="${box(x + 16, y - 24, 32, 32)};--rc:${r.color}" role="img" aria-label="${r.title}: провал — ${id.slice(5)}" title="${r.title}: провал — ${id.slice(5)}">${ic('x', 16)}</span><span class="tb-simed-mscond" style="left:${((x + 56) / 1920) * 100}%;top:${((y - 24) / 1200) * 100}%;--rc:${r.color}">${id.slice(5)}</span>`;
+    if (id === 'in' || id === 'out') return `<span class="tb-simed-msnode${id === 'out' ? ' is-out' : ''}${kind === 'ms' ? ' is-ms' : ''}${sel}" style="${box(x + 16, y - 24, 32, 32)};--rc:${r.color}" title="${r.title}: ${kind === 'ms' ? 'веха «вход на сцену»' : id === 'in' ? 'вход в сцену' : 'выход из сцены'}">${kind === 'ms' ? ic('flag', 14) : ''}</span>`;
+    return `<span class="tb-simed-msflag${sel}" style="${box(x + 16, y - 24, 32, 32)};--rc:${r.color}" title="${r.title}: веха">${ic('flag', 14)}</span>`;
   };
   const flagsHtml = on.map((r) => MS[r.id].map(([id, x, y, kind]) => node(r, id, x, y, kind)).join('')).join('');
   const ids = on.map((r) => `ms-${r.id}-${(msSeq += 1)}`);
-  const defs = on.map((r, i) => `<marker id="${ids[i]}" markerUnits="userSpaceOnUse" markerWidth="40" markerHeight="40" viewBox="0 0 10 10" refX="9" refY="5" orient="auto"><path d="M0,0 L10,5 L0,10 z" style="fill:${r.color}"/></marker>`).join('');
+  const defs = on.map((r, i) => `<marker id="${ids[i]}" markerUnits="userSpaceOnUse" markerWidth="24" markerHeight="24" viewBox="0 0 10 10" refX="9" refY="5" orient="auto"><path d="M0,0 L10,5 L0,10 z" style="fill:${r.color}"/></marker>`).join('');
   const failMarks = [];
   const arrows = on.map((r, i) => (LINKS[r.id] ?? []).map(([a, b, fail]) => {
     const [ax, ay] = at(r, a);
@@ -867,9 +867,9 @@ const msLayer = (o = {}) => {
     if (fail) { const [mx, my] = [(ax + bx) / 2, (ay + by) / 2]; failMarks.push(`<span class="tb-simed-msfail" style="${box(mx - 28, my - 28, 56, 56)}" role="img" aria-label="Если нарушен порядок — провал: Сохранил без темы" title="Если нарушен порядок — провал: Сохранил без темы">${ic('circle-x', 20)}</span>`); }
     const lbl = '';
     // A selected link looks like a selected link of the scene map: thicker, a glow, and a handle at each end to drag the
-    // end onto another milestone. Handles are small and stand just outside the milestone discs (radius 32 + ring).
-    const [x1, y1, x2, y2] = [ax + ux * 38, ay + uy * 38, bx - ux * 44, by - uy * 44];
-    const handles = sel ? `<circle class="tb-simed-mslink__end" cx="${ax + ux * 48}" cy="${ay + uy * 48}" r="10" style="stroke:${r.color}"/><circle class="tb-simed-mslink__end" cx="${bx - ux * 48}" cy="${by - uy * 48}" r="10" style="stroke:${r.color}"/>` : '';
+    // end onto another milestone. Handles are small and stand just outside the milestone discs (radius 16 + ring).
+    const [x1, y1, x2, y2] = [ax + ux * 22, ay + uy * 22, bx - ux * 26, by - uy * 26];
+    const handles = sel ? `<circle class="tb-simed-mslink__end" cx="${ax + ux * 28}" cy="${ay + uy * 28}" r="7" style="stroke:${r.color}"/><circle class="tb-simed-mslink__end" cx="${bx - ux * 28}" cy="${by - uy * 28}" r="7" style="stroke:${r.color}"/>` : '';
     return `<line class="tb-simed-mslink${sel ? ' is-selected' : ''}" x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" style="stroke:${r.color};--rc:${r.color}" marker-end="url(#${ids[i]})"/>${lbl}${handles}`;
   }).join('')).join('');
   // An arrow being pulled (o.drag = [from, to]): dashed, in the route colour, its head at the target milestone.
@@ -879,7 +879,7 @@ const msLayer = (o = {}) => {
     const [bx, by] = at(r, o.drag[1]);
     const len = Math.hypot(bx - ax, by - ay);
     const [ux, uy] = [(bx - ax) / len, (by - ay) / len];
-    return `<line class="tb-simed-mslink is-drag" x1="${ax + ux * 38}" y1="${ay + uy * 38}" x2="${bx - ux * 44}" y2="${by - uy * 44}" style="stroke:${r.color}" marker-end="url(#${ids[i]})"/>`;
+    return `<line class="tb-simed-mslink is-drag" x1="${ax + ux * 22}" y1="${ay + uy * 22}" x2="${bx - ux * 26}" y2="${by - uy * 26}" style="stroke:${r.color}" marker-end="url(#${ids[i]})"/>`;
   }).join('') : '';
   return `<svg class="tb-simed-overlay" viewBox="0 0 1920 1200" preserveAspectRatio="none" aria-hidden="true"><defs>${defs}</defs>${arrows}${drag}</svg>${flagsHtml}${failMarks.join('')}`;
 };
@@ -996,7 +996,7 @@ ${ff('Оценка', inp(NEW_ROUTE.rating, { label: 'Оценка', w: 'var(--wf
   }));
   // The second level with the route selected in the tree: a click on a zone or a field puts a flag of the route colour.
   const save = S.form.zones.find((z) => z.id === 'form-save');
-  const hover = `<div class="tb-simed-mshover" style="${box(save.x, save.y, save.w, save.h)};--rc:${NEW_ROUTE.color}" aria-hidden="true"></div><span class="tb-simed-msflag is-ghost" style="${box(440, 56, 64, 64)};--rc:${NEW_ROUTE.color}" title="Клик — веха «Сохранить»">${ic('flag', 14)}</span>`;
+  const hover = `<div class="tb-simed-mshover" style="${box(save.x, save.y, save.w, save.h)};--rc:${NEW_ROUTE.color}" aria-hidden="true"></div><span class="tb-simed-msflag is-ghost" style="${box(456, 72, 32, 32)};--rc:${NEW_ROUTE.color}" title="Клик — веха «Сохранить»">${ic('flag', 14)}</span>`;
   add('scene-ms-place', 'Р3', 'карта: поставить веху', state({
     id: 'scene-ms-place', head: r2head({ mode: 'map', sub: R4SUB }), left: left(tree({ sel: { kind: 'route', id: 'new' }, stages: true, focus: true })),
     center: sceneMsCenter(`${newLayer('place')}${hover}`),
@@ -1404,6 +1404,8 @@ const CARD = Object.fromEntries([...fs.readFileSync(path.join(ROOT, 'docs/specs/
   const noCard = STATES.filter((s) => !CARD[s.id]).map((s) => s.id);
   if (noCard.length) throw new Error(`no card in editor-screens.md: ${noCard}`);
 }
+/** Buttons of a section follow the card numbers, so the nav reads in the order of the file. */
+const byCard = (a, b) => CARD[a].split('.').map(Number)[1] - CARD[b].split('.').map(Number)[1];
 const START = 'scene';
 const startSec = SECTIONS.findIndex(([, ids]) => ids.includes(START));
 const nav = `<nav class="wf-nav" aria-label="Wireframe state switcher">
@@ -1414,7 +1416,7 @@ const nav = `<nav class="wf-nav" aria-label="Wireframe state switcher">
 <button type="button" onclick="toggleTheme(this)">Dark</button>
 <button type="button" onclick="toggleDensity(this)">Compact</button>
 <button type="button" onclick="toggleAnnots(this)">Аннотации</button></div>
-<div class="wf-nav__row wf-nav__states">${SECTIONS.map(([t, ids], i) => ids.map((id) => `<button type="button" data-sec="${i}" data-name="${CARD[id]} ${(LABEL[id] ?? byId[id].label).toLowerCase()} ${t.toLowerCase()}"${i === startSec ? '' : ' hidden'}${id === START ? ' class="active"' : ''} onclick="showState(this,'${id}')"><span class="wf-nav-found">${t} · </span><span class="wf-nav-num">${CARD[id]}</span>${LABEL[id] ?? byId[id].label}<span class="wf-nav-step">${byId[id].step}</span></button>`).join('')).join('')}<span class="wf-nav-empty" hidden>Ничего не найдено</span></div>
+<div class="wf-nav__row wf-nav__states">${SECTIONS.map(([t, ids], i) => [...ids].sort(byCard).map((id) => `<button type="button" data-sec="${i}" data-name="${CARD[id]} ${(LABEL[id] ?? byId[id].label).toLowerCase()} ${t.toLowerCase()}"${i === startSec ? '' : ' hidden'}${id === START ? ' class="active"' : ''} onclick="showState(this,'${id}')"><span class="wf-nav-found">${t} · </span><span class="wf-nav-num">${CARD[id]}</span>${LABEL[id] ?? byId[id].label}<span class="wf-nav-step">${byId[id].step}</span></button>`).join('')).join('')}<span class="wf-nav-empty" hidden>Ничего не найдено</span></div>
 </nav>`;
 const body = STATES.map((s) => s.html.replace('class="wf-state"', `class="wf-state${s.id === 'scene' ? ' active' : ''}"`)).join('\n');
 const sprite = `<svg class="wf-sprite" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">${[...USED].sort().map(iconSymbol).join('')}
@@ -1440,7 +1442,7 @@ const html = `<!doctype html>
   <link rel="stylesheet" href="/docs/wireframes/prd7-shared.css?v=4" />
   <script defer src="/docs/wireframes/prd7-shared.js?v=2"></script>
   <link rel="stylesheet" href="/docs/wireframes/ds/wf-utils.css?v=4" />
-  <link rel="stylesheet" href="/docs/wireframes/tb-components.css?v=89" />
+  <link rel="stylesheet" href="/docs/wireframes/tb-components.css?v=90" />
   <style>
     /* ─── Эскизный фрейм ─── */
     body { --wf-nav-offset: var(--wf-size-52); }

@@ -3508,7 +3508,7 @@
 .tb-simed-mslink__lbl { font-size: 28px; fill: var(--ou-error-default); }
 .tb-simed-layer .ou-check__lbl { white-space: nowrap; }
 /* Entry and exit of a scene as milestones of a route: hollow — entry, filled — exit, in the route colour. */
-.tb-simed-msnode { border-radius: 50%; border: 6px solid var(--rc); background: var(--ou-bg-elevated); box-shadow: 0 0 0 2px var(--ou-bg-elevated); z-index: 4; }
+.tb-simed-msnode { border-radius: 50%; border: 3px solid var(--rc); background: var(--ou-bg-elevated); box-shadow: 0 0 0 2px var(--ou-bg-elevated); z-index: 4; }
 .tb-simed-msnode.is-out { background: var(--rc); }
 .tb-simed-msnode.is-selected { box-shadow: 0 0 0 2px var(--ou-bg-elevated), 0 0 0 4px var(--rc); }
 /* Entry and exit of a scene stand outside the screenshot frame: the view keeps a margin for them on both sides. */
