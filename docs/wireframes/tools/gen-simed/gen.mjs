@@ -19,6 +19,7 @@ import { galleryTiles, galleryImagePanel, galleryPreview, imagesPane, uploadRepo
 import { scenarioPanel, fieldDefPanel, goalPanel, goalCheckPanel, operationPanel, stagePanel } from './inspector.mjs';
 import { deviceProps, devicesPanel, stageDevicePanel } from './devices.mjs';
 import { DEVICES } from './shell.mjs';
+import { ACCEPTED } from './acceptance.mjs';
 import { lookOverlay, pipetteOverlay, lookPanel } from './look.mjs';
 import { header, tree, left, dock, state, tools, caption, endTags, STAGES, zoomCtl, phead, node } from './shell.mjs';
 import {
@@ -1605,6 +1606,10 @@ const LABEL = {
   if (missing.length || unknown.length || twice.length) throw new Error(`nav: missing ${missing} unknown ${unknown} twice ${twice}`);
 }
 const byId = Object.fromEntries(STATES.map((s) => [s.id, s]));
+{
+  const unknown = Object.keys(ACCEPTED).filter((id) => !byId[id]);
+  if (unknown.length) throw new Error(`acceptance: unknown states ${unknown}`);
+}
 // Card numbers of editor-screens.md («### 7.3. Title (`id`)»): the nav shows them so a state leads to its description.
 // A state without a card stops the build — the numbers never drift from the file.
 const CARD = Object.fromEntries([...fs.readFileSync(path.join(ROOT, 'docs/specs/sim-scenario/editor-screens.md'), 'utf8')
@@ -1618,14 +1623,21 @@ const byCard = (a, b) => CARD[a].split('.').map(Number)[1] - CARD[b].split('.').
 const START = 'scene';
 const startSec = SECTIONS.findIndex(([, ids]) => ids.includes(START));
 const nav = `<nav class="wf-nav" aria-label="Wireframe state switcher">
-<div class="wf-nav__row">${SECTIONS.map(([t], i) => `<button type="button" class="wf-nav-sec${i === startSec ? ' active' : ''}" onclick="showSection(${i})">${t}</button>`).join('')}
+<div class="wf-nav__row">${SECTIONS.map(([t, ids], i) => `<button type="button" class="wf-nav-sec${i === startSec ? ' active' : ''}" title="Приняты ${ids.filter((id) => ACCEPTED[id]).length} из ${ids.length}" onclick="showSection(${i})">${t}<span class="wf-nav-cnt">${ids.filter((id) => ACCEPTED[id]).length}/${ids.length}</span></button>`).join('')}
 <span class="wf-nav__grow"></span><input class="wf-nav-search" type="search" placeholder="Найти состояние · Ctrl+K" aria-label="Найти состояние" oninput="searchStates(this.value)" />
+<span class="wf-nav-seg" role="group" aria-label="Показывать состояния"><button type="button" data-flt="review" onclick="setNavFilter('review')">На рецензии</button><button type="button" data-flt="accepted" onclick="setNavFilter('accepted')">Приняты</button><button type="button" data-flt="all" onclick="setNavFilter('all')">Все</button></span>
 <button type="button" onclick="showState(this,'docs')">Пояснения</button>
 <span class="wf-nav-sep"></span>
 <button type="button" onclick="toggleTheme(this)">Dark</button>
 <button type="button" onclick="toggleDensity(this)">Compact</button>
 <button type="button" onclick="toggleAnnots(this)">Аннотации</button></div>
-<div class="wf-nav__row wf-nav__states">${SECTIONS.map(([t, ids], i) => [...ids].sort(byCard).map((id) => `<button type="button" data-sec="${i}" data-name="${CARD[id]} ${(LABEL[id] ?? byId[id].label).toLowerCase()} ${t.toLowerCase()}"${i === startSec ? '' : ' hidden'}${id === START ? ' class="active"' : ''} onclick="showState(this,'${id}')"><span class="wf-nav-found">${t} · </span><span class="wf-nav-num">${CARD[id]}</span>${LABEL[id] ?? byId[id].label}<span class="wf-nav-step">${byId[id].step}</span></button>`).join('')).join('')}<span class="wf-nav-empty" hidden>Ничего не найдено</span></div>
+<div class="wf-nav__row wf-nav__states">${SECTIONS.map(([t, ids], i) => {
+  const btn = (id) => `<button type="button" data-sec="${i}"${ACCEPTED[id] ? ' data-acc="1"' : ''} data-name="${CARD[id]} ${(LABEL[id] ?? byId[id].label).toLowerCase()} ${t.toLowerCase()}"${i === startSec ? '' : ' hidden'}${id === START ? ' class="active"' : ''} onclick="showState(this,'${id}')"><span class="wf-nav-found">${t} · </span><span class="wf-nav-num">${CARD[id]}</span>${LABEL[id] ?? byId[id].label}${ACCEPTED[id] ? `<span class="wf-nav-ok" title="Принято ${ACCEPTED[id]}">${ic('circle-check', 14)}</span>` : ''}<span class="wf-nav-step">${byId[id].step}</span></button>`;
+  const review = [...ids].filter((id) => !ACCEPTED[id]).sort(byCard);
+  const done = [...ids].filter((id) => ACCEPTED[id]).sort(byCard);
+  const cap = (text) => `<span class="wf-nav-grp" data-sec="${i}" hidden>${text}</span>`;
+  return `${done.length ? cap('На рецензии') : ''}${review.map(btn).join('')}${done.length ? cap('Приняты') : ''}${done.map(btn).join('')}`;
+}).join('')}<span class="wf-nav-empty" hidden>Нет состояний: в этом разделе или в поиске таких нет</span></div>
 </nav>`;
 const body = STATES.map((s) => s.html.replace('class="wf-state"', `class="wf-state${s.id === 'scene' ? ' active' : ''}"`)).join('\n');
 const sprite = `<svg class="wf-sprite" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">${[...USED].sort().map(iconSymbol).join('')}
@@ -1750,6 +1762,14 @@ const html = `<!doctype html>
     .wf-nav button.active .wf-nav-found { color: inherit; }
     .wf-nav-search { width: var(--wf-size-240); padding: var(--ou-space-1) var(--ou-space-2); border: var(--wf-border-w) solid var(--ou-border-soft); border-radius: var(--ou-radius-s); background: var(--ou-bg-page); color: var(--ou-fg-default); font: var(--ou-text-body-s); }
     .wf-nav-empty { font: var(--ou-text-body-s); color: var(--ou-fg-muted); }
+    .wf-nav-cnt { margin-left: var(--ou-space-1); font: var(--ou-text-caption); font-weight: 400; color: var(--ou-fg-muted); font-variant-numeric: tabular-nums; }
+    .wf-nav button.wf-nav-sec.active .wf-nav-cnt { color: inherit; opacity: 0.8; }
+    .wf-nav-seg { display: inline-flex; gap: var(--ou-space-1); }
+    .wf-nav-grp { flex-basis: 100%; font: var(--ou-text-caption); font-weight: 600; color: var(--ou-fg-muted); text-transform: uppercase; letter-spacing: 0.04em; }
+    .wf-nav-grp[hidden] { display: none; }
+    .wf-nav button[data-acc]:not(.active) { color: var(--ou-fg-muted); }
+    .wf-nav-ok { display: inline-flex; margin-left: var(--ou-space-1); vertical-align: middle; color: var(--ou-success-default); }
+    .wf-nav button.active .wf-nav-ok { color: inherit; }
   </style>
 </head>
 <body class="ou ou--light ou--normal">
@@ -1772,34 +1792,45 @@ ${notes}
     });
   }());
   function navStates() { return document.querySelectorAll('.wf-nav__states button'); }
-  window.showSection = function showSection(i) {
+  // Which states the row shows: the active section, narrowed by the status filter; a search looks through everything.
+  var navFilter = 'review';
+  try { navFilter = localStorage.getItem('wf-nav-filter') || 'review'; } catch (err) { /* storage is blocked */ }
+  function refreshNav() {
+    var nav = document.querySelector('.wf-nav');
     var search = document.querySelector('.wf-nav-search');
-    if (search && search.value) { search.value = ''; searchStates(''); }
-    document.querySelectorAll('.wf-nav-sec').forEach(function (b, k) { b.classList.toggle('active', k === i); });
-    navStates().forEach(function (b) { b.hidden = b.getAttribute('data-sec') !== String(i); });
-    var nav = document.querySelector('.wf-nav');
-    if (nav) document.body.style.setProperty('--wf-nav-offset', nav.offsetHeight + 'px');
-  };
-  window.searchStates = function searchStates(q) {
-    var nav = document.querySelector('.wf-nav');
-    var words = q.trim().toLowerCase().split(/\\s+/).filter(Boolean);
+    var words = search.value.trim().toLowerCase().split(/\\s+/).filter(Boolean);
+    var cur = document.querySelector('.wf-nav-sec.active');
+    var idx = String(Array.prototype.indexOf.call(document.querySelectorAll('.wf-nav-sec'), cur));
     var shown = 0;
     nav.classList.toggle('is-searching', words.length > 0);
-    if (!words.length) {
-      var cur = document.querySelector('.wf-nav-sec.active');
-      var idx = Array.prototype.indexOf.call(document.querySelectorAll('.wf-nav-sec'), cur);
-      navStates().forEach(function (b) { b.hidden = b.getAttribute('data-sec') !== String(idx); });
-    } else {
-      navStates().forEach(function (b) {
+    navStates().forEach(function (b) {
+      var hit;
+      if (words.length) {
         var name = b.getAttribute('data-name');
-        var hit = words.every(function (w) { return name.indexOf(w) >= 0; });
-        b.hidden = !hit;
-        if (hit) shown += 1;
-      });
-    }
-    document.querySelector('.wf-nav-empty').hidden = !words.length || shown > 0;
+        hit = words.every(function (w) { return name.indexOf(w) >= 0; });
+      } else {
+        hit = b.getAttribute('data-sec') === idx && (navFilter === 'all' || (navFilter === 'accepted') === b.hasAttribute('data-acc'));
+      }
+      b.hidden = !hit;
+      if (hit) shown += 1;
+    });
+    document.querySelectorAll('.wf-nav-grp').forEach(function (g) { g.hidden = words.length > 0 || navFilter !== 'all' || g.getAttribute('data-sec') !== idx; });
+    document.querySelectorAll('.wf-nav-seg button').forEach(function (b) { b.classList.toggle('active', b.getAttribute('data-flt') === navFilter); });
+    document.querySelector('.wf-nav-empty').hidden = shown > 0;
     document.body.style.setProperty('--wf-nav-offset', nav.offsetHeight + 'px');
+  }
+  window.setNavFilter = function setNavFilter(value, keep) {
+    navFilter = value;
+    if (keep !== false) { try { localStorage.setItem('wf-nav-filter', value); } catch (err) { /* storage is blocked */ } }
+    refreshNav();
   };
+  window.showSection = function showSection(i) {
+    var search = document.querySelector('.wf-nav-search');
+    if (search && search.value) search.value = '';
+    document.querySelectorAll('.wf-nav-sec').forEach(function (b, k) { b.classList.toggle('active', k === i); });
+    refreshNav();
+  };
+  window.searchStates = function searchStates() { refreshNav(); };
   document.addEventListener('keydown', function (e) {
     var search = document.querySelector('.wf-nav-search');
     if ((e.ctrlKey || e.metaKey) && (e.key === 'k' || e.key === 'л')) { e.preventDefault(); search.focus(); search.select(); }
@@ -1817,6 +1848,7 @@ ${notes}
     });
     // Opened by address or found by search: the state's own section becomes the active one.
     var search = document.querySelector('.wf-nav-search');
+    if (own && own.hasAttribute('data-acc') && navFilter === 'review') navFilter = 'all';
     if (own && !(search && search.value)) showSection(Number(own.getAttribute('data-sec')));
     else if (own && btn) { var sec = Number(own.getAttribute('data-sec')); search.value = ''; searchStates(''); showSection(sec); }
     try { history.replaceState(null, '', '?state=' + id + location.hash); } catch (err) { /* file: or sandbox */ }
