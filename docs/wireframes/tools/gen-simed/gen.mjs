@@ -417,6 +417,19 @@ add('zone-element', 'Р2', 'зона: принадлежит элементу', 
   center: sceneCenter('list-delete', { selZone: 'delete-yes', faded: new Set(['delete-no']), extra: `<div class="tb-simed-group" style="${box(dlg.x - 4, dlg.y - 4, dlg.w + 8, dlg.h + 8)}"><span class="tb-simed-group__tag">${tag('Элемент: dialog', 'info')}</span></div>` }),
   right: zonePanel('list-delete', 'delete-yes', { r2: true, owner: 'dialog' }),
 }));
+// Deleting an element deletes the zones and field places bound to it (decision 77); the editor names them first, as the
+// scene deletion does (decision 65).
+add('element-delete', 'Р2', 'элемент: удалить с привязанными', state({
+  id: 'element-delete', head: header({ sub: 'Контрольный · Монитор WUXGA · 16 сцен · 3 этапа · 3 маршрута' }),
+  left: left(tree({ sel: { scene: 'list-delete', kind: 'el', id: 'dialog' }, stages: true, focus: true, owners: { 'delete-yes': 'dialog', 'delete-no': 'dialog' } })),
+  center: sceneCenter('list-delete', { selEl: 'dialog' }),
+  right: elementPanel('list-delete', 'dialog'),
+  overlay: dialog({
+    size: 'm', icon: 'trash-2', tone: 'warning', title: 'Удалить элемент «dialog»?',
+    desc: 'Вместе с элементом удалятся привязанные к нему 2 зоны: «Да» и «Нет». Мест полей у элемента нет. Действие отменяется Ctrl+Z.',
+    foot: `${btn('Отмена', { go: 'zone-element' })}${btn('Удалить', { v: 'destructive', icon: 'trash-2' })}`,
+  }),
+}));
 add('element-affects', 'Р1', 'элемент: что на него влияет', state({
   id: 'element-affects', left: left(tree({ sel: { scene: 'form', kind: 'el', id: 'save-error' } })),
   center: sceneCenter('form', { selEl: 'save-error', showHidden: true, fields: true }, { fields: true }),
@@ -1593,7 +1606,7 @@ const notes = `<div id="wf-docs" class="wf-state"><div class="wf-docs">
 const SECTIONS = [
   ['Начало', ['empty', 'empty-loaded']],
   ['Окно и дерево', ['panels-hidden', 'pane-collapsed', 'tree-add', 'tree-menu', 'tree-drag', 'menu-file', 'menu-edit', 'menu-view', 'menu-insert', 'insert-place-scene', 'insert-place-stage']],
-  ['Холст', ['scene', 'zone', 'polygon', 'element', 'element-affects', 'zone-element', 'polygon-edit', 'polygon-vertex-drag', 'polygon-vertex-min', 'polygon-vertex-menu']],
+  ['Холст', ['scene', 'zone', 'polygon', 'element', 'element-affects', 'zone-element', 'polygon-edit', 'polygon-vertex-drag', 'polygon-vertex-min', 'polygon-vertex-menu', 'element-delete']],
   ['Поля', ['field-def', 'field-def-choice', 'field-def-check', 'field', 'field-choice', 'field-check', 'field-list', 'field-pick']],
   ['Реакции', ['reactions-add', 'zone-cond', 'reactions-kinds', 'reactions-add-case', 'reactions-edit-fx', 'reactions', 'field-commit', 'reactions-choice', 'reactions-hover', 'end-finish', 'end', 'end-cond', 'reactions-op', 'reactions-op-new']],
   ['Клавиатура', ['key', 'focus-order', 'menu-bar', 'group', 'menu-pick', 'cost', 'menu-desc', 'menu-context']],
