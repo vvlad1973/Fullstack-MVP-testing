@@ -14,6 +14,19 @@ export const STAGES = [
 ];
 
 /**
+ * Russian plural of «ошибка» for a count: 1 ошибка, 2–4 ошибки, 5–20 ошибок.
+ * @param {number} n
+ * @returns {string}
+ */
+const errWord = (n) => {
+  const d = n % 10;
+  const dd = n % 100;
+  if (d === 1 && dd !== 11) return 'ошибка';
+  if (d >= 2 && d <= 4 && (dd < 12 || dd > 14)) return 'ошибки';
+  return 'ошибок';
+};
+
+/**
  * Top of the editor window: the menu bar, the toolbar and the status bar contents.
  * @param {object} o
  * @param {string} [o.sub] kind, device and scene count, shown at the right end of the status bar
@@ -39,7 +52,7 @@ export function header(o = {}) {
   // «Сохранить» is the first button of the toolbar, an icon only (owner, 2026-10-19); the hint says why it is disabled.
   const saveBtn = ibtn('save', 'Сохранить', { s: 'l', dis: !(save === 'dirty' || save === 'draft') }).replace('title="Сохранить"', `title="${saveHint}"`);
   const checks = `<span class="ou-stack ou-stack--row ou-stack--ai-center ou-stack--gap-1">${ibtn('bug', 'Проверки', { s: 'l', go: 'checks' }).replace('<button ', err ? '<button style="color:var(--ou-error-default)" ' : (warn ? '<button style="color:var(--ou-warning-default)" ' : '<button style="color:var(--ou-fg-subtle)" '))}${err ? tag(String(err), 'error') : ''}${warn ? tag(String(warn), 'warning') : ''}</span>`;
-  const errBtn = `<button type="button" class="ou-btn ou-btn--ghost ou-btn--s" onclick="showState(null,'checks')"><span class="ou-btn__ico">${ic('circle-x', 14)}</span><span>${err ? `${err} ${err === 1 ? 'ошибка' : 'ошибки'}` : 'Ошибок нет'}</span></button>`;
+  const errBtn = `<button type="button" class="ou-btn ou-btn--ghost ou-btn--s" onclick="showState(null,'checks')"><span class="ou-btn__ico">${ic('circle-x', 14)}</span><span>${err ? `${err} ${errWord(err)}` : 'Ошибок нет'}</span></button>`;
   const warnBtn = `<button type="button" class="ou-btn ou-btn--ghost ou-btn--s" onclick="showState(null,'checks')"><span class="ou-btn__ico">${ic('triangle-alert', 14)}</span><span>${warn ? `${warn} предупр.` : 'Предупреждений нет'}</span></button>`;
   // Counters appear only when there is something to count; a clean scenario leaves the status bar to the save state.
   const counters = `${err ? errBtn : ''}${warn ? warnBtn : ''}`;
@@ -183,6 +196,7 @@ function sceneKids(id, sel, o) {
  * @param {string} [o.menuPlaces] children of the expanded scene's «Меню» node: places of menus
  * @param {number} [o.menuPlacesCount] how many places the scene holds
  * @param {Record<string, string>} [o.owners] zone id → id of the element that holds it
+ * @param {string[]} [o.goalOps] operations the goal checks in this state on top of the example data (the error of `checks`)
  * @param {boolean} [o.folded] directory folded into one scene by a group (R2)
  * @param {{id: string, before: string}} [o.drag] a scene being dragged and the scene it will land in front of
  * @param {{kind: 'scene'|'stage', before: string}} [o.place] «Вставка» picks the place of a new scene or stage: the
@@ -245,12 +259,13 @@ export function tree(o = {}) {
   const fields = node({ label: 'Поля', icon: 'text-cursor-input', meta: String(empty ? 0 : SC.fields.length), open: sel.kind === 'field-def', kids: fieldKids, cls: noPlace });
   const menus = o.menus ? node({ label: 'Меню', icon: 'square-menu', meta: '3', open: true, sel: sel.kind === 'menus', kids: o.menus, cls: noPlace }) : '';
   // Operations (decision 86): common to every device, under the fields; the meta says whether the goal checks one.
-  const inGoal = (id) => SC.goal.checks.some((c) => c.operation === id);
+  const goalOps = o.goalOps ?? [];
+  const inGoal = (id) => goalOps.includes(id) || SC.goal.checks.some((c) => c.operation === id);
   const opKids = empty ? '' : OPERATIONS.map((x) => node({ label: x.title, icon: 'list-checks', meta: inGoal(x.id) ? 'в цели' : 'не задействована', sel: sel.kind === 'operation' && sel.id === x.id })).join('');
   const operations = o.research ? '' : node({ label: 'Операции', icon: 'list-checks', meta: String(empty ? 0 : OPERATIONS.length), open: sel.kind === 'operation', kids: opKids, cls: noPlace });
   // A goal check is a condition over fields and operations (decision 86): named after its field or operation.
   const checkKids = empty ? '' : SC.goal.checks.map((c) => node({ label: checkName(c), icon: 'circle-check', meta: `${c.critical ? 'критичная · ' : ''}вес ${c.weight}`, sel: sel.kind === 'check' && sel.id === checkKey(c) })).join('');
-  const goal = o.research ? '' : node({ label: 'Цель', icon: 'target', meta: `проверок ${empty ? 0 : SC.goal.checks.length}`, open: sel.kind === 'check' || sel.kind === 'goal', sel: sel.kind === 'goal', kids: checkKids, cls: noPlace });
+  const goal = o.research ? '' : node({ label: 'Цель', icon: 'target', meta: `проверок ${empty ? 0 : SC.goal.checks.length + goalOps.length}`, open: sel.kind === 'check' || sel.kind === 'goal', sel: sel.kind === 'goal', kids: checkKids, cls: noPlace });
   // «Вид информационной системы» (decision 48): the look inside the frame and the scenario's fonts, one node of the common part.
   const look = node({ label: 'Вид информационной системы', icon: 'palette', meta: empty ? '' : 'Golos Text', sel: sel.kind === 'look', go: sel.kind === 'look' || o.place ? undefined : 'look', cls: noPlace });
   const deviceKids = devs.map((d) => node({ label: d.title, icon: d.icon, meta: d.size, sel: sel.kind === 'device' && sel.id === d.id })).join('');
@@ -312,7 +327,7 @@ export function left(inner, tab = 'scenes', actions = true, o = {}) {
  */
 export function dock(o = {}) {
   const { open, err = 0, warn = 2, list = '', title = 'Проверки' } = o;
-  const sum = `${err ? tag(`${err} ${err === 1 ? 'ошибка' : 'ошибки'}`, 'error') : txt('Ошибок нет', 'body-s tone-muted')}${warn ? tag(`${warn} предупр.`, 'warning') : ''}`;
+  const sum = `${err ? tag(`${err} ${errWord(err)}`, 'error') : txt('Ошибок нет', 'body-s tone-muted')}${warn ? tag(`${warn} предупр.`, 'warning') : ''}`;
   void sum;
   const panel = open ? `<section class="tb-simed-problems" aria-label="${title}"><div class="tb-simed-splitter tb-simed-splitter--top" role="separator" aria-orientation="horizontal" aria-label="Высота панели" tabindex="0"></div>${row(`${txt(title, 'body-s w-semibold')}${grow}${ibtn('x', 'Закрыть панель', { go: 'scene' })}`)}<div class="wf-simed__docklist">${list}</div></section>` : '';
   return `<div class="wf-simed__dock">${panel}<footer class="tb-simed-statusbar" role="status" aria-label="Строка состояния"><!--wf-statusbar--></footer></div>`;

@@ -116,14 +116,19 @@ const kvRows = (rows) => `<div class="ou-lgrid ou-lgrid--gap-1" style="grid-temp
 /**
  * Operation (decision 86): common to every device; where each device marks it, and whether the goal checks it.
  * @param {string} id operation id
+ * @param {object} [o]
+ * @param {boolean} [o.inGoal] the goal checks the operation although no reaction marks it (the error of `checks`)
+ * @param {string} [o.errMsg] error message under «Где отмечается»
  * @returns {string}
  */
-export function operationPanel(id) {
-  const used = id === 'register';
-  const where = used
+export function operationPanel(id, o = {}) {
+  const marked = id === 'register';
+  const used = marked || !!o.inGoal;
+  const msg = o.errMsg ? `<div class="ou-formfield__msg ou-formfield__msg--error">${o.errMsg}</div>` : '';
+  const where = marked
     ? `<div class="tb-simed-routescene" onclick="showState(null,'reactions-op')" role="button" tabindex="0"><span class="tb-simed-routescene__ico">${ic('monitor', 14)}</span>${txt('Монитор WUXGA: «Карточка · подтверждение» › клик «ОК»', 'body-s')}${grow}${ic('chevron-right', 14)}</div>`
-    : txt('Ни одна реакция не отмечает операцию', 'body-s tone-muted');
-  const goal = used ? txt('«Зарегистрировать документ: выполнена» — критичная, вес 1', 'body-s') : txt('Не участвует', 'body-s tone-muted');
+    : `${txt('Ни одна реакция не отмечает операцию', 'body-s tone-muted')}${msg}`;
+  const goal = used ? txt(`«${OT[id]}: выполнена» — критичная, вес 1`, 'body-s') : txt('Не участвует', 'body-s tone-muted');
   return `${phead('Сценарий › Операции', OT[id])}
 ${two(ff('Название', inp(OT[id], { label: 'Название' })), ff('Идентификатор', inp(id, { label: 'Идентификатор' })))}
 ${ff('Где отмечается', `<div class="ou-stack ou-stack--gap-0">${where}</div>`, { desc: 'Отмечает реакция «Отметить операцию» в ветке события сцены' })}

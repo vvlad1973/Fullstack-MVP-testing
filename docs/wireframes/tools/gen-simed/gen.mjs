@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {
   ROOT, SC, V, S, MEDIA, ROUTES, SCENE_TITLE, FT, IMG, endsOf, checkKey, zt, USED, iconSymbol, ic, btn, ibtn, seg, tag, sel, inp, sw, row, col, grow,
-  txt, grid, kpi, canvas, box, HANDLES, ff, area,
+  txt, grid, kpi, canvas, box, HANDLES, ff, area, OT,
 } from './lib.mjs';
 import { mapView2 } from './map2.mjs';
 import {
@@ -150,18 +150,22 @@ const WARN_I = `<span role="img" aria-label="Предупреждение" title
  * @returns {string}
  */
 const problems = (rows) => grid(['', 'Что не так', 'Где'], rows, { cols: ['var(--wf-size-36)', '', ''] });
-const CHECKS = problems([
-  [ERR_I, 'У зоны «Сохранить» нет реакций', btn('Карточка документа › Сохранить', { v: 'ghost', s: 's' })],
-  [ERR_I, 'У ошибочного пути «Отмена» нет названия ошибки', btn('Карточка документа › Отмена', { v: 'ghost', s: 's' })],
+// Only checks of subsection 2.6 of the spec (owner, 2026-10-19). The goal checks «Отправить на согласование:
+// выполнена», but no reaction marks that operation (decision 86) — so no route can pass every goal check either.
+const ROUTE_GOAL_ERR = (r) => [ERR_I, `Маршрут «${r.title.replace(/«/g, '„').replace(/»/g, '“')}» не доходит до финала так, чтобы прошли все проверки цели`, btn(`Маршруты › ${r.title}`, { v: 'ghost', s: 's', go: 'routes' })];
+// The two warnings the example data gives by subsection 2.6: the default «2 предупр.» of the status bar.
+const WARN_ROWS = [
   [WARN_I, 'Шрифта «PT Sans» нет в базовом наборе Windows: он есть не у всех участников, поле напишет запасным шрифтом Arial', btn('Карточка документа › рег. номер', { v: 'ghost', s: 's', go: 'look-font-custom' })],
   [WARN_I, 'Шрифт «Golos Text — полужирный» нигде не используется', btn('Вид информационной системы › Шрифты', { v: 'ghost', s: 's', go: 'look-fonts' })],
-  [WARN_I, 'Размер exec-list.png не совпадает с описанием: 960 × 300 вместо 960 × 288', btn('Изображения › exec-list.png', { v: 'ghost', s: 's' })],
-  [WARN_I, 'Изображение old-list.png нигде не используется', btn('Изображения › old-list.png', { v: 'ghost', s: 's' })],
-]);
-const WARN_ROWS = [
-  [WARN_I, 'Размер exec-list.png не совпадает с описанием: 960 × 300 вместо 960 × 288', btn('Изображения › exec-list.png', { v: 'ghost', s: 's' })],
-  [WARN_I, 'Изображение old-list.png нигде не используется', btn('Изображения › old-list.png', { v: 'ghost', s: 's' })],
 ];
+const CHECKS_ROWS = [
+  [ERR_I, `Операция «${OT.approve}» из условий цели не отмечается ни одной реакцией на устройстве «Монитор WUXGA»: цель на нём не выполнить`, btn(`Операции › ${OT.approve}`, { v: 'ghost', s: 's' })],
+  ...ROUTES.map(ROUTE_GOAL_ERR),
+  ...WARN_ROWS,
+];
+const CHECKS = problems(CHECKS_ROWS);
+const CHECKS_ERR = CHECKS_ROWS.filter((r) => r[0] === ERR_I).length;
+const CHECKS_WARN = CHECKS_ROWS.length - CHECKS_ERR;
 const WARN_ONLY = problems(WARN_ROWS);
 
 /* ───────────────────────── States ───────────────────────── */
@@ -211,11 +215,12 @@ const add = (id, step, label, html) => STATES.push({ id, step, label, html: step
 // library, each of them also a scene (decision 39, the exception for a scenario without scenes).
 const IMAGES_EMPTY = `<ul class="ou-tree ou-tree--guides ou-tree--compact" role="tree" aria-label="Изображения">${node({ label: '<span class="ou-text ou-text--body-s ou-text--tone-muted">Изображений пока нет</span>' })}</ul>`;
 add('empty', 'Р1', 'новый', state({
-  id: 'empty', head: header({ sub: 'Контрольный · Монитор WUXGA · сцен нет', empty: true, noCanvas: true, warn: 0, err: 1, save: 'fresh' }),
+  // Checks per decision 97: errors — no scenes, no «Завершить прогон» reaction, no goal checks.
+  id: 'empty', head: header({ sub: 'Контрольный · Монитор WUXGA · сцен нет', empty: true, noCanvas: true, warn: 0, err: 3, save: 'fresh' }),
   left: left(tree({ sel: { kind: 'device', id: 'wuxga' }, only: [] }), 'scenes', true, { images: IMAGES_EMPTY, imagesCount: 0 }),
   center: `<!--wf-ctx:--><div class="ou-uploader" role="button" tabindex="0" aria-label="Загрузить изображения" onclick="showState(null,'empty-loaded')"><span class="ou-uploader__icon">${ic('upload', 24)}</span><span class="ou-uploader__title">Перетащите скриншоты системы</span><span class="ou-uploader__sub">PNG, JPEG или WebP · до 2 МБ и 3840 px по стороне · скриншоты лягут в галерею, и каждый станет сценой</span><span class="ou-uploader__cta" aria-hidden="true">Выбрать файлы</span></div>`,
   right: deviceProps({ empty: true }),
-  dock: dock({ err: 1, warn: 0 }),
+  dock: dock({ err: 3, warn: 0 }),
 }));
 // After the drop on the empty canvas (owner, 2026-10-18): scenes follow the file names in natural order, the first
 // one is the start scene and opens on the canvas; a scene and its image take the file name without the extension.
@@ -227,7 +232,9 @@ const loadedScenes = LOADED.map(([t, m], i) => node({ label: t, thumb: IMG(m), s
 const loadedTree = tree({ sel: {}, only: [] }).replace(node({ label: '<span class="ou-text ou-text--body-s ou-text--tone-muted">Сцен пока нет</span>' }), loadedScenes);
 const loadedImages = `<ul class="ou-tree ou-tree--guides ou-tree--compact" role="tree" aria-label="Изображения">${LOADED.map(([t, m]) => node({ label: t, thumb: IMG(m), meta: 'сцен 1' })).join('')}</ul>`;
 add('empty-loaded', 'Р1', 'новый: после загрузки', state({
-  id: 'empty-loaded', head: header({ sub: `Контрольный · Монитор WUXGA · ${LOADED.length} сцены`, warn: 0, err: 0, save: 'draft' }),
+  // Checks per decision 97: errors — no «Завершить прогон» reaction, no goal checks; warnings — scenes 02–04 are not
+  // reachable from the start. With errors the run and «Сохранить» are disabled.
+  id: 'empty-loaded', head: header({ sub: `Контрольный · Монитор WUXGA · ${LOADED.length} сцены`, warn: LOADED.length - 1, err: 2, save: 'fresh' }),
   left: left(loadedTree, 'scenes', true, { images: loadedImages, imagesCount: LOADED.length }),
   center: `${tools({})}${uploadReport({ uploads: [...LOADED.map(([t]) => ({ name: `${t}.png`, kb: '' })), LOADED_REFUSED], done: LOADED.length, scenes: LOADED.length })}<div class="wf-simed__view">${canvas('home', { elList: [{ id: 'bg', media: 'home', x: 0, y: 0 }], zoneList: [] })}</div>${row(`${txt(`${LOADED[0][0]} · <span class="ou-text ou-text--mono-s">scene-1</span> · 1920 × 1200 · зон 0 · полей 0 · сочетаний 0`, 'body-s tone-muted')}`)}`,
   right: `${phead('Монитор WUXGA › Сцена', LOADED[0][0])}
@@ -235,7 +242,7 @@ ${ff('Название', inp(LOADED[0][0], { label: 'Название' }))}
 ${ff('Идентификатор', inp('scene-1', { label: 'Идентификатор' }))}
 ${ff('Размер сцены', txt('1920 × 1200', 'body-s'), { desc: 'Размер задаёт устройство «Монитор WUXGA»; здесь он только показан' })}
 ${ff('Реакции', col(`${txt('Реакций нет', 'body-s')}${btn('Добавить реакцию', { v: 'ghost', s: 's', icon: 'plus', go: 'reactions-add' })}`, 1))}`,
-  dock: dock({ err: 0, warn: 0 }),
+  dock: dock({ err: 2, warn: LOADED.length - 1 }),
 }));
 
 const fileRow = (name, meta, pct, err) => `<div class="ou-file"><div class="ou-file__thumb ou-file__thumb--img">${pct === 100 ? `<img class="tb-simed-thumb" src="/docs/specs/sim-scenario/example/media/${name}" alt="" />` : 'IMG'}</div><div class="ou-file__main"><div class="ou-file__name">${name}</div><div class="ou-file__meta">${meta}</div>${err ? `<div class="ou-formfield__msg ou-formfield__msg--error">${err}</div>` : (pct < 100 ? `<span class="ou-progress ou-progress--s"><span class="ou-progress__track"><span class="ou-progress__fill" style="width:${pct}%"></span></span></span>` : '')}</div><div class="ou-file__actions">${ibtn(err ? 'x' : (pct < 100 ? 'x' : 'circle-check'), err ? 'Убрать' : (pct < 100 ? 'Отменить' : 'Загружено'))}</div></div>`;
@@ -521,9 +528,9 @@ add('look-pick', 'Р1', 'вид информационной системы: ц�
 // Fonts of the scenario after an upload: two faces loaded, two files refused; the semibold face is used nowhere yet —
 // the checks warn about it (state «checks»).
 add('look-fonts', 'Р1', 'вид информационной системы: шрифты', state({
-  id: 'look-fonts', head: header({ warn: 3 }), left: left(tree({ sel: { kind: 'look' } })),
+  id: 'look-fonts', head: header({ warn: WARN_ROWS.length }), left: left(tree({ sel: { kind: 'look' } })),
   center: LOOK_CENTER(), right: lookPanel({ open: 'fonts', rejected: true }),
-  dock: dock({ err: 0, warn: 3 }),
+  dock: dock({ err: 0, warn: WARN_ROWS.length }),
 }));
 add('device', 'Р1', 'устройство', state({
   id: 'device', left: left(tree({ sel: { kind: 'device', id: 'wuxga' } })),
@@ -640,11 +647,11 @@ add('tree-menu', 'Р1, Р2', 'меню строки дерева', state({
   overlay: `<div class="ou-menu ou-menu--sm" role="menu" aria-label="Действия со сценой" style="position:fixed;left:288px;top:calc(var(--wf-nav-offset) + 477px);z-index:50"><button type="button" class="ou-menu__item" role="menuitem"><span class="ou-menu__item-ico">${ic('plus', 16)}</span><span class="ou-menu__item-text"><span class="ou-menu__item-title">Добавить сцену</span></span><span class="ou-menu__item-meta"></span></button><button type="button" class="ou-menu__item" role="menuitem"><span class="ou-menu__item-ico">${ic('copy-plus', 16)}</span><span class="ou-menu__item-text"><span class="ou-menu__item-title">Дублировать</span></span><span class="ou-menu__item-meta">Ctrl+D</span></button><button type="button" class="ou-menu__item" role="menuitem"><span class="ou-menu__item-ico">${ic('scissors', 16)}</span><span class="ou-menu__item-text"><span class="ou-menu__item-title">Вырезать</span></span><span class="ou-menu__item-meta">Ctrl+X</span></button><button type="button" class="ou-menu__item" role="menuitem"><span class="ou-menu__item-ico">${ic('copy', 16)}</span><span class="ou-menu__item-text"><span class="ou-menu__item-title">Копировать</span></span><span class="ou-menu__item-meta">Ctrl+C</span></button><button type="button" class="ou-menu__item" role="menuitem"><span class="ou-menu__item-ico">${ic('clipboard-paste', 16)}</span><span class="ou-menu__item-text"><span class="ou-menu__item-title">Вставить</span></span><span class="ou-menu__item-meta">Ctrl+V</span></button><button type="button" class="ou-menu__item" role="menuitem"><span class="ou-menu__item-ico">${ic('pencil', 16)}</span><span class="ou-menu__item-text"><span class="ou-menu__item-title">Переименовать</span></span><span class="ou-menu__item-meta">F2</span></button><div class="ou-menu__divider"></div><button type="button" class="ou-menu__item" role="menuitem"><span class="ou-menu__item-ico">${ic('arrow-up', 16)}</span><span class="ou-menu__item-text"><span class="ou-menu__item-title">Переместить вверх</span></span><span class="ou-menu__item-meta">Alt+Shift+↑</span></button><button type="button" class="ou-menu__item" role="menuitem"><span class="ou-menu__item-ico">${ic('arrow-down', 16)}</span><span class="ou-menu__item-text"><span class="ou-menu__item-title">Переместить вниз</span></span><span class="ou-menu__item-meta">Alt+Shift+↓</span></button><button type="button" class="ou-menu__item" aria-haspopup="menu" role="menuitem"><span class="ou-menu__item-ico">${ic('layers', 16)}</span><span class="ou-menu__item-text"><span class="ou-menu__item-title">Переместить в этап</span></span><span class="ou-menu__chevron">${ic('chevron-right', 14)}</span></button><div class="ou-menu__divider"></div><button type="button" class="ou-menu__item" role="menuitem"><span class="ou-menu__item-ico">${ic('circle-play', 16)}</span><span class="ou-menu__item-text"><span class="ou-menu__item-title">Сделать стартовой</span></span></button><div class="ou-menu__divider"></div><button type="button" class="ou-menu__item ou-menu__item--danger" role="menuitem"><span class="ou-menu__item-ico">${ic('trash-2', 16)}</span><span class="ou-menu__item-text"><span class="ou-menu__item-title">Удалить</span></span><span class="ou-menu__item-meta">Delete</span></button></div>`,
 }));
 add('checks', 'Р1', 'проверки: ошибки', state({
-  id: 'checks', head: header({ err: 2, warn: 4 }),
-  left: left(tree({ sel: { scene: 'form', kind: 'zone', id: 'form-save' } })),
-  center: sceneCenter('form', { selZone: 'form-save', errZone: 'form-save', fields: true }, { fields: true }),
-  right: zonePanel('form', 'form-save', { over: { effects: [] }, errMsg: 'Зоне действия нужна хотя бы одна реакция' }),
-  dock: dock({ open: true, err: 2, warn: 4, list: CHECKS }),
+  id: 'checks', head: header({ err: CHECKS_ERR, warn: CHECKS_WARN }),
+  left: left(tree({ sel: { kind: 'operation', id: 'approve' }, goalOps: ['approve'] })),
+  center: sceneCenter('form-confirm'),
+  right: operationPanel('approve', { inGoal: true, errMsg: 'Проверка цели требует эту операцию, а её не отмечает ни одна реакция' }),
+  dock: dock({ open: true, err: CHECKS_ERR, warn: CHECKS_WARN, list: CHECKS }),
 }));
 
 add('checks-clean', 'Р1', 'проверки: проблем нет', state({
@@ -754,12 +761,21 @@ add('devices', 'Р2', 'устройства: список', state({
   // The menu is taller than the room above or below the row: it opens beside the «+», shifted up to fit the window.
   overlay: `<div style="position:fixed;left:286px;top:calc(var(--wf-nav-offset) + 288px);z-index:50">${devicesPanel({ menu: 'only' }).replace('top:calc(100% + var(--ou-space-1))', 'top:0')}</div>`,
 }));
+// A device without scenes, by subsection 2.6: no scenes in each stage, no «Завершить прогон», and the goal operation
+// is marked by no reaction on it (decision 86); the scenario-wide font warnings stay.
+const LAPTOP_ROWS = [
+  ...['Начало работы', 'Регистрация', 'Сохранение'].map((s) => [ERR_I, `У устройства «Ноутбук» нет сцен в этапе «${s}»`, btn(`${s} › Ноутбук`, { v: 'ghost', s: 's' })]),
+  [ERR_I, 'У устройства «Ноутбук» нет реакции «Завершить прогон»', btn('Устройства › Ноутбук', { v: 'ghost', s: 's' })],
+  [ERR_I, `Операция «${OT.register}» из условий цели не отмечается ни одной реакцией на устройстве «Ноутбук»: цель на нём не выполнить`, btn(`Операции › ${OT.register}`, { v: 'ghost', s: 's', go: 'operation-def' })],
+  ...WARN_ROWS,
+];
+const LAPTOP_ERR = LAPTOP_ROWS.filter((r) => r[0] === ERR_I).length;
 add('devices-two', 'Р2', 'два устройства', state({
-  id: 'devices-two', head: r2head({ sub: 'Контрольный · 2 устройства · 16 сцен · 3 этапа', err: 3, warn: 0, devices: DEVICES, noCanvas: true }),
+  id: 'devices-two', head: r2head({ sub: 'Контрольный · 2 устройства · 16 сцен · 3 этапа', err: LAPTOP_ERR, warn: WARN_ROWS.length, devices: DEVICES, noCanvas: true }),
   left: left(tree({ sel: { kind: 'stage-device', id: 'reg:laptop' }, stages: true, focus: true, devices: DEVICES })),
   center: `<!--wf-ctx:--><div class="ou-uploader" role="button" tabindex="0" aria-label="Загрузить скриншоты"><span class="ou-uploader__icon">${ic('upload', 24)}</span><span class="ou-uploader__title">Скриншоты этапа «Регистрация» для устройства «Ноутбук»</span><span class="ou-uploader__sub">1366 × 768 px · PNG, JPEG или WebP · до 2 МБ</span><span class="ou-uploader__cta" aria-hidden="true">Выбрать файлы</span></div>`,
   right: stageDevicePanel(),
-  dock: dock({ open: true, err: 3, warn: 0, list: problems(['Начало работы', 'Регистрация', 'Сохранение'].map((s) => [ERR_I, `У устройства «Ноутбук» нет сцен в этапе «${s}»`, btn(`${s} › Ноутбук`, { v: 'ghost', s: 's' })])) }),
+  dock: dock({ open: true, err: LAPTOP_ERR, warn: WARN_ROWS.length, list: problems(LAPTOP_ROWS) }),
 }));
 add('route-edit', 'Р2', 'маршрут: один на карте', state({
   id: 'route-edit', head: r2head({ mode: 'map' }), left: left(tree({ sel: { kind: 'route', id: 'file' }, stages: true, focus: true })),

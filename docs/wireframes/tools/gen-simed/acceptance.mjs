@@ -10,6 +10,5 @@
  * @type {Readonly<Record<string, string>>}
  */
 export const ACCEPTED = Object.freeze({
-  empty: '2026-10-18', // 2.1
   'panels-hidden': '2026-10-19', // 3.1
 });
