@@ -3188,6 +3188,13 @@
 .tb-simed-poly { fill: color-mix(in srgb, var(--ou-accent-default) 12%, transparent); stroke: var(--ou-accent-default); stroke-width: 4; }
 .tb-simed-poly--open { stroke: none; }
 .tb-simed-line--set { stroke: var(--ou-accent-default); }
+/* Editing a closed polygon (decision 79): a smaller translucent marker on the middle of a side adds a vertex; the
+   selected or dragged vertex is filled; a pin holds a DS tooltip at a vertex. */
+.tb-simed-handle--mid { width: calc(var(--ou-space-2) * .75); height: calc(var(--ou-space-2) * .75); border-radius: var(--ou-radius-pill); opacity: .6; }
+.tb-simed-handle.is-active { background: var(--ou-accent-default); }
+.tb-simed-handle[onclick] { cursor: pointer; }
+.tb-simed-pin { position: absolute; width: 0; height: 0; z-index: 4; }
+.tb-simed-pin > .tb-simed-handle { left: 0; top: 0; }
 .tb-simed-crop { border: calc(var(--wf-border-w) * 2) dashed var(--ou-accent-default); box-shadow: 0 0 0 100vmax color-mix(in srgb, var(--ou-fg-default) 45%, transparent); }
 .tb-simed-thumb { flex: none; width: var(--ou-space-7); aspect-ratio: 16 / 10; object-fit: cover; border-radius: var(--ou-radius-xs); border: var(--wf-border-w) solid var(--ou-border-soft); background: var(--ou-bg-surface-2); }
 
@@ -3497,6 +3504,9 @@
 /* Route layers (owner, 2026-10-18): a colour per route; hollow dot — entering a scene, filled — leaving it. */
 .tb-simed-routeline { fill: none; stroke-width: 3; }
 .tb-simed-routedot { stroke-width: 2; }
+.tb-simed-routeline.is-hl { stroke-width: 5; }
+.tb-simed-routeline.is-selected { stroke-width: 6; }
+.tb-simed-routeline.is-faded, .tb-simed-routedot.is-faded { opacity: .2; }
 .tb-simed-routemarks { position: absolute; z-index: 2; display: inline-flex; align-items: center; gap: 2px; padding: 0 var(--ou-space-1); height: var(--ou-space-5); border-radius: var(--ou-radius-pill); color: #fff; font: var(--ou-text-caption); }
 .tb-simed-layer { align-items: center; gap: var(--ou-space-2); }
 .tb-simed-layer__swatch { width: var(--ou-space-4); height: var(--ou-space-1); border-radius: var(--ou-radius-xs); flex: none; }

@@ -1,11 +1,11 @@
 /**
  * @module gen-simed/map2
  * @description The scene map laid out as a process diagram (owner remark 2026-10-17: «мешанина»): the main path is
- * one straight line left to right, loops of the document card sit above it, branches below; edges are orthogonal
- * and run in free channels between rows; detours
- * are hidden by default and a scene reached only by a detour says so on its card.
+ * one straight line left to right, loops of the document card sit above it, branches below. The map draws routes
+ * only (decision 81, 2026-10-19): a line between two cards is a transition of a declared route, there is no graph
+ * of every possible transition — the system cannot know it, and outside the routes the participant is free.
  */
-import { S, SCENE_TITLE, IMG, MEDIA, ic, txt, row, endOf, ROUTES } from './lib.mjs';
+import { S, SCENE_TITLE, IMG, MEDIA, ic, txt, endOf, ROUTES } from './lib.mjs';
 
 const COLW = 280;
 const ROWH = 248;
@@ -24,35 +24,22 @@ const POS = {
   home: [0, 1], list: [1, 1], form: [2, 1], 'form-confirm': [9, 1], done: [10, 1],
   outgoing: [0, 2], 'list-menu': [1, 2], 'list-delete': [3, 2], deleted: [4, 2],
 };
-/** Where a scene reached only by a detour comes from. */
-const VIA_DETOUR = { outgoing: 'Рабочий стол', 'list-delete': 'Входящие', 'form-dir-sel-0': 'Карточка · справочник', 'form-dir-sel-1': 'Карточка · справочник', 'form-dir-sel-3': 'Карточка · справочник', 'form-dir-sel-4': 'Карточка · справочник' };
 const x0 = (id) => X0 + POS[id][0] * COLW;
 const y0 = (id) => Y0 + POS[id][1] * ROWH;
 const L = (id, off = 0) => [x0(id), y0(id) + NH / 2 + off];
 const R = (id, off = 0) => [x0(id) + NW, y0(id) + NH / 2 + off];
 const T = (id, off = 0) => [x0(id) + NW / 2 + off, y0(id)];
 const B = (id, off = 0) => [x0(id) + NW / 2 + off, y0(id) + NH];
-/** Channel between row 0 and row 1, and between row 1 and row 2. */
-const CH01 = Y0 + NH + (ROWH - NH) / 2;
-const CH12 = Y0 + ROWH + NH + (ROWH - NH) / 2;
-
-/** Edges: key, role, label, from port and side, to port and side. */
-const EDGES = [
-  ['home>list', 'path', 'Входящие', R('home'), 'r', L('list'), 'l'],
-  ['outgoing>list', 'path', '', R('outgoing'), 'r', L('list', 28), 'l'],
-  ['list>form', 'path', '+ Создать', R('list'), 'r', L('form'), 'l'],
-  ['list>list-menu', 'alt', 'Файл', B('list', -24), 'b', T('list-menu', -24), 't'],
-  ['list-menu>form', 'alt', '', R('list-menu'), 'r', B('form', 0), 'b'],
-  ['form>list', 'detour', 'Отмена, если поля пусты', B('form', -40), 'b', B('list', 28), 'b'],
-  ['form>form-exec', 'path', '', T('form', -40), 't', B('form-exec', -40), 'b'],
-  ['form-exec>form', 'path', '', B('form-exec', -16), 'b', T('form', -16), 't'],
-  ['form>form-dir', 'path', '', T('form', 16), 't', L('form-dir'), 'l'],
-  ['form-dir>form-dir-sel-2', 'path', 'ООО «Ромашка»', B('form-dir', 30), 'b', B('form-dir-sel-2', -30), 'b'],
-  ['form-dir-sel-2>form', 'path', 'Выбрать', B('form-dir-sel-2', 30), 'b', T('form', 44), 't'],
-  ['form>form-confirm', 'path', '⌨ Ctrl+S', R('form'), 'r', L('form-confirm'), 'l'],
-  ['form-confirm>done', 'path', 'ОК', R('form-confirm'), 'r', L('done'), 'l'],
-  ['list-delete>deleted', 'trap', 'Да', R('list-delete'), 'r', L('deleted'), 'l'],
-];
+/**
+ * Ports of a transition between two cards: down when the cards share a column, otherwise right to left.
+ * @param {string} a
+ * @param {string} b
+ * @param {number} [off]
+ * @returns {{pa: number[], pb: number[], sa: string, sb: string}}
+ */
+const ports = (a, b, off = 0) => (POS[a][0] === POS[b][0]
+  ? { pa: B(a, off), pb: T(b, off), sa: 'b', sb: 't' }
+  : { pa: R(a, off), pb: L(b, off), sa: 'r', sb: 'l' });
 /** Unit direction out of a port side. */
 const DIR = { r: [1, 0], l: [-1, 0], t: [0, -1], b: [0, 1] };
 
@@ -72,9 +59,9 @@ function curve(a, sa, b, sb) {
   return { d: `M ${a[0]} ${a[1]} C ${c1[0]} ${c1[1]} ${c2[0]} ${c2[1]} ${b[0]} ${b[1]}`, mid, horiz: true };
 }
 let mapSeq = 0;
-/** The optimum. */
-const OPT = new Set(['home>list', 'list>form', 'form>form-dir', 'form-dir>form-dir-sel-2', 'form-dir-sel-2>form', 'form>form-exec', 'form-exec>form', 'form>form-confirm', 'form-confirm>done']);
-const OPT_NODES = new Set(['home', 'list', 'form', 'form-dir', 'form-dir-sel-2', 'form-exec', 'form-confirm', 'done']);
+/** The optimum is the cheapest declared route (decision 82): «Сохранение клавишами», C(r) = 10,5. */
+const OPT_ROUTE = ROUTES.find((r) => r.id === 'keys');
+const OPT_NODES = new Set(OPT_ROUTE.scenes);
 
 /**
  * End tags of a scene card.
@@ -94,26 +81,22 @@ function tags(id) {
 export function mapView2(o = {}) {
   // Marker ids are unique per map: a reference into a hidden state of the page draws no arrowhead.
   const uid = `m${++mapSeq}`;
+  // The map always draws route layers (decisions 81, 84): there is no other view of it any more.
+  o = { routes: true, ...o };
   const lanes = [[0, 2, 'Начало работы'], [2, 7, 'Регистрация'], [9, 2, 'Сохранение']]
     .map(([c, n, t]) => `<div class="tb-simed-lane" style="left:${X0 + c * COLW - 16}px;width:${n * COLW}px">${txt(t, 'caption w-semibold tone-muted')}</div>`).join('');
   const colors = { path: 'var(--ou-accent-default)', alt: 'var(--ou-accent-default)', trap: 'var(--ou-error-default)' };
   // A marker per route colour too: a route's own fail arrow ends in its colour.
   for (const r of ROUTES) colors[`route-${r.id}`] = r.color;
   const markers = Object.entries(colors).map(([r, c]) => `<marker id="tb-arr2-${uid}-${r}" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="14" markerHeight="14" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" style="fill:${c}"/></marker>`).join('');
-  // No «основной / дополнительный путь» any more: every transition of a route is drawn alike.
-  const es = EDGES.map(([k, role0, label, a, sa, b, sb]) => {
-    const role = role0 === 'alt' ? 'path' : role0;
-    const hl = o.opt && OPT.has(k);
-    const { d, mid, horiz } = curve(a, sa, b, sb);
-    const sel = o.selEdge === k;
-    const cls = `tb-simed-edge tb-simed-edge--${role}${hl ? ' is-hl' : ''}${(o.opt && !hl) || o.routes ? ' is-faded' : ''}${sel ? ' is-selected' : ''}`;
-    // A selected link: its ends can be dragged to another card (retarget), Delete removes the transition.
-    const ends = sel ? `<circle class="tb-simed-edge__end" cx="${a[0]}" cy="${a[1]}" r="7"/><circle class="tb-simed-edge__end" cx="${b[0]}" cy="${b[1]}" r="7"/>` : '';
-    const lbl = label && (!o.opt || hl)
-      ? `<text class="tb-simed-edge__lbl" x="${mid[0] + (horiz ? 0 : 6)}" y="${mid[1] + (horiz ? -6 : 4)}" text-anchor="${horiz ? 'middle' : 'start'}">${label}</text>` : '';
-    return `<path class="${cls}" d="${d}" marker-end="url(#tb-arr2-${uid}-${role})"/>${lbl}${ends}`;
-  }).join('')
-    + (o.link ? (() => { const { d } = curve(R(o.link.from), 'r', L(o.link.to), 'l'); return `<path class="tb-simed-edge tb-simed-edge--draft" d="${d}" marker-end="url(#tb-arr2-${uid}-path)"/>`; })() : '');
+  // Every line is a transition of a route (decision 81) and the route layers draw them; only a new arrow is extra.
+  const es = ''
+    // A new arrow being drawn: in the colour of its route once the route is known.
+    + (o.link ? (() => {
+      const r = ROUTES.find((x) => x.id === o.link.route);
+      const { d } = curve(R(o.link.from), 'r', L(o.link.to), 'l');
+      return `<path class="tb-simed-edge tb-simed-edge--draft"${r ? ` style="stroke:${r.color}"` : ''} d="${d}" marker-end="url(#tb-arr2-${uid}-${r ? `route-${r.id}` : 'path'})"/>`;
+    })() : '');
   // Stage of each scene, as the lanes show it (illustrative).
   const STAGE = (id) => ({ home: 1, outgoing: 1, list: 1, 'list-menu': 1, 'form-confirm': 3, done: 3 })[id] === 1 ? 'Начало работы' : ({ 'form-confirm': 3, done: 3 })[id] ? 'Сохранение' : 'Регистрация';
   // Milestones of the shown routes inside a scene: a line of the card text, a dot of the route colour and the count.
@@ -135,7 +118,7 @@ export function mapView2(o = {}) {
       : end === 'finish' ? `<span class="tb-simed-card__status" role="img" aria-label="Завершить прогон: исход по проверкам цели" title="Завершить прогон: исход по проверкам цели" style="color:var(--ou-fg-muted)">${ic('circle-stop', 20)}</span>`
       : id === 'home' ? `<span class="tb-simed-card__status" role="img" aria-label="Старт" title="Старт" style="color:var(--ou-accent-default)">${ic('circle-play', 20)}</span>` : '';
     const counts = [[(sc.zones ?? []).length, 'зон'], [(sc.fields ?? []).length, 'полей'], [(sc.keys ?? []).length, 'сочетаний']].filter(([n]) => n).map(([n, w]) => `${w} ${n}`).join(' · ');
-    const details = VIA_DETOUR[id] ? `↳ лишний шаг из «${VIA_DETOUR[id]}»` : (counts || 'нет зон');
+    const details = counts || 'нет зон';
     const start = '';
     const cls = `ou-card ou-card--outlined tb-simed-node tb-simed-card${faded ? ' is-faded' : ''}${o.sel === id || o.link?.from === id ? ' is-selected' : ''}${o.link?.to === id ? ' is-drop' : ''}`;
     const ports = o.link?.from === id || o.sel === id ? '<span class="tb-simed-port tb-simed-port--t"></span><span class="tb-simed-port tb-simed-port--r"></span><span class="tb-simed-port tb-simed-port--b"></span><span class="tb-simed-port tb-simed-port--l"></span>' : '';
@@ -161,13 +144,16 @@ export function mapView2(o = {}) {
   const on = o.routes ? ROUTES.filter((r) => !(o.routesOff ?? []).includes(r.id)) : [];
   const routeSvg = on.map((r, i) => {
     const off = (i - (on.length - 1) / 2) * 14;
+    // «Подсветить оптимум» (decision 84): the optimum route stands out, every other route fades.
+    const state = o.opt ? (r.id === OPT_ROUTE.id ? ' is-hl' : ' is-faded') : '';
     return r.scenes.slice(1).map((b, k) => {
       const a = r.scenes[k];
-      const below = POS[a][0] === POS[b][0];
-      const pa = below ? B(a, off) : R(a, off);
-      const pb = below ? T(b, off) : L(b, off);
-      const { d } = curve(pa, below ? 'b' : 'r', pb, below ? 't' : 'l');
-      return `<path class="tb-simed-routeline" style="stroke:${r.color}" d="${d}"/><circle class="tb-simed-routedot" cx="${pa[0]}" cy="${pa[1]}" r="6" style="fill:${r.color};stroke:${r.color}"/><circle class="tb-simed-routedot" cx="${pb[0]}" cy="${pb[1]}" r="6" style="fill:var(--ou-bg-elevated);stroke:${r.color}"/>`;
+      const { pa, pb, sa, sb } = ports(a, b, off);
+      const { d } = curve(pa, sa, pb, sb);
+      // A selected transition of a route: thicker, its ends can be dragged to another card.
+      const sel = o.selEdge?.route === r.id && o.selEdge.key === `${a}>${b}`;
+      const ends = sel ? `<circle class="tb-simed-edge__end" cx="${pa[0]}" cy="${pa[1]}" r="9" style="stroke:${r.color}"/><circle class="tb-simed-edge__end" cx="${pb[0]}" cy="${pb[1]}" r="9" style="stroke:${r.color}"/>` : '';
+      return `<path class="tb-simed-routeline${state}${sel ? ' is-selected' : ''}" style="stroke:${r.color}" d="${d}"/><circle class="tb-simed-routedot${state}" cx="${pa[0]}" cy="${pa[1]}" r="6" style="fill:${r.color};stroke:${r.color}"/><circle class="tb-simed-routedot${state}" cx="${pb[0]}" cy="${pb[1]}" r="6" style="fill:var(--ou-bg-elevated);stroke:${r.color}"/>${ends}`;
     }).join('');
   }).join('');
   // Milestones inside a scene: a counter per route on the card, in the route colour; double click opens the scene.
@@ -187,22 +173,24 @@ ${[['mouse-pointer-click', 'Сохранить и закрыть', 'мышь'], 
   const view = o.zoom100
     ? `<div class="tb-simed-mapscroll">${map}</div>`
     : `<svg class="wf-simed__mapfit tb-simed-mapfit--overlays" viewBox="-24 -24 ${MAP2_W + 48} ${MAP2_H + 48}" preserveAspectRatio="xMidYMid meet"><foreignObject style="overflow:visible" x="0" y="0" width="${MAP2_W}" height="${MAP2_H}">${map}</foreignObject></svg>`;
-  const legendItems = [['', 'переход маршрута'], ['detour', 'лишний шаг'], ['trap', 'ошибочный путь']]
-    .map(([k, l]) => `<span class="tb-simed-maplegend__item"><span class="tb-simed-legend${k ? ` tb-simed-legend--${k}` : ''}"></span>${l}</span>`).join('');
   // Legend (owner, 2026-10-18): lines, then marks; every row is a sample and a word, the same sample as on the map.
   const mark = (icon, color, label) => `<span class="tb-simed-maplegend__item"><span class="tb-simed-maplegend__ico" style="color:${color}">${ic(icon, 14)}</span>${label}</span>`;
   const failLeg = `<span class="tb-simed-maplegend__item"><span class="tb-simed-maplegend__sample"><span class="tb-simed-legend tb-simed-legend--trap tb-simed-legend--short"></span><span style="display:inline-flex;color:var(--ou-error-default)">${ic('circle-x', 14)}</span></span>провал по действию на сцене</span>`;
   // Legends explain what is drawn and nothing else — no switches, no ratings (owner, 2026-10-18).
   const line = (cls, label, style = '') => `<span class="tb-simed-maplegend__item"><span class="tb-simed-legend ${cls}"${style}></span>${label}</span>`;
-  const kbd = '<span class="tb-simed-maplegend__item"><span class="tb-simed-maplegend__ico">⌨</span>переход сочетанием клавиш</span>';
   const corner = `${mark('circle-play', 'var(--ou-accent-default)', 'старт')}${mark('circle-x', 'var(--ou-error-default)', 'провал при входе на сцену')}${mark('circle-stop', 'var(--ou-fg-muted)', 'конец, исход по проверкам цели')}`;
   const shownRoutes = ROUTES.filter((r) => !(o.routesOff ?? []).includes(r.id));
-  const routeLeg = `<div class="ou-card ou-card--outlined tb-simed-maplegend tb-simed-maplegend--cols" aria-label="Легенда">${shownRoutes.map((r) => line('', r.title, ` style="border-top-color:${r.color}"`)).join('')}${line('tb-simed-legend--faded', 'переходы вне показанных маршрутов')}<span class="tb-simed-maplegend__item"><span class="tb-simed-routedot-sample"></span>вход маршрута в сцену</span><span class="tb-simed-maplegend__item"><span class="tb-simed-routedot-sample is-filled"></span>выход маршрута из сцены</span>${failLeg.replace('провал по действию на сцене', 'провал по действию')}<span class="tb-simed-maplegend__item"><span class="tb-simed-maplegend__ico"><span class="tb-simed-card__mark"><span style="background:var(--ou-fg-muted)"></span></span></span>вехи: число вех маршрута в сцене</span>${kbd}${corner}</div>`;
-  const optLeg = o.opt ? line('tb-simed-legend--opt', 'оптимальный путь') + line('tb-simed-legend--faded', 'переходы вне оптимума') : '';
-  const legend = o.routes ? routeLeg : `<div class="ou-card ou-card--outlined tb-simed-maplegend tb-simed-maplegend--cols" aria-label="Легенда">${optLeg}${legendItems}${failLeg}${kbd}${corner}</div>`;
+  // The optimum is the cheapest declared route (decision 82); the other routes fade while it is highlighted.
+  const optLeg = o.opt ? line('tb-simed-legend--opt', `оптимум — маршрут «${OPT_ROUTE.title}»`, ` style="border-top-color:${OPT_ROUTE.color}"`) + line('tb-simed-legend--faded', 'другие маршруты') : '';
+  // Lines on the map are route transitions only (decision 81): no «лишний шаг», no «ошибочный путь».
+  const legend = `<div class="ou-card ou-card--outlined tb-simed-maplegend tb-simed-maplegend--cols" aria-label="Легенда">${optLeg}${shownRoutes.map((r) => line('', r.title, ` style="border-top-color:${r.color}"`)).join('')}<span class="tb-simed-maplegend__item"><span class="tb-simed-routedot-sample"></span>вход маршрута в сцену</span><span class="tb-simed-maplegend__item"><span class="tb-simed-routedot-sample is-filled"></span>выход маршрута из сцены</span>${failLeg.replace('провал по действию на сцене', 'провал по действию')}<span class="tb-simed-maplegend__item"><span class="tb-simed-maplegend__ico"><span class="tb-simed-card__mark"><span style="background:var(--ou-fg-muted)"></span>3</span></span>вехи: число вех маршрута в сцене</span>${corner}</div>`;
   // A menu is chrome, not part of the diagram: at a fitted scale it is drawn over the map at its own size.
   const item = (icon, title, meta = '') => `<button type="button" class="ou-menu__item" role="menuitem"><span class="ou-menu__item-ico">${ic(icon, 16)}</span><span class="ou-menu__item-text"><span class="ou-menu__item-title">${title}</span></span><span class="ou-menu__item-meta">${meta}</span></button>`;
-  const linkMenu = o.linkMenu ? `<div class="ou-menu ou-menu--sm" role="menu" aria-label="Действие для перехода" style="position:absolute;left:30%;top:36%;z-index:5"><div class="ou-menu__head"><div class="ou-menu__head-text"><div class="ou-menu__head-title">Действие для перехода</div><div class="ou-menu__head-meta">Входящие · меню «Файл» → Входящие · удалить?</div></div></div><div class="ou-menu__label">Создать</div>${item('square-dashed-mouse-pointer', 'Новая зона…')}${item('keyboard', 'Новое сочетание клавиш…')}<div class="ou-menu__divider" role="separator"></div><div class="ou-menu__label">Перенаправить сюда</div>${item('mouse-pointer-click', 'Создать входящий', '→ Карточка документа')}${item('mouse-pointer-click', 'Другие пункты', '→ Входящие')}${item('keyboard', 'Escape', '→ Входящие')}</div>` : '';
+  // A new arrow on the whole map (decision 81): first the route it belongs to; the map then switches to that route.
+  const routeMenu = o.linkRouteMenu ? `<div class="ou-menu ou-menu--sm" role="menu" aria-label="Для какого маршрута" style="position:absolute;left:30%;top:36%;z-index:5;min-width:var(--wf-size-280)"><div class="ou-menu__head"><div class="ou-menu__head-text"><div class="ou-menu__head-title">Для какого маршрута</div><div class="ou-menu__head-meta">Входящие · меню «Файл» → Входящие · удалить?</div></div></div>${ROUTES.map((r) => `<button type="button" class="ou-menu__item" role="menuitem"${r.id === 'file' ? ` onclick="showState(null,'map-link-action')"` : ''}><span class="tb-simed-layer__swatch" style="background:${r.color}"></span><span class="ou-menu__item-text"><span class="ou-menu__item-title">${r.title}</span></span></button>`).join('')}</div>` : '';
+  const linkRoute = ROUTES.find((r) => r.id === o.link?.route);
+  const linkMenu = o.linkMenu ? `<div class="ou-menu ou-menu--sm" role="menu" aria-label="Действие для перехода" style="position:absolute;left:30%;top:36%;z-index:5"><div class="ou-menu__head"><div class="ou-menu__head-text"><div class="ou-menu__head-title">Действие для перехода</div><div class="ou-menu__head-meta">Входящие · меню «Файл» → Входящие · удалить?${linkRoute ? ` · маршрут «${linkRoute.title}»` : ''}</div></div></div><div class="ou-menu__label">Создать</div>${item('square-dashed-mouse-pointer', 'Новая зона…')}${item('keyboard', 'Новое сочетание клавиш…')}<div class="ou-menu__divider" role="separator"></div><div class="ou-menu__label">Перенаправить сюда</div>${item('mouse-pointer-click', 'Создать входящий', '→ Карточка документа')}${item('mouse-pointer-click', 'Другие пункты', '→ Входящие')}${item('keyboard', 'Escape', '→ Входящие')}</div>` : '';
   const overMenu = !o.zoom100 && o.chooser ? chooser.replace(/style="position:absolute;left:[^"]*"/, 'style="position:absolute;left:46%;top:44%;z-index:5"') : '';
-  return `<div class="wf-simed__view wf-simed__view--map">${view}${overMenu}${linkMenu}${legend}${mini}</div>`;
+  return `<div class="wf-simed__view wf-simed__view--map">${view}${overMenu}${routeMenu}${linkMenu}${legend}${mini}</div>`;
 }
+

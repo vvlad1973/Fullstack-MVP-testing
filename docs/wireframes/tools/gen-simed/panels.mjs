@@ -132,7 +132,7 @@ export function scenePanel(id, o = {}) {
   // No «Конец прогона» on the scene (owner, 2026-10-18): a run ends by the reaction «Завершить прогон» or «Провал».
   return `${phead('Монитор WUXGA › Сцена', SCENE_TITLE[id])}
 ${ff('Название', inp(SCENE_TITLE[id], { label: 'Название' }))}
-${ff('Идентификатор', inp(id, { label: 'Идентификатор' }), { desc: 'Назначается при добавлении сцены, его можно изменить. Должен быть уникальным в сценарии: повтор система не принимает' })}
+${ff('Идентификатор', inp(id, { label: 'Идентификатор' }), { desc: 'Назначается при добавлении сцены, его можно изменить. Должен быть уникальным в сценарии: повтор система не принимает. При смене ссылки на сцену переписываются сами' })}
 ${ff('Размер сцены', txt('1920 × 1200', 'body-s'), { desc: 'Размер задаёт устройство «Монитор WUXGA»; здесь он только показан' })}
 ${ff('Положение в сценарии', col(`${row(`${txt('Этап', 'body-s tone-muted')}${grow}${txt(STAGES.find((st) => st.scenes.includes(id))?.title ?? 'вне этапов', 'body-s')}`)}
 ${sw('Стартовая', id === V.start, { dis: true })}
@@ -169,14 +169,17 @@ function inRoutes(zoneId) {
  * @param {string} [o.shapeIdx] shape index 0..2
  * @param {string} [o.errMsg] error message under effects
  * @param {string} [o.owner] id of the element that holds the zone (decision 58)
+ * @param {Array<number[]>} [o.points] polygon vertices; at three there are no «Убрать вершину» buttons (decision 79)
  * @returns {string}
  */
 export function zonePanel(sceneId, zoneId, o = {}) {
   const z = { ...(S[sceneId].zones ?? []).find((x) => x.id === zoneId), ...(o.over ?? {}) };
   const shapeIdx = o.shapeIdx ?? 0;
+  const minPts = (o.points ?? []).length === 3;
   const geom = shapeIdx === 2
     // Vertices as rows of shrinkable fields, not a table: a table of inputs does not fit the inspector and scrolls.
-    ? `<div class="ou-formfield"><span class="ou-formfield__lbl">Вершины</span><div class="ou-lgrid ou-lgrid--gap-1" style="grid-template-columns:auto minmax(0,1fr) minmax(0,1fr) auto;align-items:center">${(o.points ?? []).map((pt, i) => `${txt(String(i + 1), 'body-s tone-muted')}${inp(String(pt[0]), { affix: 'X', label: `X вершины ${i + 1}` })}${inp(String(pt[1]), { affix: 'Y', label: `Y вершины ${i + 1}` })}${ibtn('x', 'Убрать вершину')}`).join('')}</div></div>`
+    // At three vertices there is nothing to remove (owner, 2026-10-19): no «Убрать вершину» buttons at all.
+    ? `<div class="ou-formfield"><span class="ou-formfield__lbl">Вершины</span><div class="ou-lgrid ou-lgrid--gap-1" style="grid-template-columns:auto minmax(0,1fr) minmax(0,1fr)${minPts ? '' : ' auto'};align-items:center">${(o.points ?? []).map((pt, i) => `${txt(String(i + 1), 'body-s tone-muted')}${inp(String(pt[0]), { affix: 'X', label: `X вершины ${i + 1}` })}${inp(String(pt[1]), { affix: 'Y', label: `Y вершины ${i + 1}` })}${minPts ? '' : ibtn('x', 'Убрать вершину')}`).join('')}</div>${minPts ? '<div class="ou-formfield__desc">У зоны не может быть меньше трёх вершин</div>' : ''}</div>`
     : `${xywh([z.x, z.y, z.w, z.h])}${shapeIdx === 0 ? ff('Скругление углов', inp(String(z.radius ?? 0), { label: 'Скругление', w: 'var(--wf-size-120)' })) : ''}`;
   const basics = col(`
 ${ff('Название', inp(zt(zoneId), { label: 'Название' }))}

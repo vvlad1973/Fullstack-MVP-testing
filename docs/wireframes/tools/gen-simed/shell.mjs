@@ -143,12 +143,14 @@ function sceneKids(id, sel, o) {
       : ibtn(e.hidden ? 'eye-off' : 'eye', e.hidden ? 'Скрыто — показать' : 'Видно — скрыть', { s: 'xs' });
     // A zone held by an element lies under it in the tree and moves, shows and hides with it (decision 58).
     const owned = (sc.zones ?? []).filter((z) => o.owners?.[z.id] === e.id);
-    const kids = owned.map((z) => node({ label: zt(z.id), icon: 'mouse-pointer-click', meta: zoneMeta(z), trail: ibtn(z.hidden ? 'eye-off' : 'eye', z.hidden ? 'Скрыта — показать' : 'Видна — скрыть', { s: 'xs' }), sel: sel.kind === 'zone' && sel.id === z.id })).join('');
+    const kids = owned.map((z) => node({ label: zt(z.id), icon: 'mouse-pointer-click', meta: zoneMeta(z), trail: ibtn(z.hidden ? 'eye-off' : 'eye', z.hidden ? 'Скрыто — показать' : 'Видно — скрыть', { s: 'xs' }), sel: sel.kind === 'zone' && sel.id === z.id })).join('');
     return node({ label: e.id, mono: true, thumb: IMG(e.media), sel: sel.kind === 'el' && sel.id === e.id, trail, meta: owned.length ? `зон ${owned.length}` : '', kids: kids || undefined, open: !!kids });
   }).reverse().join('');
-  const zones = (sc.zones ?? []).filter((z) => !o.owners?.[z.id]).map((z) => node({ label: zt(z.id), icon: 'mouse-pointer-click', meta: o.research ? '' : zoneMeta(z), trail: ibtn(z.hidden ? 'eye-off' : 'eye', z.hidden ? 'Скрыта — показать' : 'Видна — скрыть', { s: 'xs' }), sel: sel.kind === 'zone' && sel.id === z.id })).join('')
+  const zones = (sc.zones ?? []).filter((z) => !o.owners?.[z.id]).map((z) => node({ label: zt(z.id), icon: 'mouse-pointer-click', meta: o.research ? '' : zoneMeta(z), trail: ibtn(z.hidden ? 'eye-off' : 'eye', z.hidden ? 'Скрыто — показать' : 'Видно — скрыть', { s: 'xs' }), sel: sel.kind === 'zone' && sel.id === z.id })).join('')
     // A zone being drawn is already a node of the tree, selected, as on the canvas.
-    + (sel.kind === 'zone' && sel.id === '__new' && sel.scene === id ? node({ label: `Зона ${(sc.zones ?? []).length + 1}`, icon: 'mouse-pointer-click', meta: 'рисуется', sel: true }) : '');
+    + (sel.kind === 'zone' && sel.id === '__new' && sel.scene === id ? node({ label: `Зона ${(sc.zones ?? []).length + 1}`, icon: 'mouse-pointer-click', meta: 'рисуется', sel: true }) : '')
+    // A polygon just closed (decision 79): an ordinary zone of the tree, selected, with its eye.
+    + (sel.kind === 'zone' && sel.id === '__poly' && sel.scene === id ? node({ label: `Зона ${(sc.zones ?? []).length + 1}`, icon: 'mouse-pointer-click', trail: ibtn('eye', 'Видно — скрыть', { s: 'xs' }), sel: true }) : '');
   // A field placement can be hidden at first and shown by an effect, as an element: the same eye.
   const fields = (sc.fields ?? []).map((p) => node({ label: FT[p.field], icon: fieldIcon(p.field), sel: sel.kind === 'field' && sel.id === p.field, trail: (p.editable ? '<span class="ou-tree__meta" role="img" title="Редактируется пользователем" aria-label="Редактируется пользователем">' + ic('user-pen', 14) + '</span>' : '') + ibtn(p.hidden ? 'eye-off' : 'eye', p.hidden ? 'Скрыто — показать' : 'Видно — скрыть', { s: 'xs' }) })).join('');
   const keys = (sc.keys ?? []).map((k) => node({ label: k.keys, icon: 'keyboard', meta: ROLE[k.role] ?? '', sel: sel.kind === 'key' && sel.id === k.id })).join('');
@@ -359,7 +361,12 @@ export function state(p) {
     : `<div class="wf-simed__body"><div class="tb-simed-splitter tb-simed-splitter--left" role="separator" aria-orientation="vertical" aria-label="Ширина левой панели" tabindex="0"></div><div class="tb-simed-splitter tb-simed-splitter--right" role="separator" aria-orientation="vertical" aria-label="Ширина панели свойств" tabindex="0"></div>${p.left ?? ''}<section class="wf-simed__center">${p.center}</section><aside class="wf-simed__right"><div class="ou-formgroup ou-formgroup--one" style="grid-template-columns:minmax(0,1fr)">${p.right ?? ''}</div></aside></div>`;
   const m = /<!--wf-ctx:([^>]*)-->/.exec(p.center ?? '');
   const mapCtx = `${ibtn('map', 'Миникарта', { s: 'l', active: p.minimap !== false })}<span class="ou-separator ou-separator--vertical" role="separator"></span>`;
-  const ctx = m ? decodeURIComponent(m[1]) : (p.map ? mapCtx : sceneTools());
+  // A state may add to its toolbar (the route layers on the second level of the map, decision 84).
+  const ex = /<!--wf-ctx-extra:([^>]*)-->/.exec(p.center ?? '');
+  // The second level of the map has no drawing tools: zones are drawn in the scene editor (decision 85).
+  const ms = /<!--wf-ctx-ms:([^>]*)-->/.exec(p.center ?? '');
+  const base = m ? decodeURIComponent(m[1]) : (p.map ? mapCtx : sceneTools());
+  const ctx = (ms ? base.replace(/^<div class="ou-iconbtn-group">[\s\S]*?<\/div>/, decodeURIComponent(ms[1])) : base) + (ex ? `${decodeURIComponent(ex[1])}<span class="ou-separator ou-separator--vertical" role="separator"></span>` : '');
   const vsepRe = /(<span class="ou-separator ou-separator--vertical" role="separator"><\/span>\s*){2,}/g;
   const rawHead = (p.head ?? header()).replace('<!--wf-ctx-->', ctx).replace(vsepRe, '<span class="ou-separator ou-separator--vertical" role="separator"></span>\n  ');
   const sm = /<!--wf-status:([^>]*)-->/.exec(rawHead);
