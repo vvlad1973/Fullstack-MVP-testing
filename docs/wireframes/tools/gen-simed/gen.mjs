@@ -387,14 +387,18 @@ add('reactions-add', 'Р1', 'реакции: добавить', state({
 }));
 
 const POLY = [[0, 264], [346, 264], [346, 324], [0, 324]];
+// Four vertices are set; the fifth is only the pointer: the dashed segment is not a vertex yet, the contour is open, so
+// there is no line from the last vertex to the first, and the fill takes in the pointer (owner, 2026-10-19).
 const POLY_DRAFT = [[365, 252], [1882, 252], [1882, 324], [700, 324]];
+const POLY_PTR = [520, 300];
+const POLY_NAME = `Зона ${S.list.zones.length + 1}`;
 add('polygon', 'Р1', 'многоугольник', state({
   id: 'polygon', left: left(tree({ sel: { scene: 'list', kind: 'zone', id: '__new' } })),
   center: sceneCenter('list', {
     faded: new Set(S.list.zones.map((z) => z.id)),
-    extra: `<svg class="tb-simed-overlay" viewBox="0 0 1920 1200" preserveAspectRatio="none" aria-hidden="true"><polygon class="tb-simed-poly" points="${POLY_DRAFT.map((p) => p.join(',')).join(' ')}"/><polyline class="tb-simed-line tb-simed-line--draft" points="700,324 520,300"/></svg>${POLY_DRAFT.map(([x, y]) => `<span class="tb-simed-handle" style="left:${x / 19.2}%;top:${y / 12}%"></span>`).join('')}<span class="tb-simed-handle" style="left:${520 / 19.2}%;top:${300 / 12}%"></span>`,
-  }, { tool: 3, status: 'Вершин 4' }),
-  right: zonePanel('list', 'list-table', { shapeIdx: 2, points: [...POLY_DRAFT, [520, 300]], over: { role: 'neutral', effects: [] } }).replace('Таблица', 'Новая зона'),
+    extra: `<svg class="tb-simed-overlay" viewBox="0 0 1920 1200" preserveAspectRatio="none" aria-hidden="true"><polygon class="tb-simed-poly tb-simed-poly--open" points="${[...POLY_DRAFT, POLY_PTR].map((p) => p.join(',')).join(' ')}"/><polyline class="tb-simed-line tb-simed-line--set" points="${POLY_DRAFT.map((p) => p.join(',')).join(' ')}"/><polyline class="tb-simed-line tb-simed-line--draft" points="${POLY_DRAFT[3].join(',')} ${POLY_PTR.join(',')}"/></svg>${POLY_DRAFT.map(([x, y]) => `<span class="tb-simed-handle" style="left:${x / 19.2}%;top:${y / 12}%"></span>`).join('')}`,
+  }, { tool: 3, status: 'Вершин 4 · чтобы замкнуть: двойной клик, Enter или клик по первой вершине · Esc — отменить' }),
+  right: zonePanel('list', 'list-table', { shapeIdx: 2, points: POLY_DRAFT, title: POLY_NAME, over: { effects: [] } }).replace('Таблица', POLY_NAME),
 }));
 void POLY;
 
@@ -412,7 +416,7 @@ add('element-affects', 'Р1', 'элемент: что на него влияет
   center: sceneCenter('form', { selEl: 'save-error', showHidden: true, fields: true }, { fields: true }),
   right: elementPanel('form', 'save-error', { over: SAVE_OVER }),
 }));
-add('element', 'Р1', 'элемент', state({
+add('element', 'Р1', 'элемент: прокрутка — шаг 10', state({
   id: 'element', left: left(tree({ sel: { scene: 'list-menu', kind: 'el', id: 'menu' } })),
   center: sceneCenter('list-menu', { selEl: 'menu', faded: new Set(S['list-menu'].zones.map((z) => z.id)) }),
   right: elementPanel('list-menu', 'menu'),
@@ -1457,7 +1461,7 @@ const html = `<!doctype html>
   <link rel="stylesheet" href="/docs/wireframes/prd7-shared.css?v=4" />
   <script defer src="/docs/wireframes/prd7-shared.js?v=2"></script>
   <link rel="stylesheet" href="/docs/wireframes/ds/wf-utils.css?v=4" />
-  <link rel="stylesheet" href="/docs/wireframes/tb-components.css?v=92" />
+  <link rel="stylesheet" href="/docs/wireframes/tb-components.css?v=93" />
   <style>
     /* ─── Эскизный фрейм ─── */
     body { --wf-nav-offset: var(--wf-size-52); }

@@ -7,7 +7,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import {
-  ROOT, S, MEDIA, ROUTES as MAP_ROUTES, SCENE_TITLE, FT, FD, IMG, zt, ic, btn, ibtn, seg, tag, sel, inp, area, ff, sw, swBare, xywh,
+  ROOT, S, V, endOf, MEDIA, ROUTES as MAP_ROUTES, SCENE_TITLE, FT, FD, IMG, zt, ic, btn, ibtn, seg, tag, sel, inp, area, ff, sw, swBare, xywh,
   row, col, grow, txt, acc, accItem, grid, kpi, card, esc,
 } from './lib.mjs';
 import { phead, STAGES, node } from './shell.mjs';
@@ -127,12 +127,35 @@ function condition(when, o = {}) {
  */
 export function scenePanel(id, o = {}) {
   const sc = S[id];
+  const end = endOf(id);
+  const traps = MAP_ROUTES.some((r) => (r.fails ?? []).some((f) => f.scene === id));
   // No «Конец прогона» on the scene (owner, 2026-10-18): a run ends by the reaction «Завершить прогон» or «Провал».
   return `${phead('Монитор WUXGA › Сцена', SCENE_TITLE[id])}
 ${ff('Название', inp(SCENE_TITLE[id], { label: 'Название' }))}
-${ff('Идентификатор', inp(id, { label: 'Идентификатор' }))}
-${ff('Размер сцены', sel('Как у устройства · 1920 × 1200', ['Как у устройства · 1920 × 1200', 'Свой размер'], { label: 'Размер' }))}
+${ff('Идентификатор', inp(id, { label: 'Идентификатор' }), { desc: 'Назначается при добавлении сцены, его можно изменить. Должен быть уникальным в сценарии: повтор система не принимает' })}
+${ff('Размер сцены', txt('1920 × 1200', 'body-s'), { desc: 'Размер задаёт устройство «Монитор WUXGA»; здесь он только показан' })}
+${ff('Положение в сценарии', col(`${row(`${txt('Этап', 'body-s tone-muted')}${grow}${txt(STAGES.find((st) => st.scenes.includes(id))?.title ?? 'вне этапов', 'body-s')}`)}
+${sw('Стартовая', id === V.start, { dis: true })}
+${sw('Провал при входе', end === 'fail', { dis: true })}
+${sw('Финальная', end === 'finish', { dis: true })}
+${sw('Есть условия провала (ловушки)', traps, { dis: true })}`, 2), { desc: 'Только чтение: стартовую сцену задаёт дерево, вход на сцену — её реакции, ловушки — маршруты' })}
 ${ff('Реакции', reactionsLink(id, `scene:${id}`, o.over))}`;
+}
+
+/** Milestones that stand on a zone: zone id to [route id, milestone number] (illustrative; the other zones are in no route). */
+const ZONE_ROUTES = { 'list-create': [['create', 1]], 'list-file': [['file', 1]], 'menu-create': [['file', 2]], 'form-ctrl-s': [['keys', 1]] };
+
+/**
+ * «Входит в маршруты» of a zone: the routes with the milestone number, a link to the routes, or the plain statement that
+ * the zone is in none.
+ * @param {string} zoneId
+ * @returns {string}
+ */
+function inRoutes(zoneId) {
+  const list = ZONE_ROUTES[zoneId] ?? [];
+  if (!list.length) return txt('Не входит ни в один маршрут: для оптимума это лишний шаг', 'body-s');
+  const names = list.map(([id, n]) => `${txt(`${MAP_ROUTES.find((r) => r.id === id).title} · веха ${n}`, 'body-s')}`).join('');
+  return col(`${col(names, 1)}${btn('К маршрутам', { v: 'ghost', s: 's', icon: 'route', go: 'routes' })}`, 1);
 }
 
 /**
@@ -150,8 +173,6 @@ ${ff('Реакции', reactionsLink(id, `scene:${id}`, o.over))}`;
  */
 export function zonePanel(sceneId, zoneId, o = {}) {
   const z = { ...(S[sceneId].zones ?? []).find((x) => x.id === zoneId), ...(o.over ?? {}) };
-  const roleOpts = o.research ? ['Без роли', ...ROLES] : ROLES;
-  const roleVal = o.research ? (z.role === 'neutral' ? 'Нейтральная' : 'Без роли') : ROLE_FULL[z.role];
   const shapeIdx = o.shapeIdx ?? 0;
   const geom = shapeIdx === 2
     // Vertices as rows of shrinkable fields, not a table: a table of inputs does not fit the inspector and scrolls.
@@ -159,20 +180,19 @@ export function zonePanel(sceneId, zoneId, o = {}) {
     : `${xywh([z.x, z.y, z.w, z.h])}${shapeIdx === 0 ? ff('Скругление углов', inp(String(z.radius ?? 0), { label: 'Скругление', w: 'var(--wf-size-120)' })) : ''}`;
   const basics = col(`
 ${ff('Название', inp(zt(zoneId), { label: 'Название' }))}
-${o.owner ? ff('Принадлежит элементу', sel(o.owner, ['Сцене', ...S[sceneId].elements.slice(1).map((e) => e.id)], { label: 'Принадлежит элементу' }), { desc: `Зона двигается, показывается и скрывается вместе с элементом «${o.owner}»; её место отсчитывается от элемента` }) : ''}
+${ff('Принадлежит элементу', sel(o.owner ?? 'Сцене', ['Сцене', ...S[sceneId].elements.slice(1).map((e) => e.id)], { label: 'Принадлежит элементу' }), o.owner ? { desc: `Зона двигается, показывается и скрывается вместе с элементом «${o.owner}»; её место отсчитывается от элемента. Если элемент удалить, зона удалится с ним` } : { desc: 'Зона на сцене сама. Привяжите к элементу — окну или диалогу, — чтобы она двигалась и скрывалась вместе с ним' })}
 ${ff('Форма', seg([{ icon: 'square', aria: 'Прямоугольник' }, { icon: 'circle', aria: 'Эллипс' }, { icon: 'pentagon', aria: 'Многоугольник' }], shapeIdx, { label: 'Форма', iconOnly: true }))}
 ${geom}
-${ff('Роль', sel(roleVal, roleOpts, { label: 'Роль' }))}
-${roleVal === 'По маршрутам' ? txt(z.role === 'detour' ? 'Не входит ни в один маршрут — лишний шаг' : `Входит в маршрут${z.id === 'list-file' ? ' «Меню „Файл“»' : 'ы'}`, 'caption tone-muted') : ''}
-${z.role === 'trap' ? ff('Название ошибки', inp(z.error ?? '', { label: 'Название ошибки', err: o.trapErr }), o.trapErr ? { msg: 'Ошибочному пути нужно название ошибки' } : {}) : ''}
-${ff('Действие', sel(ACT[z.action ?? 'click'], ACTIONS, { label: 'Действие' }))}`, 4);
+${ff('Входит в маршруты', inRoutes(z.id))}
+${ff('Действие', sel(ACT[z.action ?? 'click'], ACTIONS, { label: 'Действие' }))}
+${sw('Скрыто', !!z.hidden, { desc: 'Скрытая зона не видна участнику и не ловит клики; показать её может реакция' })}`, 4);
   // Condition, effects and «Иначе» are edited in the «Реакции» tab; here only the links to them (decision 28).
   const reactions = reactionsLink(sceneId, zoneId, o.over ? { [zoneId]: o.over } : {}, o.errMsg);
   const hint = area(z.hint ?? '', { label: 'Подсказка' });
   const cost = col(`
 ${ff('Стоимость клика', inp(o.cost ?? '', { label: 'Стоимость', ph: '1 — по умолчанию', w: 'var(--wf-size-160)' }))}
 ${ff('Вид в фокусе', row(`${txt(o.focusLook ?? 'как у меню', 'body-s')}${grow}${btn('Своё изображение', { v: 'ghost', s: 's', icon: 'image' })}`))}`, 4);
-  return `${phead(`${SCENE_TITLE[sceneId]} › Зона`, zt(zoneId))}
+  return `${phead(`${SCENE_TITLE[sceneId]} › Зона`, o.title ?? zt(zoneId))}
 ${acc(`${accItem('Основное', basics)}${accItem('Реакции', reactions, { open: true })}${accItem('Подсказка', hint, { open: !!z.hint && !o.costOpen })}${o.r2 ? `${accItem('Стоимость и клавиатура', cost, { open: !!o.costOpen })}` : ''}`)}`;
 }
 
@@ -186,12 +206,13 @@ export function elementPanel(sceneId, elId, o = {}) {
   const e = S[sceneId].elements.find((x) => x.id === elId);
   const m = MEDIA[e.media];
   return `${phead(`${SCENE_TITLE[sceneId]} › Элемент`, elId)}
-${ff('Изображение', `<div class="ou-file"><div class="ou-file__thumb ou-file__thumb--img"><img class="tb-simed-thumb" src="${IMG(e.media)}" alt="" /></div><div class="ou-file__main"><div class="ou-file__name">${m.file.replace('media/', '')}</div><div class="ou-file__meta">${m.w} × ${m.h}</div></div></div>${row(`${btn('Заменить', { v: 'secondary', s: 's', icon: 'replace', go: 'replace-menu' })}${btn('Вырезать фрагмент', { v: 'ghost', s: 's', icon: 'crop', go: 'fragment-menu' })}`, 'ou-stack--wrap')}`)}
+${ff('Изображение', `<div class="ou-file"><div class="ou-file__thumb ou-file__thumb--img"><img class="tb-simed-thumb" src="${IMG(e.media)}" alt="" /></div><div class="ou-file__main"><div class="ou-file__name">${m.file.replace('media/', '').replace(/\.[^.]+$/, '')}</div><div class="ou-file__meta">${m.w} × ${m.h}</div></div></div>${row(`${btn('Заменить', { v: 'secondary', s: 's', icon: 'replace', go: 'replace-menu' })}${btn('Вырезать фрагмент', { v: 'ghost', s: 's', icon: 'crop', go: 'fragment-menu' })}`, 'ou-stack--wrap')}`)}
 ${o.after ?? ''}
 ${ff('Место и размер', xywh([e.x, e.y, e.w ?? m.w, e.h ?? m.h]))}
 ${sw('Прокручивается внутри рамки', !!e.scroll)}
+${sw('Скрыто', !!e.hidden, { desc: 'Скрытый элемент не виден участнику, пока его не покажет реакция' })}
 <h3 class="ou-text ou-text--heading-s">Что на него влияет</h3>
-${affectsSection(sceneId, elId, !!e.hidden, o.over)}`;
+${affectsSection(sceneId, elId, !!e.hidden, o.over, { noSwitch: true })}`;
 }
 
 /**
@@ -555,7 +576,7 @@ export function reactionsOf(sceneId, over = {}) {
     r.branches.forEach((b, i) => {
       for (const e of b.effects) rows.push({ event: r.title, source: src, branch: r.branches.length > 1 ? `ветка ${i + 1}` : '', effect: e });
     });
-    for (const e of r.otherwise ?? []) rows.push({ event: r.title, source: src, branch: 'иначе', effect: e });
+    for (const e of r.otherwise ?? []) rows.push({ event: r.title, source: src, branch: 'ветка «Иначе»', effect: e });
   }
   return rows;
 }
@@ -594,7 +615,7 @@ export const delayText = (e) => (e.delayMs ? `${String(e.delayMs / 1000).replace
  * @param {Record<string, object>} [over]
  * @returns {string}
  */
-export function affectsSection(sceneId, target, hidden, over = {}) {
+export function affectsSection(sceneId, target, hidden, over = {}, o = {}) {
   const rows = reactionsOf(sceneId, over);
   const link = (r) => `${r.event}${r.branch ? `, ${r.branch}` : ''}`;
   const pick = (k) => rows.filter((r) => r.effect[k] === target);
@@ -612,7 +633,7 @@ export function affectsSection(sceneId, target, hidden, over = {}) {
   // A list, not a table: the inspector is narrow and must not scroll sideways.
   const item = ([what, src]) => `<div class="ou-stack ou-stack--row ou-stack--ai-center ou-stack--gap-2"><div class="ou-stack ou-stack--gap-0" style="flex:1;min-width:0">${txt(what, 'body-s w-semibold')}${txt(src, 'body-s')}</div>${ibtn('arrow-right', 'Перейти к источнику', { s: 'xs' })}</div>`;
   const body = lines.length ? col(lines.map(item).join(''), 3) : txt('Никакие реакции его не меняют', 'body-s');
-  return col(`${ff('Изначально', txt(hidden ? 'скрыт' : 'виден', 'body-s'))}${body}`, 2);
+  return col(`${o.noSwitch ? '' : sw('Скрыто', hidden)}${body}`, 2);
 }
 
 /**

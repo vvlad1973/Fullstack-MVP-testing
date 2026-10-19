@@ -3186,6 +3186,8 @@
 .tb-simed-line__start { fill: var(--ou-bg-elevated); stroke: var(--ou-accent-default); stroke-width: 4; }
 .tb-simed-line__end { fill: var(--ou-accent-default); }
 .tb-simed-poly { fill: color-mix(in srgb, var(--ou-accent-default) 12%, transparent); stroke: var(--ou-accent-default); stroke-width: 4; }
+.tb-simed-poly--open { stroke: none; }
+.tb-simed-line--set { stroke: var(--ou-accent-default); }
 .tb-simed-crop { border: calc(var(--wf-border-w) * 2) dashed var(--ou-accent-default); box-shadow: 0 0 0 100vmax color-mix(in srgb, var(--ou-fg-default) 45%, transparent); }
 .tb-simed-thumb { flex: none; width: var(--ou-space-7); aspect-ratio: 16 / 10; object-fit: cover; border-radius: var(--ou-radius-xs); border: var(--wf-border-w) solid var(--ou-border-soft); background: var(--ou-bg-surface-2); }
 

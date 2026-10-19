@@ -118,6 +118,14 @@ export function endTags(id, research) {
 }
 
 /**
+ * Tree note of a zone: where it stands in the routes. The roles «ошибочный путь» and «нейтральная» are gone (owner, 2026-10-19):
+ * a fail is a reaction, the note only tells a zone of a route from an extra step.
+ * @param {{role?: string}} z
+ * @returns {string}
+ */
+const zoneMeta = (z) => (z.role === 'detour' ? 'лишний шаг' : z.role === 'path' || z.role === 'alt' ? 'в маршруте' : '');
+
+/**
  * Children of an expanded scene: elements, zones, fields, keys, focus order and groups.
  * @param {string} id scene id
  * @param {object} sel selection {kind, id}
@@ -127,22 +135,22 @@ export function endTags(id, research) {
 function sceneKids(id, sel, o) {
   const sc = S[id];
   // The «Элементы» branch is the layers panel: the top row is the top layer, as in graphics editors. The eye is
-  // «изначально скрыт»; the scene screenshot (first element) always stays at the bottom and is locked.
+  // «Скрыто»; the scene screenshot (first element) always stays at the bottom and is locked.
   const els = sc.elements.map((e, i) => {
     const base = i === 0;
     const trail = base
       ? `<span class="ou-tree__meta" role="img" aria-label="Скриншот сцены — всегда внизу" title="Скриншот сцены — всегда внизу" style="display:inline-flex">${ic('lock', 14)}</span>`
-      : ibtn(e.hidden ? 'eye-off' : 'eye', e.hidden ? 'Изначально скрыт — показать' : 'Виден — скрыть изначально', { s: 'xs' });
+      : ibtn(e.hidden ? 'eye-off' : 'eye', e.hidden ? 'Скрыто — показать' : 'Видно — скрыть', { s: 'xs' });
     // A zone held by an element lies under it in the tree and moves, shows and hides with it (decision 58).
     const owned = (sc.zones ?? []).filter((z) => o.owners?.[z.id] === e.id);
-    const kids = owned.map((z) => node({ label: zt(z.id), icon: 'mouse-pointer-click', meta: ROLE[z.role], sel: sel.kind === 'zone' && sel.id === z.id })).join('');
+    const kids = owned.map((z) => node({ label: zt(z.id), icon: 'mouse-pointer-click', meta: zoneMeta(z), trail: ibtn(z.hidden ? 'eye-off' : 'eye', z.hidden ? 'Скрыта — показать' : 'Видна — скрыть', { s: 'xs' }), sel: sel.kind === 'zone' && sel.id === z.id })).join('');
     return node({ label: e.id, mono: true, thumb: IMG(e.media), sel: sel.kind === 'el' && sel.id === e.id, trail, meta: owned.length ? `зон ${owned.length}` : '', kids: kids || undefined, open: !!kids });
   }).reverse().join('');
-  const zones = (sc.zones ?? []).filter((z) => !o.owners?.[z.id]).map((z) => node({ label: zt(z.id), icon: 'mouse-pointer-click', meta: o.research ? (z.role === 'neutral' ? 'нейтральная' : '') : ROLE[z.role], sel: sel.kind === 'zone' && sel.id === z.id })).join('')
+  const zones = (sc.zones ?? []).filter((z) => !o.owners?.[z.id]).map((z) => node({ label: zt(z.id), icon: 'mouse-pointer-click', meta: o.research ? '' : zoneMeta(z), trail: ibtn(z.hidden ? 'eye-off' : 'eye', z.hidden ? 'Скрыта — показать' : 'Видна — скрыть', { s: 'xs' }), sel: sel.kind === 'zone' && sel.id === z.id })).join('')
     // A zone being drawn is already a node of the tree, selected, as on the canvas.
-    + (sel.kind === 'zone' && sel.id === '__new' && sel.scene === id ? node({ label: 'Новая зона', icon: 'mouse-pointer-click', meta: 'рисуется', sel: true }) : '');
+    + (sel.kind === 'zone' && sel.id === '__new' && sel.scene === id ? node({ label: `Зона ${(sc.zones ?? []).length + 1}`, icon: 'mouse-pointer-click', meta: 'рисуется', sel: true }) : '');
   // A field placement can be hidden at first and shown by an effect, as an element: the same eye.
-  const fields = (sc.fields ?? []).map((p) => node({ label: FT[p.field], icon: fieldIcon(p.field), sel: sel.kind === 'field' && sel.id === p.field, trail: (p.editable ? '<span class="ou-tree__meta" role="img" title="Редактируется пользователем" aria-label="Редактируется пользователем">' + ic('user-pen', 14) + '</span>' : '') + ibtn(p.hidden ? 'eye-off' : 'eye', p.hidden ? 'Изначально скрыто — показать' : 'Видно — скрыть изначально', { s: 'xs' }) })).join('');
+  const fields = (sc.fields ?? []).map((p) => node({ label: FT[p.field], icon: fieldIcon(p.field), sel: sel.kind === 'field' && sel.id === p.field, trail: (p.editable ? '<span class="ou-tree__meta" role="img" title="Редактируется пользователем" aria-label="Редактируется пользователем">' + ic('user-pen', 14) + '</span>' : '') + ibtn(p.hidden ? 'eye-off' : 'eye', p.hidden ? 'Скрыто — показать' : 'Видно — скрыть', { s: 'xs' }) })).join('');
   const keys = (sc.keys ?? []).map((k) => node({ label: k.keys, icon: 'keyboard', meta: ROLE[k.role] ?? '', sel: sel.kind === 'key' && sel.id === k.id })).join('');
   // Zones and key bindings are actions (one ActionBase in the model); focus order and arrow groups only move the focus.
   let out = '';
