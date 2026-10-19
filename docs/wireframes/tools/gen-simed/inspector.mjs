@@ -63,6 +63,7 @@ ${ff('Подсказка к полю', area('Номер указан в зада
  * @returns {string}
  */
 export function goalCheckPanel(key) {
+  if (key.startsWith('multi:')) return multiCheckPanel(key.slice(6));
   const op = key.startsWith('op:') ? key.slice(3) : '';
   const c = SC.goal.checks.find((x) => (op ? x.operation === op : x.field === key));
   const total = SC.goal.checks.reduce((s, x) => s + x.weight, 0);
@@ -77,6 +78,34 @@ ${what}
 ${sw('Критичная', !!c.critical)}
 ${ff('Вес', inp(String(c.weight), { label: 'Вес', w: 'var(--wf-size-120)' }))}
 ${txt(`Вес всех проверок ${total} · проверки одни для всех устройств и судятся в момент финала · финал «Монитор WUXGA» — вход на сцену «Документ зарегистрирован»`, 'body-s tone-muted')}`;
+}
+
+/**
+ * A goal check of several conditions (decision 86): «Все условия» or «Любое условие» over fields and operations — the
+ * same list of conditions of one level as a branch of a reaction has; the check is named, since no single field names it.
+ * Negation is part of the kind of a condition («не выполнена», «Значение неверное»), there is no separate «не».
+ * @param {string} title the check's title
+ * @returns {string}
+ */
+function multiCheckPanel(title) {
+  const c = SC.goal.checks.find((x) => x.title === title);
+  const total = SC.goal.checks.reduce((s, x) => s + x.weight, 0);
+  const kinds = ['Операция', 'Значение поля', 'Значение неверное', 'Поле пустое'];
+  const termRow = (t) => {
+    const kind = t.operation ? 'Операция' : 'Значение поля';
+    const params = t.operation
+      ? `${sel(OT[t.operation], OPERATIONS.map((x) => x.title), { label: 'Операция' })}${seg(['выполнена', 'не выполнена'], t.done ? 0 : 1, { label: 'Состояние операции' })}`
+      : `${sel(FT[t.field], Object.values(FT), { label: 'Поле' })}${sel('Проверка поля', ['Проверка поля', 'Своя проверка'], { label: 'Проверка' })}`;
+    return `<div class="tb-simed-sw__row"><div class="tb-simed-sw__rowhead"><div style="flex:1;min-width:0;--ou-select-min-width:0">${sel(kind, kinds, { label: 'Что проверяем' }).replace('ou-field--s', 'ou-field--s ou-field--full')}</div>${ibtn('x', 'Убрать из условия', { s: 'xs' })}</div><div class="tb-simed-sw__params" style="--ou-select-min-width:0">${params}</div></div>`;
+  };
+  return `${phead('Сценарий › Цель', c.title)}
+${ff('Название проверки', inp(c.title, { label: 'Название проверки' }), { desc: 'У проверки из нескольких условий имя задаёт автор: так она называется в дереве, в итоге прогона и в аналитике' })}
+${ff('Засчитана, если выполнены', seg(['Все условия', 'Любое условие'], c.all ? 0 : 1, { stretch: true, label: 'Как объединять условия' }))}
+<div class="tb-simed-sw__terms">${(c.all ?? c.any).map(termRow).join('')}</div>
+${btn('Добавить условие', { v: 'ghost', s: 's', icon: 'plus' })}
+${sw('Критичная', !!c.critical)}
+${ff('Вес', inp(String(c.weight), { label: 'Вес', w: 'var(--wf-size-120)' }))}
+${txt(`Вес всех проверок ${total} · проверки одни для всех устройств и судятся в момент финала`, 'body-s tone-muted')}`;
 }
 
 /**

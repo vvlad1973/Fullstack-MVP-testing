@@ -250,8 +250,8 @@ export function tree(o = {}) {
   const opKids = empty ? '' : OPERATIONS.map((x) => node({ label: x.title, icon: 'list-checks', meta: inGoal(x.id) ? 'в цели' : 'не задействована', sel: sel.kind === 'operation' && sel.id === x.id })).join('');
   const operations = o.research ? '' : node({ label: 'Операции', icon: 'list-checks', meta: String(empty ? 0 : OPERATIONS.length), open: sel.kind === 'operation', kids: opKids, cls: noPlace });
   // A goal check is a condition over fields and operations (decision 86): named after its field or operation.
-  const checkKey = (c) => c.field ?? `op:${c.operation}`;
-  const checkKids = empty ? '' : SC.goal.checks.map((c) => node({ label: c.field ? FT[c.field] : `${OT[c.operation]}: ${c.done ? 'выполнена' : 'не выполнена'}`, icon: 'circle-check', meta: `${c.critical ? 'критичная · ' : ''}вес ${c.weight}`, sel: sel.kind === 'check' && sel.id === checkKey(c) })).join('');
+  const checkKey = (c) => (c.title ? `multi:${c.title}` : c.field ?? `op:${c.operation}`);
+  const checkKids = empty ? '' : SC.goal.checks.map((c) => node({ label: c.title ?? (c.field ? FT[c.field] : `${OT[c.operation]}: ${c.done ? 'выполнена' : 'не выполнена'}`), icon: 'circle-check', meta: `${c.critical ? 'критичная · ' : ''}вес ${c.weight}`, sel: sel.kind === 'check' && sel.id === checkKey(c) })).join('');
   const goal = o.research ? '' : node({ label: 'Цель', icon: 'target', meta: `проверок ${empty ? 0 : SC.goal.checks.length}`, open: sel.kind === 'check', kids: checkKids, cls: noPlace });
   // «Вид информационной системы» (decision 48): the look inside the frame and the scenario's fonts, one node of the common part.
   const look = node({ label: 'Вид информационной системы', icon: 'palette', meta: empty ? '' : 'Golos Text', sel: sel.kind === 'look', go: sel.kind === 'look' || o.place ? undefined : 'look', cls: noPlace });

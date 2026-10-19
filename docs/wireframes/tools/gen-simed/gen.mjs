@@ -7,7 +7,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import {
-  ROOT, V, S, MEDIA, ROUTES, SCENE_TITLE, FT, IMG, endsOf, zt, USED, iconSymbol, ic, btn, ibtn, seg, tag, sel, inp, sw, row, col, grow,
+  ROOT, SC, V, S, MEDIA, ROUTES, SCENE_TITLE, FT, IMG, endsOf, zt, USED, iconSymbol, ic, btn, ibtn, seg, tag, sel, inp, sw, row, col, grow,
   txt, grid, kpi, canvas, box, HANDLES, ff, area,
 } from './lib.mjs';
 import { mapView2 } from './map2.mjs';
@@ -646,6 +646,26 @@ add('reactions-op', 'Р1', 'реакции: отметить операцию', 
   center: sceneCenter('form-confirm'),
   right: eventPanel('form-confirm', 'confirm-ok', ALL_OVER, { editFx: 0 }),
 }));
+// «Новая операция…» names a new operation right in the reaction (decision 86).
+add('reactions-op-new', 'Р1', 'реакции: новая операция', state({
+  id: 'reactions-op-new', left: rLeft({ scene: 'form-confirm', source: 'confirm-ok' }),
+  center: sceneCenter('form-confirm'),
+  right: eventPanel('form-confirm', 'confirm-ok', ALL_OVER, { editFx: 0, newOp: 'Проверить дубликат' }),
+}));
+// A goal check of several conditions (decision 86): «Зарегистрирован с исполнителем» — the operation is done and the
+// field «исполнитель» is right. Added to this state only: the other states keep five checks.
+{
+  const multi = { title: 'Зарегистрирован с исполнителем', all: [{ operation: 'register', done: true }, { field: 'exec' }], critical: false, weight: 1 };
+  SC.goal.checks.push(multi);
+  try {
+    add('goal-check-multi', 'Р1', 'проверка цели: несколько условий', state({
+      id: 'goal-check-multi', left: left(tree({ sel: { kind: 'check', id: `multi:${multi.title}` } })),
+      center: sceneCenter('done'), right: goalCheckPanel(`multi:${multi.title}`),
+    }));
+  } finally {
+    SC.goal.checks.pop();
+  }
+}
 
 add('menu-file', 'Р1', 'меню «Файл»', state({
   id: 'menu-file', head: header({ menu: 'Файл', save: 'dirty' }), left: left(tree({ sel: { scene: 'form', kind: 'scene' } })),
@@ -1176,6 +1196,35 @@ ${kv([['Событие', 'Сочетание Escape'], ['Реакция', 'Пр�
 ${btn('Открыть реакцию', { v: 'ghost', s: 's', icon: 'zap', go: 'reactions' })}
 ${txt('Места на скриншоте у сочетания нет, поэтому связь идёт от его плашки под кадром. Провал сцены — значок на каждую ошибку: у «Отмены» своя ошибка и свой значок.', 'caption tone-muted')}`,
 }));
+// The finale on an event inside the scene (decision 87). Illustrative: the example ends on entering «Документ
+// зарегистрирован»; here the device's finale is «Карточка · подтверждение» — the click «ОК» and Enter are one point with
+// two ways to reach it. The route's last arrow goes to the source of the end and is dashed: the finale is an implicit
+// milestone (subsection 2.3).
+{
+  const ok = S['form-confirm'].zones.find((z) => z.id === 'confirm-ok');
+  const keep = [ok.effects, MS.create, LINKS.create];
+  ok.effects = [{ operation: 'register' }, { finish: true }];
+  const ENTER_KEY = { id: 'confirm-enter', keys: 'Enter', effects: [{ operation: 'register' }, { finish: true }] };
+  MS.create = [['in', -120, 600]];
+  LINKS.create = [];
+  const route = ROUTES.find((r) => r.id === 'create');
+  const layer = msLayer({ off: ['file', 'keys'], scene: 'form-confirm', ends: { extraKeys: [ENTER_KEY], entry: [-88, 592], sel: 'finish:confirm-ok' } });
+  const lr = layersRow(['file', 'keys'], 'Карточка · подтверждение', undefined, [ENTER_KEY]);
+  [ok.effects, MS.create, LINKS.create] = keep;
+  const [cx, cy] = [ok.x + ok.w / 2, ok.y + ok.h / 2];
+  const implicit = `<svg class="tb-simed-overlay" viewBox="0 0 1920 1200" preserveAspectRatio="none" aria-hidden="true"><line class="tb-simed-mslink is-implicit" x1="-64" y1="592" x2="${cx - 24}" y2="${cy}" style="stroke:${route.color}"/></svg>`;
+  const at = lr.lastIndexOf('</div>');
+  const legend = `<span class="tb-simed-maplegend__item"><span class="tb-simed-legend tb-simed-legend--short" style="border-top-color:${route.color};border-top-style:dashed"></span>последняя стрелка к финалу: неявная веха</span>`;
+  add('scene-ms-final-event', 'Р3', 'карта: финал на событии сцены', state({
+    id: 'scene-ms-final-event', head: r2head({ mode: 'map' }), left: left(tree({ sel: { kind: 'route', id: 'create' }, stages: true, focus: true })),
+    center: `${lr.slice(0, at)}${legend}${lr.slice(at)}${sceneCenter('form-confirm', { extra: `${implicit}${layer}` })}`,
+    right: `${phead('Карточка · подтверждение › Финал', 'Клик «ОК» → финал')}
+${kv([['Событие', 'Клик «ОК»'], ['Реакции', 'Отметить операцию «Зарегистрировать документ», Завершить прогон'], ['Условие', 'нет']])}
+${txt('Финал устройства — сцена «Карточка · подтверждение»: клик «ОК» и Enter — одна точка, два способа её задействовать.', 'body-s')}
+${btn('Открыть реакцию', { v: 'ghost', s: 's', icon: 'zap', go: 'reactions-op' })}
+${txt('Маршрут доходит до источника завершения. Источник не объявлен вехой маршрута — последняя стрелка пунктирная. Связь с финалом следует из реакции: её не перетаскивают и не удаляют.', 'caption tone-muted')}`,
+  }));
+}
 
 
 /* ── Stage A of the wireframe-gaps plan (2026-10-18): creating a route and its milestones, comparing routes. ── */
@@ -1600,11 +1649,11 @@ const SECTIONS = [
   ['Окно и дерево', ['panels-hidden', 'pane-collapsed', 'tree-add', 'tree-menu', 'tree-drag', 'menu-file', 'menu-edit', 'menu-view', 'menu-insert', 'insert-place-scene', 'insert-place-stage']],
   ['Холст', ['scene', 'zone', 'polygon', 'element', 'element-affects', 'zone-element', 'polygon-edit', 'polygon-vertex-drag', 'polygon-vertex-min', 'polygon-vertex-menu']],
   ['Поля', ['field-def', 'field-def-choice', 'field-def-check', 'field', 'field-choice', 'field-check', 'field-list', 'field-pick']],
-  ['Реакции', ['reactions-add', 'zone-cond', 'reactions-kinds', 'reactions-add-case', 'reactions-edit-fx', 'reactions', 'field-commit', 'reactions-choice', 'reactions-hover', 'end-finish', 'end', 'end-cond', 'reactions-op']],
+  ['Реакции', ['reactions-add', 'zone-cond', 'reactions-kinds', 'reactions-add-case', 'reactions-edit-fx', 'reactions', 'field-commit', 'reactions-choice', 'reactions-hover', 'end-finish', 'end', 'end-cond', 'reactions-op', 'reactions-op-new']],
   ['Клавиатура', ['key', 'focus-order', 'menu-bar', 'group', 'menu-pick', 'cost', 'menu-desc', 'menu-context']],
-  ['Сценарий и цель', ['scenario', 'scenario-settings', 'scenario-settings-research', 'goal-check', 'research', 'research-zone', 'stage', 'look', 'look-pick', 'look-fonts', 'look-font-pick', 'look-font-custom', 'field-inherit', 'operation-def']],
+  ['Сценарий и цель', ['scenario', 'scenario-settings', 'scenario-settings-research', 'goal-check', 'research', 'research-zone', 'stage', 'look', 'look-pick', 'look-fonts', 'look-font-pick', 'look-font-custom', 'field-inherit', 'operation-def', 'goal-check-multi']],
   ['Устройства', ['device', 'variant', 'devices', 'devices-two', 'scene-mirror', 'paste-recalc', 'paste-clear']],
-  ['Маршруты и карта', ['routes', 'route-new', 'route-edit', 'route-pick', 'map', 'map-select', 'map-link-sel', 'map-link', 'map-link-menu', 'map-opt', 'map-zoom', 'map-routes-off', 'scene-ms', 'scene-ms-place', 'scene-ms-draw', 'scene-ms-enter', 'scene-ms-link', 'scene-ms-fail', 'scene-ms-menu', 'scene-ms-menu-folded', 'map-link-action', 'scene-ms-all', 'scene-ms-final', 'scene-ms-key']],
+  ['Маршруты и карта', ['routes', 'route-new', 'route-edit', 'route-pick', 'map', 'map-select', 'map-link-sel', 'map-link', 'map-link-menu', 'map-opt', 'map-zoom', 'map-routes-off', 'scene-ms', 'scene-ms-place', 'scene-ms-draw', 'scene-ms-enter', 'scene-ms-link', 'scene-ms-fail', 'scene-ms-menu', 'scene-ms-menu-folded', 'map-link-action', 'scene-ms-all', 'scene-ms-final', 'scene-ms-key', 'scene-ms-final-event']],
   ['Прогон', ['run-device', 'run', 'run-done', 'run-axes', 'run-research', 'route-record', 'run-context']],
   ['Изображения', ['images-open', 'images-drag', 'library', 'upload-drop', 'upload', 'library-view', 'library-small', 'library-menu', 'library-preview', 'library-folder', 'replace-menu', 'replace-size', 'fragment', 'fragment-menu', 'fragment-mark']],
   ['Проверки и сохранение', ['checks', 'checks-clean', 'save-dirty', 'save-close', 'save-revert', 'restore', 'conflict']],
@@ -1673,7 +1722,7 @@ const html = `<!doctype html>
   <link rel="stylesheet" href="/docs/wireframes/prd7-shared.css?v=4" />
   <script defer src="/docs/wireframes/prd7-shared.js?v=2"></script>
   <link rel="stylesheet" href="/docs/wireframes/ds/wf-utils.css?v=4" />
-  <link rel="stylesheet" href="/docs/wireframes/tb-components.css?v=99" />
+  <link rel="stylesheet" href="/docs/wireframes/tb-components.css?v=100" />
   <style>
     /* ─── Эскизный фрейм ─── */
     body { --wf-nav-offset: var(--wf-size-52); }
