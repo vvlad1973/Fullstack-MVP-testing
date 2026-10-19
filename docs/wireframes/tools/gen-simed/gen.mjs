@@ -233,7 +233,7 @@ add('empty-loaded', 'Р1', 'новый: после загрузки', state({
   right: `${phead('Монитор WUXGA › Сцена', LOADED[0][0])}
 ${ff('Название', inp(LOADED[0][0], { label: 'Название' }))}
 ${ff('Идентификатор', inp('scene-1', { label: 'Идентификатор' }))}
-${ff('Размер сцены', sel('Как у устройства · 1920 × 1200', ['Как у устройства · 1920 × 1200', 'Свой размер'], { label: 'Размер' }))}
+${ff('Размер сцены', txt('1920 × 1200', 'body-s'), { desc: 'Размер задаёт устройство «Монитор WUXGA»; здесь он только показан' })}
 ${ff('Реакции', col(`${txt('Реакций нет', 'body-s')}${btn('Добавить реакцию', { v: 'ghost', s: 's', icon: 'plus', go: 'reactions-add' })}`, 1))}`,
   dock: dock({ err: 0, warn: 0 }),
 }));
@@ -1611,12 +1611,17 @@ const byId = Object.fromEntries(STATES.map((s) => [s.id, s]));
   if (unknown.length) throw new Error(`acceptance: unknown states ${unknown}`);
 }
 // Card numbers of editor-screens.md («### 7.3. Title (`id`)»): the nav shows them so a state leads to its description.
-// A state without a card stops the build — the numbers never drift from the file.
-const CARD = Object.fromEntries([...fs.readFileSync(path.join(ROOT, 'docs/specs/sim-scenario/editor-screens.md'), 'utf8')
-  .matchAll(/^### (\d+\.\d+)\. .*\(`([a-z0-9-]+)`\)\s*$/gm)].map((m) => [m[2], m[1]]));
+// A state without a card stops the build — the numbers never drift from the file. An accepted card carries « — Принято»
+// after the id; the mark and acceptance.mjs must agree, otherwise the build stops too.
+const CARD_HEADS = [...fs.readFileSync(path.join(ROOT, 'docs/specs/sim-scenario/editor-screens.md'), 'utf8')
+  .matchAll(/^### (\d+\.\d+)\. .*\(`([a-z0-9-]+)`\)( — Принято)?\s*$/gm)];
+const CARD = Object.fromEntries(CARD_HEADS.map((m) => [m[2], m[1]]));
 {
   const noCard = STATES.filter((s) => !CARD[s.id]).map((s) => s.id);
   if (noCard.length) throw new Error(`no card in editor-screens.md: ${noCard}`);
+  const marked = CARD_HEADS.filter((m) => m[3]).map((m) => m[2]);
+  const drift = [...new Set([...marked.filter((id) => !ACCEPTED[id]), ...Object.keys(ACCEPTED).filter((id) => !marked.includes(id))])];
+  if (drift.length) throw new Error(`card heading and acceptance.mjs disagree on «Принято»: ${drift}`);
 }
 /** Buttons of a section follow the card numbers, so the nav reads in the order of the file. */
 const byCard = (a, b) => CARD[a].split('.').map(Number)[1] - CARD[b].split('.').map(Number)[1];
@@ -1848,7 +1853,7 @@ ${notes}
     });
     // Opened by address or found by search: the state's own section becomes the active one.
     var search = document.querySelector('.wf-nav-search');
-    if (own && own.hasAttribute('data-acc') && navFilter === 'review') navFilter = 'all';
+    if (own && navFilter !== 'all' && (navFilter === 'accepted') !== own.hasAttribute('data-acc')) navFilter = 'all';
     if (own && !(search && search.value)) showSection(Number(own.getAttribute('data-sec')));
     else if (own && btn) { var sec = Number(own.getAttribute('data-sec')); search.value = ''; searchStates(''); showSection(sec); }
     try { history.replaceState(null, '', '?state=' + id + location.hash); } catch (err) { /* file: or sandbox */ }

@@ -7,6 +7,9 @@
 import { SC, FT, FD, OT, OPERATIONS, checkKey, checkName, checkTerms, grow, ic, btn, ibtn, seg, sel, inp, area, ff, sw, col, txt, acc, accItem, grid } from './lib.mjs';
 import { phead, STAGES } from './shell.mjs';
 
+/** Under «Вид поля» (decision 95): what a change of the kind does to the rules and places of the field. */
+const KIND_NOTE = 'Правила и места прежнего вида сохраняются до конца сеанса: вернёте прежний вид — вернутся и они';
+
 /** Two fields side by side, DS form group that can shrink. */
 const two = (a, b) => `<div class="ou-formgroup ou-formgroup--two" style="grid-template-columns:repeat(2,minmax(0,1fr));--ou-select-min-width:0">${a}${b}</div>`;
 
@@ -47,7 +50,7 @@ export function fieldDefPanel(id) {
   if (def.kind === 'choice' || def.kind === 'check') return choiceDefPanel(id);
   return `${phead('Сценарий › Поля', FT[id])}
 ${two(ff('Название', inp(FT[id], { label: 'Название' })), ff('Идентификатор', inp(id, { label: 'Идентификатор' })))}
-${ff('Вид поля', seg(['Текст', 'Флажок', 'Выбор'], { check: 1, choice: 2 }[FD[id]?.kind] ?? 0, { stretch: true, label: 'Вид поля' }))}
+${ff('Вид поля', seg(['Текст', 'Флажок', 'Выбор'], { check: 1, choice: 2 }[FD[id]?.kind] ?? 0, { stretch: true, label: 'Вид поля' }), { desc: KIND_NOTE })}
 ${ff('Когда проверяется', seg(['При вводе', 'Только в цели'], 0, { stretch: true, label: 'Когда проверяется' }))}
 ${acc(accItem('Верное значение', RULES_BLOCK, { open: true }))}
 ${ff('Начальное значение', inp('', { label: 'Начальное', ph: 'пусто' }))}
@@ -159,7 +162,7 @@ function choiceDefPanel(id) {
   const pick = (v, label) => (choice ? sel(labelOf(v), def.options.map((o) => o.label), { label }) : seg(['да', 'нет'], v === 'да' ? 0 : 1, { label }));
   return `${phead('Сценарий › Поля', FT[id])}
 ${two(ff('Название', inp(FT[id], { label: 'Название' })), ff('Идентификатор', inp(id, { label: 'Идентификатор' })))}
-${ff('Вид поля', seg(['Текст', 'Флажок', 'Выбор'], choice ? 2 : 1, { stretch: true, label: 'Вид поля' }))}
+${ff('Вид поля', seg(['Текст', 'Флажок', 'Выбор'], choice ? 2 : 1, { stretch: true, label: 'Вид поля' }), { desc: KIND_NOTE })}
 ${options}
 ${two(ff('Начальное значение', pick(def.initial, 'Начальное значение')), ff('Верное значение', pick(def.correct, 'Верное значение')))}
 ${ff('Когда проверяется', seg(['При вводе', 'Только в цели'], 1, { stretch: true, label: 'Когда проверяется' }))}

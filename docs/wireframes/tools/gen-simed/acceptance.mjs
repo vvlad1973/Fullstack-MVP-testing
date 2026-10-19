@@ -11,6 +11,5 @@
  */
 export const ACCEPTED = Object.freeze({
   empty: '2026-10-18', // 2.1
-  'empty-loaded': '2026-10-19', // 2.2
   'panels-hidden': '2026-10-19', // 3.1
 });
