@@ -116,6 +116,28 @@ function condition(when, o = {}) {
 }
 
 /**
+ * Start and finale of a scene in its properties (decision 101). The start is passed, never removed: the start scene
+ * reads so, any other offers «Сделать стартовой». The finale is the reaction «Завершить прогон» (decision 86): with no
+ * finale on the device «Сделать финальной» puts it on entering the scene; the finale scene reads so; while the finale
+ * stands on another scene the button is unavailable — a device has one finale.
+ * @param {string} id scene id
+ * @param {{start?: boolean, finale?: string|null}} [o] overrides for a state outside the example: start — the scene is
+ *   the start one; finale — id of the scene holding the finale, null for none
+ * @returns {string}
+ */
+export function startFinale(id, o = {}) {
+  const isStart = o.start ?? id === V.start;
+  const finale = 'finale' in o ? o.finale : Object.keys(S).find((s) => endsOf(s).some((x) => x.kind === 'finish')) ?? null;
+  const start = isStart
+    ? row(`${ic('circle-play', 16)}${txt('Стартовая сцена устройства «Монитор WUXGA»', 'body-s')}`, 'ou-stack--gap-2')
+    : row(btn('Сделать стартовой', { v: 'secondary', s: 's', icon: 'circle-play' }));
+  const fin = finale === id
+    ? row(`${ic('circle-stop', 16)}${txt('Финал устройства: здесь стоит «Завершить прогон»', 'body-s')}`, 'ou-stack--gap-2')
+    : col(`${row(btn('Сделать финальной', { v: 'secondary', s: 's', icon: 'circle-stop', dis: !!finale }))}${txt(finale ? `Финал устройства — сцена «${SCENE_TITLE[finale]}»: финал у устройства один` : 'Ставит реакцию «Завершить прогон» на вход в сцену', 'caption tone-muted')}`, 1);
+  return col(`${start}${fin}`, 2);
+}
+
+/**
  * Scene properties.
  * @param {string} id
  * @param {{stage?: string, research?: boolean}} [o]
@@ -131,10 +153,9 @@ ${ff('Название', inp(SCENE_TITLE[id], { label: 'Название' }))}
 ${ff('Идентификатор', inp(id, { label: 'Идентификатор' }), { desc: 'Назначается при добавлении сцены, его можно изменить. Должен быть уникальным в сценарии: повтор система не принимает. При смене ссылки на сцену переписываются сами' })}
 ${ff('Размер сцены', txt('1920 × 1200', 'body-s'), { desc: 'Размер задаёт устройство «Монитор WUXGA»; здесь он только показан' })}
 ${ff('Положение в сценарии', col(`${row(`${txt('Этап', 'body-s tone-muted')}${grow}${txt(STAGES.find((st) => st.scenes.includes(id))?.title ?? 'вне этапов', 'body-s')}`)}
-${sw('Стартовая', id === V.start, { dis: true })}
+${startFinale(id)}
 ${sw('Провал при входе', end === 'fail', { dis: true })}
-${sw('Финальная', endsOf(id).some((x) => x.kind === 'finish'), { dis: true })}
-${sw('Есть условия провала (ловушки)', traps, { dis: true })}`, 2), { desc: 'Только чтение: стартовую сцену задаёт дерево, провал при входе — реакции входа, финальную — реакция «Завершить прогон» на любом событии сцены, ловушки — маршруты' })}
+${sw('Есть условия провала (ловушки)', traps, { dis: true })}`, 2), { desc: 'Провал при входе и ловушки только показаны: провал задают реакции входа, ловушки — маршруты' })}
 ${ff('Реакции', reactionsLink(id, `scene:${id}`, o.over))}`;
 }
 

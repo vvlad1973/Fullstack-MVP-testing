@@ -23,7 +23,7 @@ import { ACCEPTED } from './acceptance.mjs';
 import { lookOverlay, pipetteOverlay, lookPanel } from './look.mjs';
 import { header, tree, left, dock, state, tools, caption, endTags, STAGES, zoomCtl, phead, node } from './shell.mjs';
 import {
-  scenePanel, zonePanel, elementPanel, fieldPanel, fieldNewPanel, keyPanel, variantPanel, routePanel, routesPanel, orderPanel,
+  scenePanel, startFinale, zonePanel, elementPanel, fieldPanel, fieldNewPanel, keyPanel, variantPanel, routePanel, routesPanel, orderPanel,
   imagePanel, dialog, reactionsTree, eventPanel, addEventMenu,
 } from './panels.mjs';
 
@@ -228,7 +228,8 @@ add('empty', 'Р1', 'новый', state({
 // only in the upload report above the canvas (decision 50).
 const LOADED = [['01 Рабочий стол', 'home'], ['02 Входящие документы', 'list'], ['03 Карточка документа', 'form'], ['04 Документ зарегистрирован', 'done']];
 const LOADED_REFUSED = { name: '05 Архив документов.png', kb: '2,6 МБ', err: 'Тяжелее 2 МБ' };
-const loadedScenes = LOADED.map(([t, m], i) => node({ label: t, thumb: IMG(m), sel: i === 0, canAdd: true })).join('');
+// The first scene is the start one: the tree marks it, as any start scene (owner, 2026-10-20); no finale yet.
+const loadedScenes = LOADED.map(([t, m], i) => node({ label: t, thumb: IMG(m), sel: i === 0, canAdd: true, tags: i === 0 ? endTags(V.start) : '' })).join('');
 const loadedTree = tree({ sel: {}, only: [] }).replace(node({ label: '<span class="ou-text ou-text--body-s ou-text--tone-muted">Сцен пока нет</span>' }), loadedScenes);
 const loadedImages = `<ul class="ou-tree ou-tree--guides ou-tree--compact" role="tree" aria-label="Изображения">${LOADED.map(([t, m]) => node({ label: t, thumb: IMG(m), meta: 'сцен 1' })).join('')}</ul>`;
 add('empty-loaded', 'Р1', 'новый: после загрузки', state({
@@ -241,6 +242,7 @@ add('empty-loaded', 'Р1', 'новый: после загрузки', state({
 ${ff('Название', inp(LOADED[0][0], { label: 'Название' }))}
 ${ff('Идентификатор', inp('scene-1', { label: 'Идентификатор' }))}
 ${ff('Размер сцены', txt('1920 × 1200', 'body-s'), { desc: 'Размер задаёт устройство «Монитор WUXGA»; здесь он только показан' })}
+${ff('Положение в сценарии', startFinale('home', { start: true, finale: null }))}
 ${ff('Реакции', col(`${txt('Реакций нет', 'body-s')}${btn('Добавить реакцию', { v: 'ghost', s: 's', icon: 'plus', go: 'reactions-add' })}`, 1))}`,
   dock: dock({ err: 2, warn: LOADED.length - 1 }),
 }));
