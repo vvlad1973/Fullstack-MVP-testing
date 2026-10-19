@@ -3529,6 +3529,9 @@
 .wf-simed__view:has(.tb-simed-msnode) > .tb-simed-canvas { overflow: visible; }
 .tb-simed-canvas > .tb-simed-overlay { overflow: visible; }
 .tb-simed-msfail { display: flex; align-items: center; justify-content: center; border-radius: 50%; background: var(--ou-bg-elevated); color: var(--ou-error-default); z-index: 5; }
+/* A key binding with an end on the second level of the map (decision 87): a plaque under the frame, the view leaves room for it. */
+.tb-simed-msplaque { display: flex; align-items: center; justify-content: center; z-index: 4; }
+.wf-simed__view:has(.tb-simed-msplaque) { padding-bottom: var(--ou-space-8); }
 .tb-simed-card__marks { display: flex; align-items: center; gap: var(--ou-space-2); }
 .tb-simed-card__mark { display: inline-flex; align-items: center; gap: var(--ou-space-1); }
 .tb-simed-card__mark > span { width: 8px; height: 8px; border-radius: 50%; }

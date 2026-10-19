@@ -4,7 +4,7 @@
  * dock and the per-state layout wrapper. The chrome is the same in every state, so the window
  * structure does not change between editor steps R1-R4.
  */
-import { endOf, ROUTES, SC, V, S, MEDIA, SCENE_TITLE, ROLE, FT, FD, IMG, zt, ic, ibtn, seg, sel, tag, txt, row, grow, sw, esc } from './lib.mjs';
+import { endOf, ROUTES, SC, V, S, MEDIA, SCENE_TITLE, ROLE, FT, FD, IMG, OT, OPERATIONS, zt, ic, ibtn, seg, sel, tag, txt, row, grow, sw, esc } from './lib.mjs';
 
 /** Stages used from step R2 on (illustrative: the reference scenario has none). */
 export const STAGES = [
@@ -245,7 +245,13 @@ export function tree(o = {}) {
   const fieldKids = empty ? '' : SC.fields.map((f) => node({ label: f.title, icon: fieldIcon(f.id), sel: sel.kind === 'field-def' && sel.id === f.id })).join('');
   const fields = node({ label: 'Поля', icon: 'text-cursor-input', meta: String(empty ? 0 : SC.fields.length), open: sel.kind === 'field-def', kids: fieldKids, cls: noPlace });
   const menus = o.menus ? node({ label: 'Меню', icon: 'square-menu', meta: '3', open: true, sel: sel.kind === 'menus', kids: o.menus, cls: noPlace }) : '';
-  const checkKids = empty ? '' : SC.goal.checks.map((c) => node({ label: FT[c.field], icon: 'circle-check', meta: `${c.critical ? 'критичная · ' : ''}вес ${c.weight}`, sel: sel.kind === 'check' && sel.id === c.field })).join('');
+  // Operations (decision 86): common to every device, under the fields; the meta says whether the goal checks one.
+  const inGoal = (id) => SC.goal.checks.some((c) => c.operation === id);
+  const opKids = empty ? '' : OPERATIONS.map((x) => node({ label: x.title, icon: 'list-checks', meta: inGoal(x.id) ? 'в цели' : 'не задействована', sel: sel.kind === 'operation' && sel.id === x.id })).join('');
+  const operations = o.research ? '' : node({ label: 'Операции', icon: 'list-checks', meta: String(empty ? 0 : OPERATIONS.length), open: sel.kind === 'operation', kids: opKids, cls: noPlace });
+  // A goal check is a condition over fields and operations (decision 86): named after its field or operation.
+  const checkKey = (c) => c.field ?? `op:${c.operation}`;
+  const checkKids = empty ? '' : SC.goal.checks.map((c) => node({ label: c.field ? FT[c.field] : `${OT[c.operation]}: ${c.done ? 'выполнена' : 'не выполнена'}`, icon: 'circle-check', meta: `${c.critical ? 'критичная · ' : ''}вес ${c.weight}`, sel: sel.kind === 'check' && sel.id === checkKey(c) })).join('');
   const goal = o.research ? '' : node({ label: 'Цель', icon: 'target', meta: `проверок ${empty ? 0 : SC.goal.checks.length}`, open: sel.kind === 'check', kids: checkKids, cls: noPlace });
   // «Вид информационной системы» (decision 48): the look inside the frame and the scenario's fonts, one node of the common part.
   const look = node({ label: 'Вид информационной системы', icon: 'palette', meta: empty ? '' : 'Golos Text', sel: sel.kind === 'look', go: sel.kind === 'look' || o.place ? undefined : 'look', cls: noPlace });
@@ -256,7 +262,7 @@ export function tree(o = {}) {
   const routesOpen = sel.kind === 'route' || sel.kind === 'routes';
   const routeKids = devs.length === 1 ? routeNodes : devs.map((d, i) => node({ label: d.title, icon: d.icon, meta: i === 0 ? '3' : '0', open: i === 0 && routesOpen, kids: i === 0 ? routeNodes : '' })).join('');
   const routes = (o.routes ?? !!o.focus) && !empty ? node({ label: 'Маршруты', icon: 'route', meta: String(ROUTES.length), open: routesOpen, sel: sel.kind === 'routes', kids: routeKids, cls: noPlace }) : '';
-  const root = node({ label: 'Регистрация входящего письма', icon: 'clipboard-list', open: true, sel: sel.kind === 'scenario', kids: `${fields}${menus}${goal}${look}${devices}${routes}${stageNodes}` });
+  const root = node({ label: 'Регистрация входящего письма', icon: 'clipboard-list', open: true, sel: sel.kind === 'scenario', kids: `${fields}${operations}${menus}${goal}${look}${devices}${routes}${stageNodes}` });
   // While the tree waits for a place, row actions are hidden: «+» and «…» would start another action (owner, 2026-10-19).
   const rows = o.place ? root.replace(/<button type="button" class="ou-iconbtn[^"]*" aria-label="(Добавить|Действия)"[^>]*>[\s\S]*?<\/button>/g, '') : root;
   return `<ul class="ou-tree ou-tree--guides ou-tree--compact" role="tree" aria-label="Структура сценария">${rows}</ul>`;

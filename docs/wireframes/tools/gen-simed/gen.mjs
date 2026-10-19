@@ -7,7 +7,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import {
-  ROOT, V, S, MEDIA, ROUTES, SCENE_TITLE, FT, IMG, zt, USED, iconSymbol, ic, btn, ibtn, seg, tag, sel, inp, sw, row, col, grow,
+  ROOT, V, S, MEDIA, ROUTES, SCENE_TITLE, FT, IMG, endsOf, zt, USED, iconSymbol, ic, btn, ibtn, seg, tag, sel, inp, sw, row, col, grow,
   txt, grid, kpi, canvas, box, HANDLES, ff, area,
 } from './lib.mjs';
 import { mapView2 } from './map2.mjs';
@@ -16,7 +16,7 @@ import {
   barPlacePanel, dropPlacePanel, pickPanel, contextPlacePanel,
 } from './menus.mjs';
 import { galleryTiles, galleryImagePanel, galleryPreview, imagesPane, uploadReport } from './gallery.mjs';
-import { scenarioPanel, fieldDefPanel, goalCheckPanel, stagePanel } from './inspector.mjs';
+import { scenarioPanel, fieldDefPanel, goalCheckPanel, operationPanel, stagePanel } from './inspector.mjs';
 import { deviceProps, devicesPanel, stageDevicePanel } from './devices.mjs';
 import { DEVICES } from './shell.mjs';
 import { lookOverlay, pipetteOverlay, lookPanel } from './look.mjs';
@@ -636,6 +636,16 @@ add('goal-check', 'Р1', 'проверка цели', state({
   id: 'goal-check', left: left(tree({ sel: { kind: 'check', id: 'corr' } })),
   center: sceneCenter('done'), right: goalCheckPanel('corr'),
 }));
+// Operations (decision 86): «Зарегистрировать документ» is marked by «ОК» of the confirmation and checked by the goal.
+add('operation-def', 'Р1', 'операция', state({
+  id: 'operation-def', left: left(tree({ sel: { kind: 'operation', id: 'register' } })),
+  center: sceneCenter('form-confirm'), right: operationPanel('register'),
+}));
+add('reactions-op', 'Р1', 'реакции: отметить операцию', state({
+  id: 'reactions-op', left: rLeft({ scene: 'form-confirm', source: 'confirm-ok' }),
+  center: sceneCenter('form-confirm'),
+  right: eventPanel('form-confirm', 'confirm-ok', ALL_OVER, { editFx: 0 }),
+}));
 
 add('menu-file', 'Р1', 'меню «Файл»', state({
   id: 'menu-file', head: header({ menu: 'Файл', save: 'dirty' }), left: left(tree({ sel: { scene: 'form', kind: 'scene' } })),
@@ -984,10 +994,77 @@ const msLayer = (o = {}) => {
     const [ux, uy] = [(bx - ax) / len, (by - ay) / len];
     return `<line class="tb-simed-mslink is-drag" x1="${ax + ux * 22}" y1="${ay + uy * 22}" x2="${bx - ux * 26}" y2="${by - uy * 26}" style="stroke:${r.color}" marker-end="url(#${ids[i]})"/>`;
   }).join('') : '';
-  return `<svg class="tb-simed-overlay" viewBox="0 0 1920 1200" preserveAspectRatio="none" aria-hidden="true"><defs>${defs}</defs>${arrows}${drag}</svg>${flagsHtml}${failMarks.join('')}`;
+  const ends = endsLayer(o.scene ?? 'form', o.ends);
+  return `<svg class="tb-simed-overlay" viewBox="0 0 1920 1200" preserveAspectRatio="none" aria-hidden="true"><defs>${defs}</defs>${arrows}${drag}</svg>${flagsHtml}${failMarks.join('')}${ends}`;
 };
 let msSeq = 0;
-const layersRow = (off = [], scene = 'Карточка документа', single = ROUTES.filter((r) => !off.includes(r.id)).length === 1 ? ROUTES.find((r) => !off.includes(r.id)) : undefined) => `<!--wf-ctx-ms:${encodeURIComponent(`<div class="ou-iconbtn-group">${ibtn('pencil', 'Редактировать сцену (Alt+1)', { s: 'l', go: 'scene' })}</div>`)}--><!--wf-ctx-extra:${encodeURIComponent(routeLayers({ off, single }))}-->${row(`<nav class="ou-crumbs" aria-label="Хлебные крошки"><ol class="ou-crumbs__list"><li class="ou-crumbs__item"><a class="ou-crumbs__crumb" href="#" onclick="showState(null,'map');return false"><span class="ou-crumbs__label">Карта</span></a></li><li aria-hidden="true" class="ou-crumbs__sep">${ic('chevron-right', 12)}</li><li class="ou-crumbs__item is-current"><span class="ou-crumbs__crumb" aria-current="page"><span class="ou-crumbs__label">${scene}</span></span></li></ol></nav>`)}<div class="tb-simed-scenelegend" aria-label="Легенда">${ROUTES.filter((r) => !off.includes(r.id)).map((r) => `<span class="tb-simed-maplegend__item"><span class="tb-simed-legend" style="border-top-color:${r.color}"></span>${r.title}</span>`).join('')}<span class="tb-simed-maplegend__item"><span class="tb-simed-scenelegend__disc">${ic('flag', 10)}</span>веха</span><span class="tb-simed-maplegend__item"><span class="tb-simed-scenelegend__disc">${ic('x', 10)}</span>провал маршрута</span><span class="tb-simed-maplegend__item"><span class="tb-simed-routedot-sample"></span>вход в сцену</span><span class="tb-simed-maplegend__item"><span class="tb-simed-routedot-sample is-filled"></span>выход из сцены</span><span class="tb-simed-maplegend__item"><span class="tb-simed-legend tb-simed-legend--arrow"></span>следующая веха</span></div>`;
+/** Colours of the ends: the finale is common to every route, so neutral; a fail is red. */
+const END_COLOR = { finish: 'var(--ou-fg-muted)', fail: 'var(--ou-error-default)' };
+/**
+ * A condition of a branch in a few words, for the label on a link of an end.
+ * @param {object} [when]
+ * @returns {string}
+ */
+const whenText = (when) => (when?.filled ? `если заполнены: ${when.filled.map((f) => FT[f]).join(', ')}` : '');
+/**
+ * Ends of a scene on the second level of the map (decision 87): to the right of the frame the finale (under the exit
+ * circles) and a red icon per fail error; a derived link to it from every event with that reaction — from a zone, from a
+ * plaque of a key binding under the frame, or from the entry circle when the end is on entering the scene. A link is not
+ * dragged: a click selects it and opens the reaction.
+ * @param {string} sceneId
+ * @param {{extraKeys?: object[], sel?: string, entry?: number[]}} [o] sel — `<finish|fail>:<source>` of a selected link
+ * @returns {string}
+ */
+function endsLayer(sceneId, o = {}) {
+  const ends = endsOf(sceneId, o.extraKeys);
+  if (!ends.length) return '';
+  const sc = S[sceneId];
+  const keys = [...(sc.keys ?? []), ...(o.extraKeys ?? [])];
+  const plaques = [...new Set(ends.map((e) => e.source).filter((s) => keys.some((k) => k.id === s)))];
+  // Plaques stand under the right part of the frame, next to the exit and the end icons: their links stay short.
+  const plaqueAt = (id) => [1680 - plaques.indexOf(id) * 240, 1256];
+  const from = (src) => {
+    if (src === 'scene') return o.entry ?? [-88, 600];
+    const z = (sc.zones ?? []).find((x) => x.id === src);
+    return z ? [z.x + z.w / 2, z.y + z.h / 2] : plaqueAt(src);
+  };
+  const errors = [...new Set(ends.filter((e) => e.kind === 'fail').map((e) => e.error))];
+  const target = (e) => (e.kind === 'finish' ? [2008, 980] : [2008, 220 + errors.indexOf(e.error) * 160]);
+  const uid = `end-${(msSeq += 1)}`;
+  const defs = Object.entries(END_COLOR).map(([k, c]) => `<marker id="${uid}-${k}" markerUnits="userSpaceOnUse" markerWidth="24" markerHeight="24" viewBox="0 0 10 10" refX="9" refY="5" orient="auto"><path d="M0,0 L10,5 L0,10 z" style="fill:${c}"/></marker>`).join('');
+  const labels = [];
+  const lines = ends.map((e) => {
+    const [ax, ay] = from(e.source);
+    const [bx, by] = target(e);
+    const len = Math.hypot(bx - ax, by - ay);
+    const [ux, uy] = [(bx - ax) / len, (by - ay) / len];
+    const sel = o.sel === `${e.kind}:${e.source}`;
+    // The condition ends at the middle of its link: a link runs to the right edge, a label starting there would leave the view.
+    if (e.when) labels.push(`<span class="tb-simed-mscond" style="right:${((1920 - (ax + bx) / 2) / 1920) * 100}%;top:${(((ay + by) / 2 - 56) / 1200) * 100}%;--rc:${END_COLOR[e.kind]}">${whenText(e.when)}</span>`);
+    return `<line class="tb-simed-mslink${sel ? ' is-selected' : ''}" x1="${ax + ux * 24}" y1="${ay + uy * 24}" x2="${bx - ux * 40}" y2="${by - uy * 40}" style="stroke:${END_COLOR[e.kind]};--rc:${END_COLOR[e.kind]}" marker-end="url(#${uid}-${e.kind})"/>`;
+  }).join('');
+  const icon = (cx, cy, name, color, tip) => `<span class="tb-simed-msfail" style="${box(cx - 32, cy - 32, 64, 64)};color:${color}" role="img" aria-label="${tip}" title="${tip}">${ic(name, 40)}</span>`;
+  const finale = ends.some((e) => e.kind === 'finish') ? icon(2008, 980, 'circle-stop', END_COLOR.finish, 'Финал устройства: исход решают проверки цели') : '';
+  // The name of a fail error stands under its icon, ending at the frame edge.
+  const fails = errors.map((err, i) => `${icon(2008, 220 + i * 160, 'circle-x', END_COLOR.fail, `Провал: ${err}`)}<span class="tb-simed-mscond" style="right:${((1920 - 1960) / 1920) * 100}%;top:${((220 + i * 160 + 40) / 1200) * 100}%;--rc:${END_COLOR.fail}">Провал: ${err}</span>`).join('');
+  const plaqueHtml = plaques.map((id) => {
+    const [cx, cy] = plaqueAt(id);
+    return `<span class="tb-simed-msplaque" style="${box(cx - 96, cy - 28, 192, 56)}" title="Сочетание клавиш сцены"><span class="ou-kbd">${keys.find((k) => k.id === id).keys}</span></span>`;
+  }).join('');
+  return `<svg class="tb-simed-overlay" viewBox="0 0 1920 1200" preserveAspectRatio="none" aria-hidden="true"><defs>${defs}</defs>${lines}</svg>${finale}${fails}${labels.join('')}${plaqueHtml}`;
+}
+/**
+ * Legend rows of the ends a scene shows on the second level (decision 87).
+ * @param {string} sceneId
+ * @param {object[]} [extraKeys]
+ * @returns {string}
+ */
+const endsLegend = (sceneId, extraKeys) => {
+  const ends = endsOf(sceneId, extraKeys);
+  const item = (icon, color, label) => `<span class="tb-simed-maplegend__item"><span class="tb-simed-maplegend__sample"><span class="tb-simed-legend tb-simed-legend--short" style="border-top-color:${color}"></span><span style="display:inline-flex;color:${color}">${ic(icon, 14)}</span></span>${label}</span>`;
+  return `${ends.some((e) => e.kind === 'finish') ? item('circle-stop', END_COLOR.finish, 'финал: связь от события с реакцией «Завершить прогон»') : ''}${ends.some((e) => e.kind === 'fail') ? item('circle-x', END_COLOR.fail, 'провал сцены: значок на каждую ошибку') : ''}${extraKeys?.length ? `<span class="tb-simed-maplegend__item"><span class="ou-kbd">${extraKeys[0].keys}</span>сочетание клавиш сцены</span>` : ''}`;
+};
+const layersRow = (off = [], scene = 'Карточка документа', single = ROUTES.filter((r) => !off.includes(r.id)).length === 1 ? ROUTES.find((r) => !off.includes(r.id)) : undefined, extraKeys = undefined) => `<!--wf-ctx-ms:${encodeURIComponent(`<div class="ou-iconbtn-group">${ibtn('pencil', 'Редактировать сцену (Alt+1)', { s: 'l', go: 'scene' })}</div>`)}--><!--wf-ctx-extra:${encodeURIComponent(routeLayers({ off, single }))}-->${row(`<nav class="ou-crumbs" aria-label="Хлебные крошки"><ol class="ou-crumbs__list"><li class="ou-crumbs__item"><a class="ou-crumbs__crumb" href="#" onclick="showState(null,'map');return false"><span class="ou-crumbs__label">Карта</span></a></li><li aria-hidden="true" class="ou-crumbs__sep">${ic('chevron-right', 12)}</li><li class="ou-crumbs__item is-current"><span class="ou-crumbs__crumb" aria-current="page"><span class="ou-crumbs__label">${scene}</span></span></li></ol></nav>`)}<div class="tb-simed-scenelegend" aria-label="Легенда">${ROUTES.filter((r) => !off.includes(r.id)).map((r) => `<span class="tb-simed-maplegend__item"><span class="tb-simed-legend" style="border-top-color:${r.color}"></span>${r.title}</span>`).join('')}<span class="tb-simed-maplegend__item"><span class="tb-simed-scenelegend__disc">${ic('flag', 10)}</span>веха</span><span class="tb-simed-maplegend__item"><span class="tb-simed-scenelegend__disc">${ic('x', 10)}</span>провал маршрута</span><span class="tb-simed-maplegend__item"><span class="tb-simed-routedot-sample"></span>вход в сцену</span><span class="tb-simed-maplegend__item"><span class="tb-simed-routedot-sample is-filled"></span>выход из сцены</span><span class="tb-simed-maplegend__item"><span class="tb-simed-legend tb-simed-legend--arrow"></span>следующая веха</span>${endsLegend(Object.keys(SCENE_TITLE).find((k) => SCENE_TITLE[k] === scene), extraKeys)}</div>`;
 const msPanel = `${phead('Маршрут «Кнопка „+ Создать“» › Веха', 'Ввод в «рег. номер»')}
 ${ff('Засчитана, если', sel('Значение верное', ['Значение верное', 'Любое значение', 'Совпадает с правилом'], { label: 'Засчитана, если' }))}
 ${txt('По правилам поля «рег. номер»: шаблон ^вх[-\\s]?1183$', 'caption tone-muted')}
@@ -1068,6 +1145,36 @@ add('scene-ms-link', 'Р3', 'карта: выделена стрелка вех'
   id: 'scene-ms-link', head: r2head({ mode: 'map' }), left: left(tree({ sel: { kind: 'route', id: 'file' }, stages: true, focus: true })),
   center: `${layersRow(['create', 'keys'])}${sceneCenter('form', { fields: true, faded: new Set(S.form.zones.map((z) => z.id)), extra: msLayer({ off: ['create', 'keys'], selLink: 'file:topic>save' }) }, { fields: true })}`,
   right: linkPanel,
+}));
+// The finale on the second level (decision 87): «Документ зарегистрирован» ends the run on entering, so the link goes from
+// the entry circle to the finale icon, and the scene has no exit circle — nothing happens after the end.
+{
+  const keep = [MS.create, LINKS.create];
+  MS.create = [['in', -120, 988]];
+  LINKS.create = [];
+  const layer = msLayer({ off: ['file', 'keys'], scene: 'done', ends: { entry: [-88, 980], sel: 'finish:scene' } });
+  [MS.create, LINKS.create] = keep;
+  add('scene-ms-final', 'Р3', 'карта: финал в сцене', state({
+    id: 'scene-ms-final', head: r2head({ mode: 'map' }), left: left(tree({ sel: { kind: 'route', id: 'create' }, stages: true, focus: true })),
+    center: `${layersRow(['file', 'keys'], 'Документ зарегистрирован')}${sceneCenter('done', { extra: layer })}`,
+    right: `${phead('Документ зарегистрирован › Финал', 'Вход на сцену → финал')}
+${kv([['Событие', 'Вход на сцену'], ['Реакция', 'Завершить прогон'], ['Условие', 'нет']])}
+${txt('Финал устройства «Монитор WUXGA»: все реакции «Завершить прогон» стоят на этой сцене. Исход решают проверки цели.', 'body-s')}
+${btn('Открыть реакцию', { v: 'ghost', s: 's', icon: 'zap', go: 'end-finish' })}
+${txt('Связь следует из реакции: её не перетаскивают и не удаляют — меняют или убирают саму реакцию.', 'caption tone-muted')}`,
+  }));
+}
+// A key binding with an end (decision 87): it has no place on the screenshot, so its plaque stands under the frame and the
+// link starts there. Escape with a filled card is illustrative — the example has no such key; together with «Отмена» it
+// shows a fail icon per error.
+const ESC_KEY = { id: 'form-esc', keys: 'Escape', reaction: { branches: [{ when: { filled: ['num', 'topic'] }, effects: [{ fail: true, error: 'Закрыл карточку без сохранения' }] }], otherwise: [{ goto: 'list' }] } };
+add('scene-ms-key', 'Р3', 'карта: сочетание клавиш и провал сцены', state({
+  id: 'scene-ms-key', head: r2head({ mode: 'map' }), left: left(tree({ sel: { kind: 'route', id: 'create' }, stages: true, focus: true })),
+  center: `${layersRow(['file', 'keys'], 'Карточка документа', undefined, [ESC_KEY])}${sceneCenter('form', { fields: true, faded: new Set(S.form.zones.map((z) => z.id)), extra: msLayer({ off: ['file', 'keys'], ends: { extraKeys: [ESC_KEY], sel: 'fail:form-esc' } }) }, { fields: true })}`,
+  right: `${phead('Карточка документа › Провал', 'Escape → провал')}
+${kv([['Событие', 'Сочетание Escape'], ['Реакция', 'Провал: Закрыл карточку без сохранения'], ['Условие', 'если заполнены: рег. номер, тема']])}
+${btn('Открыть реакцию', { v: 'ghost', s: 's', icon: 'zap', go: 'reactions' })}
+${txt('Места на скриншоте у сочетания нет, поэтому связь идёт от его плашки под кадром. Провал сцены — значок на каждую ошибку: у «Отмены» своя ошибка и свой значок.', 'caption tone-muted')}`,
 }));
 
 
@@ -1176,11 +1283,11 @@ wire('routes', '<button type="button" class="ou-iconbtn ou-iconbtn--ghost ou-ico
   const keep = [MS.file, LINKS.file];
   MS.file = [['in', -120, 700], ['item', 340, 176], ['out', 1976, 700]];
   LINKS.file = [['in', 'item'], ['item', 'out']];
-  const layer = msLayer({ off: ['create', 'keys'], sel: 'file:item' });
+  const layer = msLayer({ off: ['create', 'keys'], sel: 'file:item', scene: 'list' });
   // Folded, the milestone of «Создать входящий» gathers at the visible ancestor «Файл», signed with its path; the arrows
   // go to that flag.
   MS.file = [['in', -120, 700], ['item', 83, 140], ['out', 1976, 700]];
-  const foldedLayer = msLayer({ off: ['create', 'keys'] });
+  const foldedLayer = msLayer({ off: ['create', 'keys'], scene: 'list' });
   [MS.file, LINKS.file] = keep;
   const foldedPath = `<span class="tb-simed-mscond" style="left:${(24 / 1920) * 100}%;top:${(184 / 1200) * 100}%;--rc:${route.color}">Файл › Создать входящий</span>`;
   const path = `<span class="tb-simed-mscond" style="left:${(452 / 1920) * 100}%;top:${(148 / 1200) * 100}%;--rc:${route.color}">Файл › Создать входящий</span>`;
@@ -1432,17 +1539,18 @@ const NOTES = [
   ['Вид информационной системы', 'Р1', 'look: текст поля, рамка и фон, курсор, выделение, рамка фокуса; fonts[{ id, family, weight, style, file }]', 'Вид всего, что внутри кадра и изображает информационную систему; вне кадра — шаблон теста (решение 48). Умолчание ядра → look сценария → свойства места поля и зоны; у места поля значение из сценария подписано «как в сценарии», своё сбрасывается «Вернуть как в сценарии». Цвет — пипеткой со сцены: лупа у указателя, клик берёт цвет, Esc отменяет. Шрифты — файлы WOFF2, WOFF, TTF, OTF до 1 МБ, все до 4 МБ; формат проверяется по содержимому; неиспользуемый — предупреждение проверок (решение 49).'],
   ['Маршрут и вехи', 'Р2, Р3', 'variant.routes[]: rating, milestones[{ id, on: event, when?, via? }], links[{ from, to, fail? }]', 'Маршрут — слой карты своего цвета (категориальные токены DS), слои включаются в легенде. В дереве «Структура» у маршрута значок его цвета; выделен маршрут — центр показывает карту только с ним, выделен узел «Маршруты» — со всеми; остальные слои можно включить в легенде. На карте сцен маршрут входит в сцену у пустого кружка и выходит у закрашенного; на сцене — счётчик его вех, двойной клик открывает сцену (второй уровень, крошки «Карта › сцена»). Внутри сцены веха — флажок цвета маршрута на зоне или поле; вход и выход сцены — тоже вехи, кружки за границами кадра сцены: вход слева, выход справа. Стрелки — порядок: из вехи без стрелок дальше может идти любая веха; стрелка — следующая веха задана; несколько стрелок — любая из них («или»); стрелка из входа — какая веха обязана быть первой; стрелка к выходу — после этой вехи сцена заканчивается. Флажки и стрелки разных маршрутов не накладываются — у каждого маршрута своё место у цели. Веха засчитана по условию: у поля по умолчанию «Значение верное» по правилам поля, у вехи можно переопределить («Любое значение», «Совпадает с правилом»); у зоны — действие выполнено, можно добавить условие. Стрелка — обязательная последовательность, её нарушение — провал (если прогон не подходит ни под один другой маршрут); у стрелки — название ошибки и сообщение участнику. Выделенная стрелка вех выглядит как выделенная связь карты сцен: толще, со свечением и с маркерами на концах — их перетаскивают на другую веху, вход или выход, чтобы перебазировать связь; Delete удаляет её. У маршрута могут быть свои ловушки в сцене: внутри сцены это веха со значком провала цвета маршрута и расшифровкой условия рядом («Сохранить, если „Исполнитель“ пуст»); в её ящике — условия провала (тот же редактор условий, что у реакций), название ошибки, сообщение. На карте сцен стрелка к значку провала такого маршрута — в его цвете и видна, пока включён его слой; провал самой сцены (реакция) — красный и виден всегда.'],
 
-  ['Проверка цели', 'Р1', 'goal.checks[]: { field, check } | { done: { scene, action? } }', 'Три вида: значение поля (правила PRD-57), действие выполнено (зона или сочетание задействованы хотя бы раз), экран пройден. Критичная и вес — у всех трёх.'],
+  ['Проверка цели', 'Р1', 'goal.checks[]: { field, check } | { operation, done }', 'Условие над полями и операциями сценария (решение 86): значение поля (правила PRD-57) или состояние операции — выполнена или не выполнена. На сцены и действия сцен проверка не ссылается, поэтому одна для всех устройств. Критичная и вес — у каждой.'],
+  ['Операция', 'Р1', 'operations[]: { id, title }; реакция { operation }', 'Общее для всех устройств описание значимого шага задачи (решение 86). Устройство отмечает операцию реакцией в ветке события своей сцены. Операцию можно объявить и нигде не задействовать — это не ошибка.'],
   ['Поле на сцене', 'Р1', 'fields[] сцены и fields[] сценария', 'Все свойства поля — в свойствах его места на сцене, без отдельных «общих свойств»: «Основное» (какое поле, место и размер, «Редактируется пользователем»), «Значение» (начальное значение, маска, проба), «Проверка» (как заполняется, когда проверяется, вставка), «Верное значение» (блок правил PRD-57), «Подсказка»; «Текст в поле» — своё у каждого места: шрифт (системные), размер, кнопки B и I, выравнивание, цвет, отступ слева. Узел «Поля» в дереве — те же свойства списком полей.'],
   ['Маска ввода', 'Р1', 'fields[].mask', '0 — цифра, А — буква, * — буква или цифра, \\ — следующий символ как есть, остальное — постоянные символы; пусто — без маски. «Проба» показывает набранное так, как оно ляжет в поле: «1183» при маске «ВХ-0000» — «ВХ-1183».'],
   ['Имя изображения', 'Р1', 'media[].title', 'Так изображение называется в галерее, в списках и как файл при выгрузке («Входящие документы.png»). Переименовать на плитке — F2.'],
   ['Вырезка фрагмента', 'Р4', 'media[] (новое изображение)', 'Рамку тянут за маркеры или вводят числа. Форма вырезки — прямоугольник, эллипс или многоугольник, те же три, что у зоны; всё за пределами формы прозрачно, габарит изображения — по форме. «Прозрачный цвет» берут пипеткой с фрагмента; «Допуск» захватывает полутона сглаженного края, иначе вокруг остаётся ореол; «Только фон, соединённый с краем» убирает цвет заливкой от краёв и не трогает замкнутые области внутри. «Результат» — на шахматной подложке. Без прозрачного цвета допуска и переключателя нет. Новое изображение ложится в папку источника; на сцену его ставят элементом поверх скриншота. Из раздела «Отметка» поля окно открывается на скриншоте этой сцены, крупно — отметка мелкая, — и созданное изображение сразу встаёт в свой слот.'],
   ['Вписать с полями', 'Р1', 'scene.elements[0]', 'Скриншот другого размера вписывается с полями или растягивается с обрезкой; зоны и места полей остаются на своих координатах.'],
   ['Строка состояния при рисовании', 'Р1', '—', 'Многоугольник: двойной клик или Enter замыкает, Escape отменяет. Замыкается только при трёх вершинах не на одной прямой.'],
-  ['Веха маршрута без места на сцене', 'Р3', 'routes[].keys: {scene, action}', 'Сочетание клавиш (Ctrl+S) места на холсте не имеет: выделяется в дереве и в списке вех.'],
+  ['Веха маршрута без места на сцене', 'Р3', 'routes[].keys: {scene, action}', 'Сочетание клавиш (Ctrl+S) места на холсте не имеет: выделяется в дереве и в списке вех. На втором уровне карты сочетание с реакцией конца — плашка за нижней границей кадра, от неё идёт связь к значку финала или провала (решение 87).'],
   ['Порядок Tab: «Задать кликами»', 'Р2', 'scene.focus.order', 'Режим, в котором по зонам и полям кликают по порядку; номера появляются на холсте.'],
   ['Стоимость маршрута, прогона, оптимум', 'Р3', 'C(r), C(прогон), C*', 'Стоимость — сумма цен действий (клик 1, фокус 0,5 и т. д.); оптимум — самый дешёвый путь к цели. В интерфейсе — словами, без обозначений формул.'],
-  ['Проверки цели', 'Р1', 'goal.checks', 'Проверяются при входе на сцену успеха.'],
+  ['Проверки цели', 'Р1', 'goal.checks', 'Проверяются в момент финала: реакции «Завершить прогон», которая у устройства стоит на одной сцене (решение 86).'],
   ['Галерея, связанная с папкой', 'Р1', 'mediaFolders', 'Папки галереи соответствуют подпапкам связанной папки.'],
   ['Условие действия', 'Р1', 'when: filled | field+check | visible | all | any | not', 'Список условий одного уровня; при двух и больше — «Все условия» (all) или «Любое условие» (any). Отрицание — в виде условия («Поля не заполнены» — not filled, «Элемент скрыт» — not visible). Значение поля проверяется в момент действия теми же правилами, что «Верное значение». Без условий — «Действие выполняется всегда», ветки «Иначе» нет. Вложенное условие из импорта — строкой «Сложное условие».'],
   ['Место поля: выбор поля', 'Р1', 'scene.fields[]: {field, x, y, w, h}', 'Инструмент «Место поля»: рамку обводят по полю ввода на скриншоте; у рамки открывается список «Какое поле»: «Новое поле…» (строка для названия, Enter создаёт поле в ветке «Поля» сценария) или поле сценария с числом сцен, где оно стоит. Поле, которое уже стоит на этой сцене, недоступно — одно поле на сцену дважды не ставится. Escape отменяет рамку. Ctrl+C и Ctrl+V места на другую сцену ставят то же поле в те же координаты; поле из ветки «Поля» можно перетащить на холст. Зона так не работает: она принадлежит своей сцене, вставка зоны — копия.'],
@@ -1492,11 +1600,11 @@ const SECTIONS = [
   ['Окно и дерево', ['panels-hidden', 'pane-collapsed', 'tree-add', 'tree-menu', 'tree-drag', 'menu-file', 'menu-edit', 'menu-view', 'menu-insert', 'insert-place-scene', 'insert-place-stage']],
   ['Холст', ['scene', 'zone', 'polygon', 'element', 'element-affects', 'zone-element', 'polygon-edit', 'polygon-vertex-drag', 'polygon-vertex-min', 'polygon-vertex-menu']],
   ['Поля', ['field-def', 'field-def-choice', 'field-def-check', 'field', 'field-choice', 'field-check', 'field-list', 'field-pick']],
-  ['Реакции', ['reactions-add', 'zone-cond', 'reactions-kinds', 'reactions-add-case', 'reactions-edit-fx', 'reactions', 'field-commit', 'reactions-choice', 'reactions-hover', 'end-finish', 'end', 'end-cond']],
+  ['Реакции', ['reactions-add', 'zone-cond', 'reactions-kinds', 'reactions-add-case', 'reactions-edit-fx', 'reactions', 'field-commit', 'reactions-choice', 'reactions-hover', 'end-finish', 'end', 'end-cond', 'reactions-op']],
   ['Клавиатура', ['key', 'focus-order', 'menu-bar', 'group', 'menu-pick', 'cost', 'menu-desc', 'menu-context']],
-  ['Сценарий и цель', ['scenario', 'scenario-settings', 'scenario-settings-research', 'goal-check', 'research', 'research-zone', 'stage', 'look', 'look-pick', 'look-fonts', 'look-font-pick', 'look-font-custom', 'field-inherit']],
+  ['Сценарий и цель', ['scenario', 'scenario-settings', 'scenario-settings-research', 'goal-check', 'research', 'research-zone', 'stage', 'look', 'look-pick', 'look-fonts', 'look-font-pick', 'look-font-custom', 'field-inherit', 'operation-def']],
   ['Устройства', ['device', 'variant', 'devices', 'devices-two', 'scene-mirror', 'paste-recalc', 'paste-clear']],
-  ['Маршруты и карта', ['routes', 'route-new', 'route-edit', 'route-pick', 'map', 'map-select', 'map-link-sel', 'map-link', 'map-link-menu', 'map-opt', 'map-zoom', 'map-routes-off', 'scene-ms', 'scene-ms-place', 'scene-ms-draw', 'scene-ms-enter', 'scene-ms-link', 'scene-ms-fail', 'scene-ms-menu', 'scene-ms-menu-folded', 'map-link-action', 'scene-ms-all']],
+  ['Маршруты и карта', ['routes', 'route-new', 'route-edit', 'route-pick', 'map', 'map-select', 'map-link-sel', 'map-link', 'map-link-menu', 'map-opt', 'map-zoom', 'map-routes-off', 'scene-ms', 'scene-ms-place', 'scene-ms-draw', 'scene-ms-enter', 'scene-ms-link', 'scene-ms-fail', 'scene-ms-menu', 'scene-ms-menu-folded', 'map-link-action', 'scene-ms-all', 'scene-ms-final', 'scene-ms-key']],
   ['Прогон', ['run-device', 'run', 'run-done', 'run-axes', 'run-research', 'route-record', 'run-context']],
   ['Изображения', ['images-open', 'images-drag', 'library', 'upload-drop', 'upload', 'library-view', 'library-small', 'library-menu', 'library-preview', 'library-folder', 'replace-menu', 'replace-size', 'fragment', 'fragment-menu', 'fragment-mark']],
   ['Проверки и сохранение', ['checks', 'checks-clean', 'save-dirty', 'save-close', 'save-revert', 'restore', 'conflict']],
@@ -1565,7 +1673,7 @@ const html = `<!doctype html>
   <link rel="stylesheet" href="/docs/wireframes/prd7-shared.css?v=4" />
   <script defer src="/docs/wireframes/prd7-shared.js?v=2"></script>
   <link rel="stylesheet" href="/docs/wireframes/ds/wf-utils.css?v=4" />
-  <link rel="stylesheet" href="/docs/wireframes/tb-components.css?v=98" />
+  <link rel="stylesheet" href="/docs/wireframes/tb-components.css?v=99" />
   <style>
     /* ─── Эскизный фрейм ─── */
     body { --wf-nav-offset: var(--wf-size-52); }

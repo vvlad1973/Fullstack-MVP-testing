@@ -7,8 +7,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import {
-  ROOT, S, V, endOf, MEDIA, ROUTES as MAP_ROUTES, SCENE_TITLE, FT, FD, IMG, zt, ic, btn, ibtn, seg, tag, sel, inp, area, ff, sw, swBare, xywh,
-  row, col, grow, txt, acc, accItem, grid, kpi, card, esc,
+  ROOT, S, V, endOf, endsOf, MEDIA, ROUTES as MAP_ROUTES, SCENE_TITLE, FT, FD, IMG, zt, ic, btn, ibtn, seg, tag, sel, inp, area, ff, sw, swBare, xywh,
+  row, col, grow, txt, acc, accItem, grid, kpi, card, esc, OT, OPERATIONS,
 } from './lib.mjs';
 import { phead, STAGES, node } from './shell.mjs';
 import { deviceProps } from './devices.mjs';
@@ -17,7 +17,7 @@ import { LOOK, colorRow, textToggles, fontMenu } from './look.mjs';
 
 const SCENE_OPTS = Object.values(SCENE_TITLE);
 // Show, hide and toggle reach elements and field placements alike (decision 25 of 2026-10-18).
-const EFFECTS = ['Перейти на сцену', 'Показать', 'Скрыть', 'Переключить видимость', 'Отказ системы', 'Вписать значение', 'Очистить поле', 'Завершить прогон', 'Провал'];
+const EFFECTS = ['Перейти на сцену', 'Показать', 'Скрыть', 'Переключить видимость', 'Отказ системы', 'Вписать значение', 'Очистить поле', 'Отметить операцию', 'Завершить прогон', 'Провал'];
 // Roles of a zone (owner, 2026-10-18): the way is defined by routes — a zone in a route is part of it, a zone in no route
 // is an extra step; the author sets only «Ошибочный путь» and «Нейтральная».
 const ROLES = ['По маршрутам', 'Ошибочный путь', 'Нейтральная'];
@@ -137,8 +137,8 @@ ${ff('Размер сцены', txt('1920 × 1200', 'body-s'), { desc: 'Разм
 ${ff('Положение в сценарии', col(`${row(`${txt('Этап', 'body-s tone-muted')}${grow}${txt(STAGES.find((st) => st.scenes.includes(id))?.title ?? 'вне этапов', 'body-s')}`)}
 ${sw('Стартовая', id === V.start, { dis: true })}
 ${sw('Провал при входе', end === 'fail', { dis: true })}
-${sw('Финальная', end === 'finish', { dis: true })}
-${sw('Есть условия провала (ловушки)', traps, { dis: true })}`, 2), { desc: 'Только чтение: стартовую сцену задаёт дерево, вход на сцену — её реакции, ловушки — маршруты' })}
+${sw('Финальная', endsOf(id).some((x) => x.kind === 'finish'), { dis: true })}
+${sw('Есть условия провала (ловушки)', traps, { dis: true })}`, 2), { desc: 'Только чтение: стартовую сцену задаёт дерево, провал при входе — реакции входа, финальную — реакция «Завершить прогон» на любом событии сцены, ловушки — маршруты' })}
 ${ff('Реакции', reactionsLink(id, `scene:${id}`, o.over))}`;
 }
 
@@ -598,6 +598,7 @@ export function effectText(e) {
   if (e.set) return `Вписать: ${FT[e.set]} = ${e.value}`;
   if (e.clear) return `Очистить: ${FT[e.clear]}`;
   if (e.refuse) return 'Отказ системы';
+  if (e.operation) return `Отметить операцию «${OT[e.operation]}»`;
   if (e.finish) return 'Завершить прогон';
   if (e.fail) return `Провал${e.error ? `: ${e.error}` : ''}`;
   return '';
@@ -779,10 +780,10 @@ export function eventPanel(sceneId, source, over = {}, o = {}) {
   const fxLine = (e) => {
     const open = o.editFx === fxIdx;
     fxIdx += 1;
-    const KIND = { goto: 'Перейти на сцену', show: 'Показать', hide: 'Скрыть', toggle: 'Переключить видимость', set: 'Вписать значение', clear: 'Очистить поле', refuse: 'Отказ системы', finish: 'Завершить прогон', fail: 'Провал' };
+    const KIND = { goto: 'Перейти на сцену', show: 'Показать', hide: 'Скрыть', toggle: 'Переключить видимость', set: 'Вписать значение', clear: 'Очистить поле', refuse: 'Отказ системы', operation: 'Отметить операцию', finish: 'Завершить прогон', fail: 'Провал' };
     const k = Object.keys(KIND).find((x) => e[x] !== undefined);
     const tgt = e.goto ? SCENE_TITLE[e.goto] : e.set ? FT[e.set] : e.clear ? FT[e.clear] : (e.show ?? e.hide ?? e.toggle ?? '');
-    const editor = open ? popover('Реакция', `${ff('Что сделать', full(sel(KIND[k], EFFECTS, { label: 'Реакция' })))}${k === 'fail' ? `${ff('Название ошибки', inp(e.error ?? '', { label: 'Название ошибки', ph: 'для протокола и аналитики' }))}${ff('Сообщение участнику', area(e.message ?? '', { label: 'Сообщение участнику' }))}${txt('Прогон заканчивается провалом сразу, проверки цели не смотрятся', 'caption tone-muted')}` : k === 'finish' ? (o.research ? `${ff('Финал', sel('Зарегистрировал документ', ['Зарегистрировал документ', 'Удалил документ', 'Новый финал…'], { label: 'Финал' }))}${sw('Целевой финал', true)}${ff('Сообщение участнику', area('Документ зарегистрирован в журнале входящих.', { label: 'Сообщение участнику' }))}` : `${ff('Сообщение участнику', area(e.message ?? '', { label: 'Сообщение участнику' }))}${txt('Исход решают проверки цели: успех, частичный успех, иначе провал', 'caption tone-muted')}`) : k === 'refuse' ? '' : `${ff('С чем', full(sel(tgt, e.goto ? SCENE_OPTS : [tgt], { label: 'С чем' })))}${ff('Задержка, мс', inp(e.delayMs ? String(e.delayMs) : '', { label: 'Задержка, мс', ph: 'нет', w: 'var(--wf-size-100)' }))}`}`, 'Убрать реакцию') : '';
+    const editor = open ? popover('Реакция', `${ff('Что сделать', full(sel(KIND[k], EFFECTS, { label: 'Реакция' })))}${k === 'fail' ? `${ff('Название ошибки', inp(e.error ?? '', { label: 'Название ошибки', ph: 'для протокола и аналитики' }))}${ff('Сообщение участнику', area(e.message ?? '', { label: 'Сообщение участнику' }))}${txt('Прогон заканчивается провалом сразу, проверки цели не смотрятся', 'caption tone-muted')}` : k === 'finish' ? (o.research ? `${ff('Финал', sel('Зарегистрировал документ', ['Зарегистрировал документ', 'Удалил документ', 'Новый финал…'], { label: 'Финал' }))}${sw('Целевой финал', true)}${ff('Сообщение участнику', area('Документ зарегистрирован в журнале входящих.', { label: 'Сообщение участнику' }))}` : `${ff('Сообщение участнику', area(e.message ?? '', { label: 'Сообщение участнику' }))}${txt('Исход решают проверки цели: успех, частичный успех, иначе провал. Все реакции «Завершить прогон» устройства стоят на одной сцене — это его финал', 'caption tone-muted')}`) : k === 'operation' ? `${ff('Операция', full(sel(OT[e.operation], [...OPERATIONS.map((x) => x.title), 'Новая операция…'], { label: 'Операция' })))}${txt('Операция общая для всех устройств. В условиях цели она «выполнена», если отмечена хоть раз за прогон', 'caption tone-muted')}` : k === 'refuse' ? '' : `${ff('С чем', full(sel(tgt, e.goto ? SCENE_OPTS : [tgt], { label: 'С чем' })))}${ff('Задержка, мс', inp(e.delayMs ? String(e.delayMs) : '', { label: 'Задержка, мс', ph: 'нет', w: 'var(--wf-size-100)' }))}`}`, 'Убрать реакцию') : '';
     // The line is a button: on hover its background lights up and a pencil shows next to the remove button.
     const hover = o.hoverFx === fxIdx - 1;
     return `<div class="tb-simed-sw__fx${open ? ' is-editing' : ''}${hover ? ' is-hover' : ''}" role="button" tabindex="0"${open ? ' style="position:relative"' : ''}><span class="tb-simed-sw__arrow" aria-hidden="true">→</span>${txt(`${effectText(e).replace(/^./, (c) => c.toLowerCase())}${e.delayMs ? `, через ${delayText(e)}` : ''}`, 'body-s')}<span class="tb-simed-sw__edit">${ibtn('pencil', 'Изменить реакцию', { s: 'xs' })}</span>${ibtn('x', 'Убрать реакцию', { s: 'xs' })}${hover ? `<span class="tb-simed-sw__cursor" aria-hidden="true">${ic('mouse-pointer-2', 16)}</span>` : ''}${editor}</div>`;

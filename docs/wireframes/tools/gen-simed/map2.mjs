@@ -5,7 +5,7 @@
  * only (decision 81, 2026-10-19): a line between two cards is a transition of a declared route, there is no graph
  * of every possible transition — the system cannot know it, and outside the routes the participant is free.
  */
-import { S, SCENE_TITLE, IMG, MEDIA, ic, txt, endOf, ROUTES } from './lib.mjs';
+import { S, SCENE_TITLE, IMG, MEDIA, ic, txt, zt, endOf, endsOf, ROUTES } from './lib.mjs';
 
 const COLW = 280;
 const ROWH = 248;
@@ -14,7 +14,8 @@ const NH = 184;
 const X0 = 32;
 const Y0 = 48;
 /** Map size in px. */
-export const MAP2_W = X0 * 2 + COLW * 10 + NW;
+// Room to the right of the last column for the finale of the device (decision 87).
+export const MAP2_W = X0 * 2 + COLW * 10 + NW + 240;
 export const MAP2_H = Y0 + ROWH * 2 + NH + 40;
 
 /** Rows: 0 — loops above the main path, 1 — the main path, 2 — branches. */
@@ -85,7 +86,7 @@ export function mapView2(o = {}) {
   o = { routes: true, ...o };
   const lanes = [[0, 2, 'Начало работы'], [2, 7, 'Регистрация'], [9, 2, 'Сохранение']]
     .map(([c, n, t]) => `<div class="tb-simed-lane" style="left:${X0 + c * COLW - 16}px;width:${n * COLW}px">${txt(t, 'caption w-semibold tone-muted')}</div>`).join('');
-  const colors = { path: 'var(--ou-accent-default)', alt: 'var(--ou-accent-default)', trap: 'var(--ou-error-default)' };
+  const colors = { path: 'var(--ou-accent-default)', alt: 'var(--ou-accent-default)', trap: 'var(--ou-error-default)', finish: 'var(--ou-fg-muted)' };
   // A marker per route colour too: a route's own fail arrow ends in its colour.
   for (const r of ROUTES) colors[`route-${r.id}`] = r.color;
   const markers = Object.entries(colors).map(([r, c]) => `<marker id="tb-arr2-${uid}-${r}" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="14" markerHeight="14" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" style="fill:${c}"/></marker>`).join('');
@@ -115,7 +116,8 @@ export function mapView2(o = {}) {
     // An end on entering the scene is an icon in the top right corner of the card (owner, 2026-10-18).
     const end = endOf(id);
     const status = end === 'fail' ? `<span class="tb-simed-card__status" role="img" aria-label="Провал при входе" title="Провал при входе" style="color:var(--ou-error-default)">${ic('circle-x', 20)}</span>`
-      : end === 'finish' ? `<span class="tb-simed-card__status" role="img" aria-label="Завершить прогон: исход по проверкам цели" title="Завершить прогон: исход по проверкам цели" style="color:var(--ou-fg-muted)">${ic('circle-stop', 20)}</span>`
+      // The finale is a reaction «Завершить прогон» on any event of the scene, not only on entering (decision 87).
+      : endsOf(id).some((x) => x.kind === 'finish') ? `<span class="tb-simed-card__status" role="img" aria-label="Финал устройства: исход по проверкам цели" title="Финал устройства: исход по проверкам цели" style="color:var(--ou-fg-muted)">${ic('circle-stop', 20)}</span>`
       : id === 'home' ? `<span class="tb-simed-card__status" role="img" aria-label="Старт" title="Старт" style="color:var(--ou-accent-default)">${ic('circle-play', 20)}</span>` : '';
     const counts = [[(sc.zones ?? []).length, 'зон'], [(sc.fields ?? []).length, 'полей'], [(sc.keys ?? []).length, 'сочетаний']].filter(([n]) => n).map(([n, w]) => `${w} ${n}`).join(' · ');
     const details = counts || 'нет зон';
@@ -138,7 +140,18 @@ export function mapView2(o = {}) {
   // Fails stay on every map view, routes mode included: they are not a property of a route (owner, 2026-10-18).
   // A route's own trap: the arrow in the route colour, only while its layer is on.
   const routeFails = o.routes ? ROUTES.filter((r) => !(o.routesOff ?? []).includes(r.id)).flatMap((r) => (r.fails ?? []).map((f) => failOut(f.scene, f.label, 56, 200, r))) : [];
-  const ends = [failOut('form', 'Отмена, если поля заполнены', -56), ...routeFails];
+  // The finale of the device (decision 87): one per device, so one such arrow on the map — the pair of the start; neutral,
+  // shown with any layers. Its label names the events that end the run.
+  const finaleScene = Object.keys(POS).find((id) => endsOf(id).some((x) => x.kind === 'finish'));
+  const finaleOut = (() => {
+    if (!finaleScene) return null;
+    const src = endsOf(finaleScene).filter((x) => x.kind === 'finish').map((x) => (x.source === 'scene' ? 'при входе на сцену' : zt(x.source))).join(', ');
+    const [px, py] = R(finaleScene);
+    const [mx, my] = [px + 200, py];
+    const tip = `Финал устройства · ${src}`;
+    return { svg: `<path class="tb-simed-edge" style="stroke:var(--ou-fg-muted)" d="M ${px} ${py} L ${mx - 22} ${my}" marker-end="url(#tb-arr2-${uid}-finish)"/><text class="tb-simed-edge__lbl" x="${px + 8}" y="${py - 8}" text-anchor="start">${src}</text>`, html: `<span class="tb-simed-failout" data-wf-demo style="left:${mx}px;top:${my}px;color:var(--ou-fg-muted)" role="img" aria-label="${tip}" title="${tip}">${ic('circle-stop', 40)}</span>` };
+  })();
+  const ends = [failOut('form', 'Отмена, если поля заполнены', -56), ...routeFails, ...(finaleOut ? [finaleOut] : [])];
   // Route layers (owner, 2026-10-18): each switched-on route in its colour, side by side with a fixed offset so two
   // routes never lie on one line; a hollow circle where the route enters a scene, a filled one where it leaves.
   const on = o.routes ? ROUTES.filter((r) => !(o.routesOff ?? []).includes(r.id)) : [];
@@ -178,12 +191,12 @@ ${[['mouse-pointer-click', 'Сохранить и закрыть', 'мышь'], 
   const failLeg = `<span class="tb-simed-maplegend__item"><span class="tb-simed-maplegend__sample"><span class="tb-simed-legend tb-simed-legend--trap tb-simed-legend--short"></span><span style="display:inline-flex;color:var(--ou-error-default)">${ic('circle-x', 14)}</span></span>провал по действию на сцене</span>`;
   // Legends explain what is drawn and nothing else — no switches, no ratings (owner, 2026-10-18).
   const line = (cls, label, style = '') => `<span class="tb-simed-maplegend__item"><span class="tb-simed-legend ${cls}"${style}></span>${label}</span>`;
-  const corner = `${mark('circle-play', 'var(--ou-accent-default)', 'старт')}${mark('circle-x', 'var(--ou-error-default)', 'провал при входе на сцену')}${mark('circle-stop', 'var(--ou-fg-muted)', 'конец, исход по проверкам цели')}`;
+  const corner = `${mark('circle-play', 'var(--ou-accent-default)', 'старт')}${mark('circle-x', 'var(--ou-error-default)', 'провал при входе на сцену')}${mark('circle-stop', 'var(--ou-fg-muted)', 'сцена финала')}`;
   const shownRoutes = ROUTES.filter((r) => !(o.routesOff ?? []).includes(r.id));
   // The optimum is the cheapest declared route (decision 82); the other routes fade while it is highlighted.
   const optLeg = o.opt ? line('tb-simed-legend--opt', `оптимум — маршрут «${OPT_ROUTE.title}»`, ` style="border-top-color:${OPT_ROUTE.color}"`) + line('tb-simed-legend--faded', 'другие маршруты') : '';
   // Lines on the map are route transitions only (decision 81): no «лишний шаг», no «ошибочный путь».
-  const legend = `<div class="ou-card ou-card--outlined tb-simed-maplegend tb-simed-maplegend--cols" aria-label="Легенда">${optLeg}${shownRoutes.map((r) => line('', r.title, ` style="border-top-color:${r.color}"`)).join('')}<span class="tb-simed-maplegend__item"><span class="tb-simed-routedot-sample"></span>вход маршрута в сцену</span><span class="tb-simed-maplegend__item"><span class="tb-simed-routedot-sample is-filled"></span>выход маршрута из сцены</span>${failLeg.replace('провал по действию на сцене', 'провал по действию')}<span class="tb-simed-maplegend__item"><span class="tb-simed-maplegend__ico"><span class="tb-simed-card__mark"><span style="background:var(--ou-fg-muted)"></span>3</span></span>вехи: число вех маршрута в сцене</span>${corner}</div>`;
+  const legend = `<div class="ou-card ou-card--outlined tb-simed-maplegend tb-simed-maplegend--cols" aria-label="Легенда">${optLeg}${shownRoutes.map((r) => line('', r.title, ` style="border-top-color:${r.color}"`)).join('')}<span class="tb-simed-maplegend__item"><span class="tb-simed-routedot-sample"></span>вход маршрута в сцену</span><span class="tb-simed-maplegend__item"><span class="tb-simed-routedot-sample is-filled"></span>выход маршрута из сцены</span>${failLeg.replace('провал по действию на сцене', 'провал по действию')}<span class="tb-simed-maplegend__item"><span class="tb-simed-maplegend__sample"><span class="tb-simed-legend tb-simed-legend--short" style="border-top-color:var(--ou-fg-muted)"></span><span style="display:inline-flex;color:var(--ou-fg-muted)">${ic('circle-stop', 14)}</span></span>финал устройства: исход по проверкам цели</span><span class="tb-simed-maplegend__item"><span class="tb-simed-maplegend__ico"><span class="tb-simed-card__mark"><span style="background:var(--ou-fg-muted)"></span>3</span></span>вехи: число вех маршрута в сцене</span>${corner}</div>`;
   // A menu is chrome, not part of the diagram: at a fitted scale it is drawn over the map at its own size.
   const item = (icon, title, meta = '') => `<button type="button" class="ou-menu__item" role="menuitem"><span class="ou-menu__item-ico">${ic(icon, 16)}</span><span class="ou-menu__item-text"><span class="ou-menu__item-title">${title}</span></span><span class="ou-menu__item-meta">${meta}</span></button>`;
   // A new arrow on the whole map (decision 81): first the route it belongs to; the map then switches to that route.

@@ -50,8 +50,47 @@ for (const sc of Object.values(S)) {
   delete fc.error;
   fc.reaction = { branches: [{ when: { filled: ['num', 'topic'] }, effects: [{ fail: true, error: 'Отменил заполненную карточку', message: 'Введённые данные потеряны' }] }], otherwise: fc.effects };
 }
+// Operations (decision 86): common to every device, as fields are; a device marks one by a reaction in a branch of an event
+// of its own scene. «Зарегистрировать документ» is marked by «ОК» of the confirmation and checked by the goal;
+// «Отправить на согласование» is declared and used nowhere — allowed, neither an error nor a warning.
+/** Operations of the scenario. */
+export const OPERATIONS = [
+  { id: 'register', title: 'Зарегистрировать документ' },
+  { id: 'approve', title: 'Отправить на согласование' },
+];
+/** Operation titles by id. */
+export const OT = Object.fromEntries(OPERATIONS.map((x) => [x.id, x.title]));
+{
+  const ok = S['form-confirm'].zones.find((z) => z.id === 'confirm-ok');
+  ok.effects = [{ operation: 'register' }, ...ok.effects];
+  SC.goal.checks.push({ operation: 'register', done: true, critical: true, weight: 1 });
+}
 /** How a run ends on entering a scene: `finish`, `fail` or nothing. */
 export const endOf = (id) => ((S[id]?.onEnter ?? []).find((e) => e.fail) ? 'fail' : (S[id]?.onEnter ?? []).find((e) => e.finish) ? 'finish' : '');
+/**
+ * Ends of a scene on any of its events (decision 87): every reaction «Завершить прогон» or «Провал» with its source —
+ * `scene` for entering, a zone or key id otherwise — and the condition of its branch, if any.
+ * @param {string} id scene id
+ * @param {object[]} [extraKeys] illustrative key bindings added by one state only
+ * @returns {{kind: 'finish'|'fail', source: string, error?: string, when?: object}[]}
+ */
+export const endsOf = (id, extraKeys = []) => {
+  const sc = S[id];
+  if (!sc) return [];
+  const out = [];
+  const scan = (effects, source, when) => (effects ?? []).forEach((e) => {
+    if (e.finish) out.push({ kind: 'finish', source, when });
+    if (e.fail) out.push({ kind: 'fail', source, error: e.error, when });
+  });
+  scan(sc.onEnter, 'scene');
+  for (const a of [...(sc.zones ?? []), ...(sc.keys ?? []), ...extraKeys]) {
+    if (a.reaction) {
+      a.reaction.branches.forEach((b) => scan(b.effects, a.id, b.when));
+      scan(a.reaction.otherwise, a.id);
+    } else scan(a.effects, a.id, a.when);
+  }
+  return out;
+};
 /**
  * Declared routes of the reference (owner, 2026-10-18): a colour each — categorical DS tokens, not the role colours;
  * scenes the route passes through; milestones inside the card with order links.

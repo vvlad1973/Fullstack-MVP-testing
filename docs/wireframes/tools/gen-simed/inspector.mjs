@@ -1,10 +1,10 @@
 /**
  * @module gen-simed/inspector
  * @description Inspector panels for the scenario-level nodes of the structure tree: the scenario
- * root (task, kind, settings), a field definition, a goal check and a stage. They replace the
+ * root (task, kind, settings), a field definition, an operation, a goal check and a stage. They replace the
  * former «Параметры сценария» window: the whole model is edited as tree + inspector.
  */
-import { SC, FT, FD, ic, btn, ibtn, seg, sel, inp, area, ff, sw, col, txt, acc, accItem, grid } from './lib.mjs';
+import { SC, FT, FD, OT, OPERATIONS, grow, ic, btn, ibtn, seg, sel, inp, area, ff, sw, col, txt, acc, accItem, grid } from './lib.mjs';
 import { phead, STAGES } from './shell.mjs';
 
 /** Two fields side by side, DS form group that can shrink. */
@@ -58,19 +58,44 @@ ${ff('Подсказка к полю', area('Номер указан в зада
 }
 
 /**
- * Goal check.
- * @param {string} field checked field id
+ * Goal check (decision 86): a condition over the fields and the operations of the scenario, one for every device.
+ * @param {string} key checked field id, or `op:<operation id>`
  * @returns {string}
  */
-export function goalCheckPanel(field) {
-  const c = SC.goal.checks.find((x) => x.field === field);
-  return `${phead('Сценарий › Цель', FT[field])}
-${ff('Что проверяем', seg(['Поле', 'Действие', 'Экран'], 0, { stretch: true, label: 'Что проверяем' }))}
-${ff('Поле', sel(FT[field], Object.values(FT), { label: 'Поле' }))}
-${ff('Проверка', sel('Проверка поля', ['Проверка поля', 'Своя проверка'], { label: 'Проверка' }))}
+export function goalCheckPanel(key) {
+  const op = key.startsWith('op:') ? key.slice(3) : '';
+  const c = SC.goal.checks.find((x) => (op ? x.operation === op : x.field === key));
+  const total = SC.goal.checks.reduce((s, x) => s + x.weight, 0);
+  const what = op
+    ? `${ff('Операция', sel(OT[op], OPERATIONS.map((x) => x.title), { label: 'Операция' }))}
+${ff('Состояние', seg(['выполнена', 'не выполнена'], c.done ? 0 : 1, { stretch: true, label: 'Состояние операции' }))}`
+    : `${ff('Поле', sel(FT[key], Object.values(FT), { label: 'Поле' }))}
+${ff('Проверка', sel('Проверка поля', ['Проверка поля', 'Своя проверка'], { label: 'Проверка' }))}`;
+  return `${phead('Сценарий › Цель', op ? OT[op] : FT[key])}
+${ff('Что проверяем', seg(['Поле', 'Операция'], op ? 1 : 0, { stretch: true, label: 'Что проверяем' }))}
+${what}
 ${sw('Критичная', !!c.critical)}
 ${ff('Вес', inp(String(c.weight), { label: 'Вес', w: 'var(--wf-size-120)' }))}
-${txt('Вес всех проверок 5 · частичный исход от 0,6 до 0,8 · сцена успеха «Документ зарегистрирован»', 'body-s tone-muted')}`;
+${txt(`Вес всех проверок ${total} · проверки одни для всех устройств и судятся в момент финала · финал «Монитор WUXGA» — вход на сцену «Документ зарегистрирован»`, 'body-s tone-muted')}`;
+}
+
+/**
+ * Operation (decision 86): common to every device; where each device marks it, and whether the goal checks it.
+ * @param {string} id operation id
+ * @returns {string}
+ */
+export function operationPanel(id) {
+  const used = id === 'register';
+  const where = used
+    ? `<div class="tb-simed-routescene" onclick="showState(null,'reactions-op')" role="button" tabindex="0"><span class="tb-simed-routescene__ico">${ic('monitor', 14)}</span>${txt('Монитор WUXGA: «Карточка · подтверждение» › клик «ОК»', 'body-s')}${grow}${ic('chevron-right', 14)}</div>`
+    : txt('Ни одна реакция не отмечает операцию', 'body-s tone-muted');
+  const goal = used ? txt('«Зарегистрировать документ: выполнена» — критичная, вес 1', 'body-s') : txt('Не участвует', 'body-s tone-muted');
+  return `${phead('Сценарий › Операции', OT[id])}
+${two(ff('Название', inp(OT[id], { label: 'Название' })), ff('Идентификатор', inp(id, { label: 'Идентификатор' })))}
+${ff('Где отмечается', `<div class="ou-stack ou-stack--gap-0">${where}</div>`, { desc: 'Отмечает реакция «Отметить операцию» в ветке события сцены' })}
+${ff('В условиях цели', goal)}
+${txt(used ? 'Операция в условиях цели должна отмечаться на каждом устройстве, иначе цель там не выполнить' : 'Операцию можно объявить и нигде не задействовать — это не ошибка', 'caption tone-muted')}
+${btn('Удалить операцию', { v: 'ghost', s: 's', icon: 'trash-2' })}`;
 }
 
 /**
