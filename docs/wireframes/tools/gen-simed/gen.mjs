@@ -22,94 +22,15 @@ import { DEVICES } from './shell.mjs';
 import { lookOverlay, pipetteOverlay, lookPanel } from './look.mjs';
 import { header, tree, left, dock, state, tools, caption, endTags, STAGES, zoomCtl, phead, node } from './shell.mjs';
 import {
-  scenePanel, zonePanel, elementPanel, fieldPanel, keyPanel, variantPanel, routePanel, routesPanel, orderPanel,
+  scenePanel, zonePanel, elementPanel, fieldPanel, fieldNewPanel, keyPanel, variantPanel, routePanel, routesPanel, orderPanel,
   imagePanel, dialog, reactionsTree, eventPanel, addEventMenu,
 } from './panels.mjs';
 
 const R2SUB = 'Контрольный · Монитор WUXGA · 16 сцен · 3 этапа · 3 маршрута';
 const routeChip = (name) => `<span class="ou-chip ou-chip--s ou-chip--removable"><span class="ou-chip__icon">${ic('route', 14)}</span><button type="button" class="ou-chip__action">Маршрут: ${name}</button><button type="button" class="ou-chip__close" aria-label="Снять маршрут">${ic('x', 10)}</button></span>`;
-const sceneCenter = (id, canvasOpts = {}, toolOpts = {}, capExtra = '') => `${tools(toolOpts)}<div class="wf-simed__view">${canvas(id, canvasOpts)}</div>${caption(id, (toolOpts.route ? routeChip(toolOpts.route) : '') + capExtra)}`;
+const sceneCenter = (id, canvasOpts = {}, toolOpts = {}, capExtra = '') => `${tools(toolOpts)}<div class="wf-simed__view">${canvas(id, canvasOpts)}</div>${caption(id, (toolOpts.route ? routeChip(toolOpts.route) : '') + capExtra, toolOpts.drawn ?? 0)}`;
 
 /* ───────────────────────── Map ───────────────────────── */
-const NODE_W = 120;
-const POS = {
-  home: [24, 48], outgoing: [24, 248], deleted: [24, 448], list: [200, 48], 'list-menu': [200, 248], 'list-delete': [200, 448],
-  form: [392, 48], 'form-exec': [392, 248], 'form-dir': [568, 48],
-  'form-dir-sel-0': [744, 48], 'form-dir-sel-1': [744, 248], 'form-dir-sel-2': [744, 448], 'form-dir-sel-3': [920, 148], 'form-dir-sel-4': [920, 348],
-  'form-confirm': [1120, 48], done: [1120, 248],
-};
-const MAP_W = 1280;
-const MAP_H = 600;
-const OPT_EDGES = new Set(['home>list', 'list>form', 'form>form-dir', 'form-dir>form-dir-sel-2', 'form-dir-sel-2>form', 'form>form-exec', 'form-exec>form', 'form>form-confirm', 'form-confirm>done']);
-const OPT_NODES = new Set(['home', 'list', 'form', 'form-dir', 'form-dir-sel-2', 'form-exec', 'form-confirm', 'done']);
-
-/**
- * Scene-to-scene edges with their best role, labels and keyboard flag.
- * @returns {Array<{from: string, to: string, role: string, labels: string[], key: boolean}>}
- */
-function edges() {
-  const rank = { path: 4, alt: 3, trap: 2, detour: 1 };
-  const map = new Map();
-  for (const sc of V.scenes) {
-    for (const a of [...(sc.zones ?? []), ...(sc.keys ?? [])]) {
-      const g = (a.effects ?? []).find((e) => e.goto);
-      if (!g || g.goto === sc.id || a.role === 'neutral') continue;
-      const k = `${sc.id}>${g.goto}`;
-      const e = map.get(k) ?? { from: sc.id, to: g.goto, role: a.role, labels: [], key: false };
-      if (rank[a.role] > rank[e.role]) e.role = a.role;
-      e.labels.push(a.keys ?? zt(a.id));
-      if (a.keys) e.key = true;
-      map.set(k, e);
-    }
-  }
-  return [...map.values()];
-}
-
-/**
- * Map of the scene graph.
- * @param {{opt?: boolean, chooser?: boolean, selNode?: string}} [o]
- * @returns {string}
- */
-function mapView(o = {}) {
-  const lanes = [[0, 352, 'Начало работы'], [352, 728, 'Регистрация'], [1080, 200, 'Сохранение']]
-    .map(([x, w, t]) => `<div class="tb-simed-lane" style="left:${x}px;width:${w}px">${txt(t, 'caption w-semibold tone-muted')}</div>`).join('');
-  const colors = { path: 'var(--ou-accent-default)', alt: 'var(--ou-accent-default)', detour: 'var(--ou-fg-subtle)', trap: 'var(--ou-error-default)' };
-  const markers = Object.entries(colors).map(([r, c]) => `<marker id="tb-arr-${r}" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" style="fill:${c}"/></marker>`).join('');
-  const es = edges().map((e) => {
-    const [sx, sy] = POS[e.from]; const [tx, ty] = POS[e.to];
-    const y1 = sy + 44; const y2 = ty + 44;
-    let d; let lx; let ly;
-    if (sx === tx) {
-      const x = sx + NODE_W; d = `M ${x} ${y1} C ${x + 36} ${y1} ${x + 36} ${y2} ${x} ${y2}`; lx = x + 30; ly = (y1 + y2) / 2;
-    } else if (tx > sx) {
-      const x1 = sx + NODE_W; d = `M ${x1} ${y1} C ${x1 + 30} ${y1} ${tx - 30} ${y2} ${tx} ${y2}`; lx = (x1 + tx) / 2; ly = (y1 + y2) / 2 - 6;
-    } else {
-      const x2 = tx + NODE_W; d = `M ${sx} ${y1 + 16} C ${sx - 30} ${y1 + 16} ${x2 + 30} ${y2 + 16} ${x2} ${y2 + 16}`; lx = (sx + x2) / 2; ly = (y1 + y2) / 2 + 26;
-    }
-    const k = `${e.from}>${e.to}`;
-    const hl = o.opt && OPT_EDGES.has(k);
-    const cls = `tb-simed-edge tb-simed-edge--${e.role}${hl ? ' is-hl' : ''}${o.opt && !hl ? ' is-faded' : ''}`;
-    const inCluster = /form-dir-sel/.test(e.from) && /form-dir-sel/.test(e.to);
-    const show = o.opt ? hl : (e.role === 'path' || e.role === 'trap');
-    const names = [...new Set(e.labels)];
-    const lbl = !inCluster && show
-      ? `<text class="tb-simed-edge__lbl" x="${lx}" y="${ly}" text-anchor="middle">${e.key ? '⌨ ' : ''}${names[0]}${names.length > 1 ? ` +${names.length - 1}` : ''}</text>` : '';
-    return `<path class="${cls}" d="${d}" marker-end="url(#tb-arr-${e.role})"/>${lbl}`;
-  }).join('');
-  const nodes = Object.entries(POS).map(([id, [x, y]]) => {
-    const faded = o.opt && !OPT_NODES.has(id);
-    const selN = o.selNode === id;
-    const steps = id === 'form' ? txt('сочетаний 1 · обход 8', 'caption tone-muted') : '';
-    return `<div class="ou-card ou-card--outlined tb-simed-node${selN ? ' is-selected' : ''}${faded ? ' is-faded' : ''}" style="left:${x}px;top:${y}px"><img class="tb-simed-node__img" src="${IMG(S[id].elements[0].media)}" alt="" />${txt(SCENE_TITLE[id], 'caption w-semibold truncate')}${row(endTags(id, false))}${steps}</div>`;
-  }).join('');
-  const chooser = o.chooser ? `<div class="ou-menu ou-menu--sm" role="menu" aria-label="Какое действие" style="position:absolute;left:600px;top:170px;z-index:5">
-<div class="ou-menu__head"><div class="ou-menu__head-text"><div class="ou-menu__head-title">Карточка → подтверждение</div><div class="ou-menu__head-meta">5 действий · переход маршрута «Меню „Файл“»</div></div></div>
-${[['mouse-pointer-click', 'Сохранить и закрыть', 'мышь'], ['keyboard', 'Сохранить и закрыть', 'клавиатура'], ['mouse-pointer-click', 'Сохранить', 'мышь'], ['keyboard', 'Сохранить', 'клавиатура'], ['keyboard', 'Ctrl+S', 'сочетание']]
-    .map(([i, t, m]) => `<button type="button" class="ou-menu__item" role="menuitem"><span class="ou-menu__item-ico">${ic(i, 16)}</span><span class="ou-menu__item-text"><span class="ou-menu__item-title">${t}</span></span><span class="ou-menu__item-meta">${m}</span></button>`).join('')}
-</div>` : '';
-  return `<div class="wf-simed__view wf-simed__view--map"><svg class="wf-simed__mapfit" viewBox="-24 -24 ${MAP_W + 48} ${MAP_H + 48}" preserveAspectRatio="xMidYMid meet"><foreignObject style="overflow:visible" x="0" y="0" width="${MAP_W}" height="${MAP_H}"><div class="tb-simed-map" style="width:${MAP_W}px;height:${MAP_H}px">${lanes}<svg class="tb-simed-map__edges" width="${MAP_W}" height="${MAP_H}" viewBox="0 0 ${MAP_W} ${MAP_H}" aria-hidden="true"><defs>${markers}</defs>${es}</svg>${nodes}${chooser}</div></foreignObject></svg></div>`;
-}
-
 /**
  * Route layers button of the toolbar (decisions 84, 85): a dropdown with «Все» and a checkbox per route. The label
  * tells what is drawn: «Все маршруты», the colours of the shown routes and «N из M», «Маршруты скрыты», or the colour
@@ -401,15 +322,16 @@ add('reactions-add', 'Р1', 'реакции: добавить', state({
 const POLY = [[0, 264], [346, 264], [346, 324], [0, 324]];
 // Four vertices are set; the fifth is only the pointer: the dashed segment is not a vertex yet, the contour is open, so
 // there is no line from the last vertex to the first, and the fill takes in the pointer (owner, 2026-10-19).
-const POLY_DRAFT = [[365, 252], [1882, 252], [1882, 324], [700, 324]];
-const POLY_PTR = [520, 300];
+// The shape (owner, 2026-10-19): the rows of the table under its header, the lower right corner cut by a slanted side.
+const POLY_DRAFT = [[365, 330], [1882, 330], [1882, 560], [1100, 700]];
+const POLY_PTR = [365, 700];
 const POLY_NAME = `Зона ${S.list.zones.length + 1}`;
 add('polygon', 'Р1', 'многоугольник', state({
   id: 'polygon', left: left(tree({ sel: { scene: 'list', kind: 'zone', id: '__new' } })),
   center: sceneCenter('list', {
     faded: new Set(S.list.zones.map((z) => z.id)),
     extra: `<svg class="tb-simed-overlay" viewBox="0 0 1920 1200" preserveAspectRatio="none" aria-hidden="true"><polygon class="tb-simed-poly tb-simed-poly--open" points="${[...POLY_DRAFT, POLY_PTR].map((p) => p.join(',')).join(' ')}"/><polyline class="tb-simed-line tb-simed-line--set" points="${POLY_DRAFT.map((p) => p.join(',')).join(' ')}"/><polyline class="tb-simed-line tb-simed-line--draft" points="${POLY_DRAFT[3].join(',')} ${POLY_PTR.join(',')}"/></svg>${POLY_DRAFT.map(([x, y], i) => `<span class="tb-simed-handle"${i === 0 ? ` title="Замкнуть фигуру" onclick="showState(null,'polygon-edit')"` : ''} style="left:${x / 19.2}%;top:${y / 12}%"></span>`).join('')}`,
-  }, { tool: 3, status: 'Вершин 4 · чтобы замкнуть: двойной клик, Enter или клик по первой вершине · Esc — отменить' }),
+  }, { tool: 3, drawn: 1, status: 'Вершин 4 · чтобы замкнуть: двойной клик, Enter или клик по первой вершине · Esc — отменить' }),
   right: zonePanel('list', 'list-table', { shapeIdx: 2, points: POLY_DRAFT, title: POLY_NAME, over: { effects: [] } }).replace('Таблица', POLY_NAME),
 }));
 void POLY;
@@ -419,7 +341,7 @@ void POLY;
 const POLY_DONE = [...POLY_DRAFT, POLY_PTR];
 const POLY_DRAG = 3;
 const POLY_MENU = 4;
-const POLY_DRAG_TO = [760, 372];
+const POLY_DRAG_TO = [1260, 724];
 const POLY_TRI = POLY_DONE.slice(0, 3);
 const pct = ([x, y]) => `left:${x / 19.2}%;top:${y / 12}%`;
 /**
@@ -455,26 +377,26 @@ const polyPanel = (pts) => zonePanel('list', 'list-table', { shapeIdx: 2, points
 add('polygon-edit', 'Р1', 'многоугольник: правка вершин', state({
   id: 'polygon-edit', left: polyTree(),
   center: sceneCenter('list', { faded: new Set(S.list.zones.map((z) => z.id)), extra: polyEdit(POLY_DONE, { go: { [POLY_DRAG]: ['polygon-vertex-drag', `Тянуть вершину ${POLY_DRAG + 1}`], [POLY_MENU]: ['polygon-vertex-menu', `Правый клик — меню вершины ${POLY_MENU + 1}`] } }) },
-    { status: 'Вершин 5 · тяните вершину, с Shift — строго по горизонтали или вертикали; середина стороны — новая вершина · убрать вершину — Delete, двойной клик или «Удалить вершину» в меню по правому клику' }),
+    { drawn: 1, status: 'Вершин 5 · тяните вершину, с Shift — строго по горизонтали или вертикали; середина стороны — новая вершина · убрать вершину — Delete, двойной клик или «Удалить вершину» в меню по правому клику' }),
   right: polyPanel(POLY_DONE),
 }));
 const dragged = POLY_DONE.map((p, i) => (i === POLY_DRAG ? POLY_DRAG_TO : p));
 add('polygon-vertex-drag', 'Р1', 'многоугольник: тянуть вершину', state({
   id: 'polygon-vertex-drag', left: polyTree(),
   center: sceneCenter('list', { faded: new Set(S.list.zones.map((z) => z.id)), extra: polyEdit(dragged, { active: POLY_DRAG, tip: POLY_DRAG_TO.join(', ') }) },
-    { status: `Вершина ${POLY_DRAG + 1} · ${POLY_DRAG_TO.join(', ')} · с Shift — строго по горизонтали или вертикали · стрелки — на 1 px, с Shift — на 10 px` }),
+    { drawn: 1, status: `Вершина ${POLY_DRAG + 1} · ${POLY_DRAG_TO.join(', ')} · с Shift — строго по горизонтали или вертикали · стрелки — на 1 px, с Shift — на 10 px` }),
   right: polyPanel(dragged),
 }));
 add('polygon-vertex-menu', 'Р1', 'многоугольник: меню вершины', state({
   id: 'polygon-vertex-menu', left: polyTree(),
   center: sceneCenter('list', { faded: new Set(S.list.zones.map((z) => z.id)), extra: polyEdit(POLY_DONE, { active: POLY_MENU, menu: true }) },
-    { status: `Вершина ${POLY_MENU + 1} · правый клик — меню вершины · Esc — закрыть меню` }),
+    { drawn: 1, status: `Вершина ${POLY_MENU + 1} · правый клик — меню вершины · Esc — закрыть меню` }),
   right: polyPanel(POLY_DONE),
 }));
 add('polygon-vertex-min', 'Р1', 'многоугольник: три вершины', state({
   id: 'polygon-vertex-min', left: polyTree(),
   center: sceneCenter('list', { faded: new Set(S.list.zones.map((z) => z.id)), extra: polyEdit(POLY_TRI, { active: 0, tip: 'У зоны не может быть меньше трёх вершин' }) },
-    { status: 'Вершин 3 · убрать вершину нельзя: у зоны не может быть меньше трёх вершин' }),
+    { drawn: 1, status: 'Вершин 3 · убрать вершину нельзя: у зоны не может быть меньше трёх вершин' }),
   right: polyPanel(POLY_TRI),
 }));
 
@@ -529,11 +451,13 @@ const pickItem = (title, meta, o = {}) => `<button type="button" class="ou-menu_
 const pickMenu = `<div class="ou-menu ou-menu--sm" role="menu" aria-label="Какое поле" style="left:${PICK.x / 19.2}%;top:calc(${(PICK.y + PICK.h) / 12}% + var(--ou-space-2));width:var(--wf-size-280);z-index:5">
 <div class="ou-menu__label">Поля сценария</div>
 ${pickItem('корреспондент', 'уже на сцене', { dis: true })}
-${pickItem('рег. номер', '7 сцен')}
 ${pickItem('тема', 'уже на сцене', { dis: true })}
 ${pickItem('исполнитель', 'уже на сцене', { dis: true })}
+${pickItem('Способ доставки', 'уже на сцене', { dis: true })}
+${pickItem('Срочный', 'уже на сцене', { dis: true })}
+${pickItem('Вид документа', 'уже на сцене', { dis: true })}
 <div class="ou-menu__divider" role="separator"></div>
-<div style="position:relative"><button type="button" class="ou-menu__item" aria-haspopup="menu" role="menuitem" style="background:var(--ou-bg-hover)"><span class="ou-menu__item-ico">${ic('plus', 16)}</span><span class="ou-menu__item-text"><span class="ou-menu__item-title">Новое поле</span></span><span class="ou-menu__chevron">${ic('chevron-right', 14)}</span></button><div class="ou-menu ou-menu--sm ou-menu__sub" style="position:absolute;left:100%;top:-6px;margin-left:4px;min-width:var(--wf-size-180)" role="menu" aria-label="Новое поле">${pickItem('Текст', '', { icon: 'text-cursor-input' })}${pickItem('Флажок', '', { icon: 'square-check' })}${pickItem('Выбор', '', { icon: 'circle-dot' })}</div></div>
+<div style="position:relative"><button type="button" class="ou-menu__item" aria-haspopup="menu" role="menuitem" style="background:var(--ou-bg-hover)"><span class="ou-menu__item-ico">${ic('plus', 16)}</span><span class="ou-menu__item-text"><span class="ou-menu__item-title">Новое поле</span></span><span class="ou-menu__chevron">${ic('chevron-right', 14)}</span></button><div class="ou-menu ou-menu--sm ou-menu__sub" style="position:absolute;left:100%;top:auto;bottom:calc(var(--ou-space-1) * -1);margin-left:4px;min-width:var(--wf-size-180)" role="menu" aria-label="Новое поле">${pickItem('Текст', '', { icon: 'text-cursor-input' })}${pickItem('Флажок', '', { icon: 'square-check' })}${pickItem('Выбор', '', { icon: 'circle-dot' })}</div></div>
 </div>`;
 add('field-pick', 'Р1', 'место поля: выбор поля', state({
   id: 'field-pick', left: left(tree({ sel: { scene: 'form', kind: 'scene' } })),
@@ -541,7 +465,7 @@ add('field-pick', 'Р1', 'место поля: выбор поля', state({
     fields: true, fieldList: S.form.fields.filter((p) => p.field !== 'num'), faded: new Set(S.form.zones.map((z) => z.id)),
     extra: `<div class="tb-simed-field is-selected" style="${box(PICK.x, PICK.y, PICK.w, PICK.h)}">${HANDLES}</div>${pickMenu}`,
   }, { tool: 4, fields: true, status: 'Место поля · 480 × 72' }),
-  right: scenePanel('form'),
+  right: fieldNewPanel('form', [PICK.x, PICK.y, PICK.w, PICK.h]),
 }));
 
 add('key', 'Р1', 'сочетание клавиш', state({
@@ -675,7 +599,7 @@ add('reactions-op-new', 'Р1', 'реакции: новая операция', st
 add('menu-file', 'Р1', 'меню «Файл»', state({
   id: 'menu-file', head: header({ menu: 'Файл', save: 'dirty' }), left: left(tree({ sel: { scene: 'form', kind: 'scene' } })),
   center: sceneCenter('form', { fields: true }, { fields: true }), right: scenePanel('form'),
-  overlay: `<div class="ou-menu ou-menu--sm" role="menu" aria-label="Файл" style="position:fixed;left:var(--ou-space-4);top:calc(var(--wf-nav-offset) + var(--wf-size-36));z-index:50;min-width:var(--wf-size-280)"><button type="button" class="ou-menu__item" role="menuitem"><span class="ou-menu__item-ico">${ic('save', 16)}</span><span class="ou-menu__item-text"><span class="ou-menu__item-title">Сохранить</span></span><span class="ou-menu__item-meta">Ctrl+S</span></button><button type="button" class="ou-menu__item" role="menuitem" onclick="showState(null,'save-revert')"><span class="ou-menu__item-ico">${ic('history', 16)}</span><span class="ou-menu__item-text"><span class="ou-menu__item-title">Вернуть сохранённую версию…</span></span><span class="ou-menu__item-meta"></span></button><div class="ou-menu__divider" role="separator"></div><button type="button" class="ou-menu__item" role="menuitem"><span class="ou-menu__item-ico">${ic('download', 16)}</span><span class="ou-menu__item-text"><span class="ou-menu__item-title">Выгрузить</span></span><span class="ou-menu__item-meta"></span></button><button type="button" class="ou-menu__item" role="menuitem"><span class="ou-menu__item-ico">${ic('upload', 16)}</span><span class="ou-menu__item-text"><span class="ou-menu__item-title">Загрузить…</span></span><span class="ou-menu__item-meta"></span></button><div class="ou-menu__divider" role="separator"></div><button type="button" class="ou-menu__item" role="menuitem" onclick="showState(null,'save-close')"><span class="ou-menu__item-ico">${ic('x', 16)}</span><span class="ou-menu__item-text"><span class="ou-menu__item-title">Закрыть</span></span><span class="ou-menu__item-meta"></span></button></div>`,
+  overlay: `<div class="ou-menu ou-menu--sm" role="menu" aria-label="Файл" style="position:fixed;left:var(--ou-space-4);top:calc(var(--wf-nav-offset) + var(--wf-size-36));z-index:50;min-width:var(--wf-size-280)"><button type="button" class="ou-menu__item" role="menuitem"><span class="ou-menu__item-ico">${ic('save', 16)}</span><span class="ou-menu__item-text"><span class="ou-menu__item-title"><u>С</u>охранить</span></span><span class="ou-menu__item-meta">Ctrl+S</span></button><button type="button" class="ou-menu__item" role="menuitem" onclick="showState(null,'save-revert')"><span class="ou-menu__item-ico">${ic('history', 16)}</span><span class="ou-menu__item-text"><span class="ou-menu__item-title"><u>В</u>ернуть сохранённую версию…</span></span><span class="ou-menu__item-meta"></span></button><div class="ou-menu__divider" role="separator"></div><button type="button" class="ou-menu__item" role="menuitem"><span class="ou-menu__item-ico">${ic('download', 16)}</span><span class="ou-menu__item-text"><span class="ou-menu__item-title">Вы<u>г</u>рузить</span></span><span class="ou-menu__item-meta"></span></button><button type="button" class="ou-menu__item" role="menuitem"><span class="ou-menu__item-ico">${ic('upload', 16)}</span><span class="ou-menu__item-text"><span class="ou-menu__item-title"><u>З</u>агрузить…</span></span><span class="ou-menu__item-meta"></span></button><div class="ou-menu__divider" role="separator"></div><button type="button" class="ou-menu__item" role="menuitem" onclick="showState(null,'save-close')"><span class="ou-menu__item-ico">${ic('x', 16)}</span><span class="ou-menu__item-text"><span class="ou-menu__item-title">За<u>к</u>рыть</span></span><span class="ou-menu__item-meta"></span></button></div>`,
 }));
 add('pane-collapsed', 'Р1', 'окно: сценарий свёрнут', state({
   id: 'pane-collapsed', left: left('', 'scenes', true, { topCollapsed: true, images: imagesPane({ open: ['screens', 'dialogs', 'dir'] }) }),
@@ -1727,7 +1651,7 @@ const html = `<!doctype html>
   <link rel="stylesheet" href="/docs/wireframes/prd7-shared.css?v=4" />
   <script defer src="/docs/wireframes/prd7-shared.js?v=2"></script>
   <link rel="stylesheet" href="/docs/wireframes/ds/wf-utils.css?v=4" />
-  <link rel="stylesheet" href="/docs/wireframes/tb-components.css?v=100" />
+  <link rel="stylesheet" href="/docs/wireframes/tb-components.css?v=101" />
   <style>
     /* ─── Эскизный фрейм ─── */
     body { --wf-nav-offset: var(--wf-size-52); }

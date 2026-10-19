@@ -12,6 +12,8 @@ export const ROOT = process.argv[2];
 
 /** Reference scenario (version 2). */
 export const SC = JSON.parse(fs.readFileSync(path.join(ROOT, 'docs/specs/sim-scenario/example/scenario.json'), 'utf8'));
+// Roles of zones and key bindings are gone (decision 71): the example file may still carry them, the sketch ignores them.
+for (const v of SC.variants) for (const sc of v.scenes) for (const a of [...(sc.zones ?? []), ...(sc.keys ?? [])]) delete a.role;
 /** Desktop variant. */
 export const V = SC.variants[0];
 /** Scenes by id. */
@@ -46,7 +48,6 @@ for (const sc of Object.values(S)) {
   // «Отмена» with typed data fails the run at once: what was entered is lost; an empty card just goes back.
   const fc = S.form.zones.find((z) => z.id === 'form-cancel');
   // With an empty card nothing is lost: the way back is an extra step, not an error; the fail is the other branch.
-  fc.role = 'detour';
   delete fc.error;
   fc.reaction = { branches: [{ when: { filled: ['num', 'topic'] }, effects: [{ fail: true, error: 'Отменил заполненную карточку', message: 'Введённые данные потеряны' }] }], otherwise: fc.effects };
 }
@@ -168,8 +169,11 @@ export const ZT = {
   'confirm-ok': 'ОК', 'confirm-cancel': 'Отмена', 'confirm-esc': 'Escape',
 };
 
-/** Role labels for authors. */
-export const ROLE = { path: 'в маршруте', alt: 'в маршруте', detour: 'лишний шаг', trap: 'ошибочный', neutral: 'нейтральная' };
+/**
+ * Milestones that stand on a zone: zone id to [route id, milestone number] (illustrative). A zone is in a route only through
+ * a milestone and needs none (owner, 2026-10-19): the other zones simply have no milestone.
+ */
+export const ZONE_ROUTES = { 'list-create': [['create', 1]], 'list-file': [['file', 1]], 'menu-create': [['file', 2]], 'form-ctrl-s': [['keys', 1]] };
 
 /** Field titles. */
 export const FT = Object.fromEntries(SC.fields.map((f) => [f.id, f.title]));
@@ -504,9 +508,11 @@ export function canvas(sceneId, o = {}) {
     // chosen row highlighted, the current one with handles to fit it to the image.
     if (p.view === 'list') {
       const labelOf = (v) => def.options.find((x) => x.value === v).label;
-      const closed = `<div class="tb-simed-field tb-simed-field--list${isSel ? ' is-selected' : ''}" style="${box(p.x, p.y, p.w, p.h)}" title="${esc(FT[p.field])}">${badge}<span class="tb-simed-field__value">${labelOf(def.initial)}</span>${isSel ? `<span class="tb-simed-zone__tag">${tag(`${FT[p.field]}: ${labelOf(p.options[o.selOption ?? 1].value)}`, 'success')}</span>` : ''}</div>`;
+      // The selected row is the one the closed frame shows (the initial value): the tag and the frame tell the same text.
+      const selIdx = o.selOption ?? p.options.findIndex((x) => x.value === def.initial);
+      const closed = `<div class="tb-simed-field tb-simed-field--list${isSel ? ' is-selected' : ''}" style="${box(p.x, p.y, p.w, p.h)}" title="${esc(FT[p.field])}">${badge}<span class="tb-simed-field__value">${labelOf(def.initial)}</span>${isSel ? `<span class="tb-simed-zone__tag">${tag(`${FT[p.field]}: ${labelOf(p.options[selIdx].value)}`, 'success')}</span>` : ''}</div>`;
       if (!isSel) return closed;
-      const cur = o.selOption ?? 1;
+      const cur = selIdx;
       const img = `<div class="tb-simed-listimg" style="${box(...p.list)}" aria-hidden="true">${p.options.map((op) => `<span>${labelOf(op.value)}</span>`).join('')}</div>`;
       const rows = p.options.map((op, i) => `<div class="tb-simed-hit tb-simed-hit--row is-selected${i === cur ? ' is-current' : ''}${op.value === def.initial ? ' is-on' : ''}" style="${box(...op.hit)}" title="${esc(`${FT[p.field]}: ${labelOf(op.value)}`)}">${i === cur ? HANDLES : ''}</div>`).join('');
       return closed + img + rows;
@@ -536,12 +542,11 @@ export function canvas(sceneId, o = {}) {
     return `${e.id === o.selEl ? `${inner}<span style="${box(e.x, e.y, e.w ?? m.w, e.h ?? m.h)}">${HANDLES}</span>` : inner}${i === 0 ? patch : ''}${own}`;
   }).join('');
   const zs = zones ? (o.zoneList ?? sc.zones ?? []).map((z) => {
-    const role = free ? (z.role === 'neutral' ? 'neutral' : 'free') : z.role;
     const isSel = z.id === o.selZone;
-    const cls = `tb-simed-zone tb-simed-zone--${role}${z.shape === 'ellipse' ? ' tb-simed-zone--ellipse' : ''}${isSel ? ' is-selected' : ''}${faded.has(z.id) ? ' is-faded' : ''}${z.id === o.errZone ? ' is-error' : ''}`;
+    const cls = `tb-simed-zone${free ? ' tb-simed-zone--free' : ''}${z.shape === 'ellipse' ? ' tb-simed-zone--ellipse' : ''}${isSel ? ' is-selected' : ''}${faded.has(z.id) ? ' is-faded' : ''}${z.id === o.errZone ? ' is-error' : ''}`;
     const n = nums[z.id];
     const badge = n ? `<span class="tb-simed-num${n.kind ? ` tb-simed-num--${n.kind}` : ''}">${n.n}</span>` : '';
-    const tg = isSel ? `<span class="tb-simed-zone__tag">${tag(zt(z.id), z.id === o.errZone ? 'error' : (role === 'trap' ? 'error' : 'accent'))}</span>${HANDLES}` : '';
+    const tg = isSel ? `<span class="tb-simed-zone__tag">${tag(zt(z.id), z.id === o.errZone ? 'error' : 'accent')}</span>${HANDLES}` : '';
     return `<div class="${cls}" style="${box(z.x, z.y, z.w, z.h)}" title="${esc(zt(z.id))}">${badge}${tg}</div>`;
   }).join('') : '';
   // Fields held by no element lie above every element.

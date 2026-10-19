@@ -3161,10 +3161,6 @@
 .tb-simed-el.is-selected { outline: calc(var(--wf-border-w) * 2) solid var(--ou-accent-default); }
 .tb-simed-el.is-hidden-el { opacity: .45; outline: calc(var(--wf-border-w) * 2) dashed var(--ou-fg-muted); }
 .tb-simed-zone { --tb-zc: var(--ou-accent-default); border: calc(var(--wf-border-w) * 2) solid var(--tb-zc); background: color-mix(in srgb, var(--tb-zc) 12%, transparent); border-radius: var(--ou-radius-xs); }
-.tb-simed-zone--alt { border-style: dashed; }
-.tb-simed-zone--detour { --tb-zc: var(--ou-fg-muted); border-style: dashed; }
-.tb-simed-zone--trap { --tb-zc: var(--ou-error-default); }
-.tb-simed-zone--neutral { --tb-zc: var(--ou-fg-subtle); border-style: dotted; background: color-mix(in srgb, var(--tb-zc) 6%, transparent); }
 .tb-simed-zone--free { --tb-zc: var(--ou-info-default); }
 .tb-simed-zone.is-selected { box-shadow: 0 0 0 calc(var(--wf-border-w) * 2) var(--ou-bg-elevated), 0 0 0 calc(var(--wf-border-w) * 4) var(--tb-zc); z-index: 2; }
 .tb-simed-zone.is-error { --tb-zc: var(--ou-error-default); border-style: solid; }
@@ -3207,15 +3203,12 @@
 .tb-simed-node.is-faded { opacity: .4; }
 .tb-simed-node__img { display: block; width: 100%; aspect-ratio: 16 / 10; object-fit: cover; border-radius: var(--ou-radius-xs); }
 .tb-simed-edge { fill: none; stroke: var(--ou-accent-default); stroke-width: 2; }
-.tb-simed-edge--alt { stroke-dasharray: 6 4; }
-.tb-simed-edge--detour { stroke: var(--ou-fg-subtle); stroke-dasharray: 2 4; }
+/* A route's fail arrow (a trap of the route), not a zone role. */
 .tb-simed-edge--trap { stroke: var(--ou-error-default); }
 .tb-simed-edge.is-hl { stroke-width: 3; filter: drop-shadow(0 0 calc(var(--wf-border-w) * 3) color-mix(in srgb, var(--ou-accent-default) 55%, transparent)); }
 .tb-simed-edge.is-faded { opacity: .2; }
 .tb-simed-edge__lbl { font: var(--ou-text-caption); fill: var(--ou-fg-muted); paint-order: stroke; stroke: var(--ou-bg-elevated); stroke-width: 4; }
 .tb-simed-legend { display: inline-block; width: var(--ou-space-6); height: 0; border-top: calc(var(--wf-border-w) * 2) solid var(--ou-accent-default); vertical-align: middle; }
-.tb-simed-legend--alt { border-top-style: dashed; }
-.tb-simed-legend--detour { border-top: calc(var(--wf-border-w) * 2) dotted var(--ou-fg-subtle); }
 .tb-simed-legend--trap { border-top-color: var(--ou-error-default); }
 
 /* Ключевые действия маршрута, сгруппированные по сценам; между ключами — достроенное расчётом. */

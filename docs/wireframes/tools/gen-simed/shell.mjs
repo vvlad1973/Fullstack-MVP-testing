@@ -4,7 +4,7 @@
  * dock and the per-state layout wrapper. The chrome is the same in every state, so the window
  * structure does not change between editor steps R1-R4.
  */
-import { endOf, ROUTES, SC, V, S, MEDIA, SCENE_TITLE, ROLE, FT, FD, IMG, OPERATIONS, checkKey, checkName, zt, ic, ibtn, seg, sel, tag, txt, row, grow, sw, esc } from './lib.mjs';
+import { endOf, ROUTES, SC, V, S, MEDIA, SCENE_TITLE, ZONE_ROUTES, FT, FD, IMG, OPERATIONS, checkKey, checkName, zt, ic, ibtn, seg, sel, tag, txt, row, grow, sw, esc } from './lib.mjs';
 
 /** Stages used from step R2 on (illustrative: the reference scenario has none). */
 export const STAGES = [
@@ -81,12 +81,12 @@ export function header(o = {}) {
  * @returns {string}
  */
 /**
- * Icon of a field by its kind: text, «Выбор», «Флажок».
+ * Icon of a field by its kind: text, «Выбор», «Флажок»; a «Выбор» shown as a list has its own (the chevron in a square read as a check box).
  * @param {string} id field id
  * @returns {string}
  */
 export const fieldIcon = (id) => (Object.values(S).some((s) => (s.fields ?? []).some((p) => p.field === id && p.view === 'list'))
-  ? 'square-chevron-down'
+  ? 'list-chevrons-up-down'
   : ({ choice: 'circle-dot', check: 'square-check' }[FD[id]?.kind] ?? 'text-cursor-input'));
 
 export function node(o) {
@@ -116,12 +116,11 @@ export function endTags(id, research) {
 }
 
 /**
- * Tree note of a zone: where it stands in the routes. The roles «ошибочный путь» and «нейтральная» are gone (owner, 2026-10-19):
- * a fail is a reaction, the note only tells a zone of a route from an extra step.
- * @param {{role?: string}} z
+ * Tree note of a zone: how many route milestones stand on it. A zone is in a route only through a milestone and needs none.
+ * @param {{id: string}} z
  * @returns {string}
  */
-const zoneMeta = (z) => (z.role === 'detour' ? 'лишний шаг' : z.role === 'path' || z.role === 'alt' ? 'в маршруте' : '');
+const zoneMeta = (z) => (ZONE_ROUTES[z.id] ? `вех ${ZONE_ROUTES[z.id].length}` : '');
 
 /**
  * Children of an expanded scene: elements, zones, fields, keys, focus order and groups.
@@ -151,15 +150,17 @@ function sceneKids(id, sel, o) {
     + (sel.kind === 'zone' && sel.id === '__poly' && sel.scene === id ? node({ label: `Зона ${(sc.zones ?? []).length + 1}`, icon: 'mouse-pointer-click', trail: ibtn('eye', 'Видно — скрыть', { s: 'xs' }), sel: true }) : '');
   // A field placement can be hidden at first and shown by an effect, as an element: the same eye.
   const fields = (sc.fields ?? []).map((p) => node({ label: FT[p.field], icon: fieldIcon(p.field), sel: sel.kind === 'field' && sel.id === p.field, trail: (p.editable ? '<span class="ou-tree__meta" role="img" title="Редактируется пользователем" aria-label="Редактируется пользователем">' + ic('user-pen', 14) + '</span>' : '') + ibtn(p.hidden ? 'eye-off' : 'eye', p.hidden ? 'Скрыто — показать' : 'Видно — скрыть', { s: 'xs' }) })).join('');
-  const keys = (sc.keys ?? []).map((k) => node({ label: k.keys, icon: 'keyboard', meta: ROLE[k.role] ?? '', sel: sel.kind === 'key' && sel.id === k.id })).join('');
+  const keys = (sc.keys ?? []).map((k) => node({ label: k.keys, icon: 'keyboard', sel: sel.kind === 'key' && sel.id === k.id })).join('');
   // Zones and key bindings are actions (one ActionBase in the model); focus order and arrow groups only move the focus.
   let out = '';
   out += node({ label: 'Элементы', meta: String(sc.elements.length), open: true, kids: els });
   if (fields) out += node({ label: 'Поля', meta: String(sc.fields.length), open: sel.kind === 'field', kids: fields });
   let acts = '';
-  if (zones) acts += node({ label: 'Зоны', meta: String(sc.zones.length), open: sel.kind !== 'field' && sel.kind !== 'key', kids: zones });
+  // A zone being drawn or just closed is already a node of the tree, so the counters take it in.
+  const drawn = sel.kind === 'zone' && (sel.id === '__new' || sel.id === '__poly') && sel.scene === id ? 1 : 0;
+  if (zones) acts += node({ label: 'Зоны', meta: String(sc.zones.length + drawn), open: sel.kind !== 'field' && sel.kind !== 'key', kids: zones });
   if (keys) acts += node({ label: 'Сочетания клавиш', meta: String(sc.keys.length), open: sel.kind === 'key', kids: keys });
-  const nActs = (sc.zones ?? []).length + (sc.keys ?? []).length;
+  const nActs = (sc.zones ?? []).length + drawn + (sc.keys ?? []).length;
   if (acts) out += node({ label: 'Действия', meta: String(nActs), open: sel.kind !== 'field' && sel.kind !== 'order' && sel.kind !== 'place', kids: acts });
   if (o.focus) {
     const nav = node({ label: 'Порядок обхода', icon: 'list-ordered', meta: id === 'form' ? '10' : '—', sel: sel.kind === 'order' });
@@ -438,11 +439,12 @@ export function sceneTools(o = {}) {
  * Caption under the canvas.
  * @param {string} id scene id
  * @param {string} [extra]
+ * @param {number} [drawn] zones being drawn, not yet in the scene's list
  * @returns {string}
  */
-export function caption(id, extra = '') {
+export function caption(id, extra = '', drawn = 0) {
   const sc = S[id];
-  const z = (sc.zones ?? []).length; const f = (sc.fields ?? []).length; const k = (sc.keys ?? []).length;
+  const z = (sc.zones ?? []).length + drawn; const f = (sc.fields ?? []).length; const k = (sc.keys ?? []).length;
   return row(`${txt(`${SCENE_TITLE[id]} · <span class="ou-text ou-text--mono-s">${id}</span> · 1920 × 1200 · зон ${z} · полей ${f} · сочетаний ${k}`, 'body-s tone-muted')}${grow}${extra}`);
 }
 

@@ -7,7 +7,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import {
-  ROOT, S, V, endOf, endsOf, MEDIA, ROUTES as MAP_ROUTES, SCENE_TITLE, FT, FD, IMG, zt, ic, btn, ibtn, seg, tag, sel, inp, area, ff, sw, swBare, xywh,
+  ROOT, S, V, endOf, endsOf, MEDIA, ZONE_ROUTES, ROUTES as MAP_ROUTES, SCENE_TITLE, FT, FD, IMG, zt, ic, btn, ibtn, seg, tag, sel, inp, area, ff, sw, swBare, xywh,
   row, col, grow, txt, acc, accItem, grid, kpi, card, esc, OT, OPERATIONS,
 } from './lib.mjs';
 import { phead, STAGES, node } from './shell.mjs';
@@ -18,10 +18,6 @@ import { LOOK, colorRow, textToggles, fontMenu } from './look.mjs';
 const SCENE_OPTS = Object.values(SCENE_TITLE);
 // Show, hide and toggle reach elements and field placements alike (decision 25 of 2026-10-18).
 const EFFECTS = ['Перейти на сцену', 'Показать', 'Скрыть', 'Переключить видимость', 'Отказ системы', 'Вписать значение', 'Очистить поле', 'Отметить операцию', 'Завершить прогон', 'Провал'];
-// Roles of a zone (owner, 2026-10-18): the way is defined by routes — a zone in a route is part of it, a zone in no route
-// is an extra step; the author sets only «Ошибочный путь» and «Нейтральная».
-const ROLES = ['По маршрутам', 'Ошибочный путь', 'Нейтральная'];
-const ROLE_FULL = { path: 'По маршрутам', alt: 'По маршрутам', detour: 'По маршрутам', trap: 'Ошибочный путь', neutral: 'Нейтральная' };
 const ACTIONS = ['Клик', 'Двойной клик', 'Правый клик', 'Наведение', 'Перетаскивание'];
 const ACT = { click: 'Клик', dblclick: 'Двойной клик', rightclick: 'Правый клик', hover: 'Наведение', drag: 'Перетаскивание' };
 
@@ -142,18 +138,15 @@ ${sw('Есть условия провала (ловушки)', traps, { dis: tr
 ${ff('Реакции', reactionsLink(id, `scene:${id}`, o.over))}`;
 }
 
-/** Milestones that stand on a zone: zone id to [route id, milestone number] (illustrative; the other zones are in no route). */
-const ZONE_ROUTES = { 'list-create': [['create', 1]], 'list-file': [['file', 1]], 'menu-create': [['file', 2]], 'form-ctrl-s': [['keys', 1]] };
-
 /**
- * «Входит в маршруты» of a zone: the routes with the milestone number, a link to the routes, or the plain statement that
- * the zone is in none.
+ * «Вехи маршрутов» of a zone: the routes with the milestone number and a link to the routes, or the plain statement that no
+ * milestone stands on the zone (a zone needs none).
  * @param {string} zoneId
  * @returns {string}
  */
 function inRoutes(zoneId) {
   const list = ZONE_ROUTES[zoneId] ?? [];
-  if (!list.length) return txt('Не входит ни в один маршрут: для оптимума это лишний шаг', 'body-s');
+  if (!list.length) return txt('Ни одна веха маршрута на этой зоне не стоит', 'body-s tone-muted');
   const names = list.map(([id, n]) => `${txt(`${MAP_ROUTES.find((r) => r.id === id).title} · веха ${n}`, 'body-s')}`).join('');
   return col(`${col(names, 1)}${btn('К маршрутам', { v: 'ghost', s: 's', icon: 'route', go: 'routes' })}`, 1);
 }
@@ -186,7 +179,7 @@ ${ff('Название', inp(zt(zoneId), { label: 'Название' }))}
 ${ff('Принадлежит элементу', sel(o.owner ?? 'Сцене', ['Сцене', ...S[sceneId].elements.slice(1).map((e) => e.id)], { label: 'Принадлежит элементу' }), o.owner ? { desc: `Зона двигается, показывается и скрывается вместе с элементом «${o.owner}»; её место отсчитывается от элемента. Если элемент удалить, зона удалится с ним` } : { desc: 'Зона на сцене сама. Привяжите к элементу — окну или диалогу, — чтобы она двигалась и скрывалась вместе с ним' })}
 ${ff('Форма', seg([{ icon: 'square', aria: 'Прямоугольник' }, { icon: 'circle', aria: 'Эллипс' }, { icon: 'pentagon', aria: 'Многоугольник' }], shapeIdx, { label: 'Форма', iconOnly: true }))}
 ${geom}
-${ff('Входит в маршруты', inRoutes(z.id))}
+${ff('Вехи маршрутов', inRoutes(z.id))}
 ${ff('Действие', sel(ACT[z.action ?? 'click'], ACTIONS, { label: 'Действие' }))}
 ${sw('Скрыто', !!z.hidden, { desc: 'Скрытая зона не видна участнику и не ловит клики; показать её может реакция' })}`, 4);
   // Condition, effects and «Иначе» are edited in the «Реакции» tab; here only the links to them (decision 28).
@@ -216,6 +209,22 @@ ${sw('Прокручивается внутри рамки', !!e.scroll)}
 ${sw('Скрыто', !!e.hidden, { desc: 'Скрытый элемент не виден участнику, пока его не покажет реакция' })}
 <h3 class="ou-text ou-text--heading-s">Что на него влияет</h3>
 ${affectsSection(sceneId, elId, !!e.hidden, o.over, { noSwitch: true })}`;
+}
+
+/**
+ * Place of a field just drawn on the scene, before the field is chosen (the frame is already a node of the scene): only the
+ * choice of the field and the frame; the rest of the properties open once the field is chosen.
+ * @param {string} sceneId
+ * @param {number[]} frame x, y, width, height of the drawn frame
+ * @returns {string}
+ */
+export function fieldNewPanel(sceneId, frame) {
+  const basics = col(`
+${ff('Поле', sel('Не выбрано', Object.values(FT), { label: 'Поле' }))}
+${ff('Место и размер', xywh(frame))}
+${txt('Выберите поле в списке у рамки или в этом списке: остальные свойства места откроются после выбора', 'caption tone-muted')}`, 4);
+  return `${phead(`${SCENE_TITLE[sceneId]} › Поле на сцене`, 'Новое место поля')}
+${acc(accItem('Основное', basics, { open: true }))}`;
 }
 
 /**
@@ -278,7 +287,6 @@ export function keyPanel(sceneId, keyId) {
   return `${phead(`${SCENE_TITLE[sceneId]} › Сочетание клавиш`, k.keys)}
 ${ff('Сочетание', row(`<span class="ou-kbd">Ctrl</span>${txt('+')}<span class="ou-kbd">S</span>${grow}${btn('Записать', { v: 'secondary', s: 's', icon: 'keyboard' })}`))}
 ${ff('Название', inp(k.title ?? k.keys, { label: 'Название' }))}
-${ff('Роль', sel(ROLE_FULL[k.role], ROLES, { label: 'Роль' }))}
 ${acc(`${accItem('Реакции', reactionsLink(sceneId, keyId), { open: true })}${accItem('Подсказка', area('', { label: 'Подсказка' }), { open: false })}${accItem('Стоимость', ff('Стоимость нажатия', inp('', { label: 'Стоимость', ph: '0,5 — по умолчанию', w: 'var(--wf-size-160)' })), { open: false })}`)}`;
 }
 
@@ -928,7 +936,7 @@ ${def.kind === 'choice' ? ff('Вид на сцене', seg(['Варианты', 
   // and the chosen row is drawn with the same highlight look as an arrow group.
   if (p.view === 'list') {
     const colorBtn = (label, value) => `<button class="ou-color-trigger" type="button" aria-label="${label}"><span class="ou-color-trigger__swatch" style="--swatch: ${value};"></span><span class="ou-color-trigger__value">${value}</span></button>`;
-    const cur = o.selOption ?? 1;
+    const cur = o.selOption ?? p.options.findIndex((x) => x.value === def.initial);
     const closed = col(`${ref('Рамка', [p.x, p.y, p.w, p.h])}
 ${two(ff('Шрифт', sel(`${LOOK.font} · как в сценарии`, ['Как в сценарии', 'Golos Text', 'Segoe UI', 'Arial', 'Tahoma'], { label: 'Шрифт' })), ff('Размер, px', inp('20', { label: 'Размер' })))}
 ${two(ff('Цвет текста', colorBtn('Цвет текста', '#1F2329')), ff('Фон под текстом', colorBtn('Фон под текстом', '#FFFFFF')))}
