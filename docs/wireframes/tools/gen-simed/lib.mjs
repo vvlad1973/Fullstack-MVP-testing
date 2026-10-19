@@ -65,6 +65,34 @@ export const OT = Object.fromEntries(OPERATIONS.map((x) => [x.id, x.title]));
   ok.effects = [{ operation: 'register' }, ...ok.effects];
   SC.goal.checks.push({ operation: 'register', done: true, critical: true, weight: 1 });
 }
+/**
+ * Conditions of a goal check (decision 89): a check is always a list — `all` or `any`, or a single condition in the
+ * check itself.
+ * @param {object} c goal check
+ * @returns {object[]}
+ */
+export const checkTerms = (c) => c.all ?? c.any ?? [c];
+/**
+ * Key of a goal check in the tree and in state ids: its title, else its first condition.
+ * @param {object} c goal check
+ * @returns {string}
+ */
+export const checkKey = (c) => {
+  if (c.title) return `t:${c.title}`;
+  const t = checkTerms(c)[0];
+  return t.field ?? `op:${t.operation}`;
+};
+/**
+ * Name of a goal check (decision 89): the author's title, else the first condition, «и ещё N» for the rest.
+ * @param {object} c goal check
+ * @returns {string}
+ */
+export const checkName = (c) => {
+  if (c.title) return c.title;
+  const terms = checkTerms(c);
+  const first = terms[0].field ? FT[terms[0].field] : `${OT[terms[0].operation]}: ${terms[0].done ? 'выполнена' : 'не выполнена'}`;
+  return terms.length > 1 ? `${first} и ещё ${terms.length - 1}` : first;
+};
 /** How a run ends on entering a scene: `finish`, `fail` or nothing. */
 export const endOf = (id) => ((S[id]?.onEnter ?? []).find((e) => e.fail) ? 'fail' : (S[id]?.onEnter ?? []).find((e) => e.finish) ? 'finish' : '');
 /**

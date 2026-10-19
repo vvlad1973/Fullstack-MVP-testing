@@ -4,7 +4,7 @@
  * root (task, kind, settings), a field definition, an operation, a goal check and a stage. They replace the
  * former «Параметры сценария» window: the whole model is edited as tree + inspector.
  */
-import { SC, FT, FD, OT, OPERATIONS, grow, ic, btn, ibtn, seg, sel, inp, area, ff, sw, col, txt, acc, accItem, grid } from './lib.mjs';
+import { SC, FT, FD, OT, OPERATIONS, checkKey, checkName, checkTerms, grow, ic, btn, ibtn, seg, sel, inp, area, ff, sw, col, txt, acc, accItem, grid } from './lib.mjs';
 import { phead, STAGES } from './shell.mjs';
 
 /** Two fields side by side, DS form group that can shrink. */
@@ -58,37 +58,16 @@ ${ff('Подсказка к полю', area('Номер указан в зада
 }
 
 /**
- * Goal check (decision 86): a condition over the fields and the operations of the scenario, one for every device.
- * @param {string} key checked field id, or `op:<operation id>`
+ * Goal check (decisions 86, 89): always a list of conditions over the fields and the operations of the scenario, one for
+ * every device — one condition or several joined by «Все условия» or «Любое условие», the same list of one level as a
+ * branch of a reaction has. Negation is part of the kind of a condition («не выполнена», «Значение неверное»), there is no
+ * separate «не». The title is optional: empty, the check is named after its first condition.
+ * @param {string} key key of the check, as `checkKey` gives it
  * @returns {string}
  */
 export function goalCheckPanel(key) {
-  if (key.startsWith('multi:')) return multiCheckPanel(key.slice(6));
-  const op = key.startsWith('op:') ? key.slice(3) : '';
-  const c = SC.goal.checks.find((x) => (op ? x.operation === op : x.field === key));
-  const total = SC.goal.checks.reduce((s, x) => s + x.weight, 0);
-  const what = op
-    ? `${ff('Операция', sel(OT[op], OPERATIONS.map((x) => x.title), { label: 'Операция' }))}
-${ff('Состояние', seg(['выполнена', 'не выполнена'], c.done ? 0 : 1, { stretch: true, label: 'Состояние операции' }))}`
-    : `${ff('Поле', sel(FT[key], Object.values(FT), { label: 'Поле' }))}
-${ff('Проверка', sel('Проверка поля', ['Проверка поля', 'Своя проверка'], { label: 'Проверка' }))}`;
-  return `${phead('Сценарий › Цель', op ? OT[op] : FT[key])}
-${ff('Что проверяем', seg(['Поле', 'Операция'], op ? 1 : 0, { stretch: true, label: 'Что проверяем' }))}
-${what}
-${sw('Критичная', !!c.critical)}
-${ff('Вес', inp(String(c.weight), { label: 'Вес', w: 'var(--wf-size-120)' }))}
-${txt(`Вес всех проверок ${total} · проверки одни для всех устройств и судятся в момент финала · финал «Монитор WUXGA» — вход на сцену «Документ зарегистрирован»`, 'body-s tone-muted')}`;
-}
-
-/**
- * A goal check of several conditions (decision 86): «Все условия» or «Любое условие» over fields and operations — the
- * same list of conditions of one level as a branch of a reaction has; the check is named, since no single field names it.
- * Negation is part of the kind of a condition («не выполнена», «Значение неверное»), there is no separate «не».
- * @param {string} title the check's title
- * @returns {string}
- */
-function multiCheckPanel(title) {
-  const c = SC.goal.checks.find((x) => x.title === title);
+  const c = SC.goal.checks.find((x) => checkKey(x) === key);
+  const terms = checkTerms(c);
   const total = SC.goal.checks.reduce((s, x) => s + x.weight, 0);
   const kinds = ['Операция', 'Значение поля', 'Значение неверное', 'Поле пустое'];
   const termRow = (t) => {
@@ -98,14 +77,16 @@ function multiCheckPanel(title) {
       : `${sel(FT[t.field], Object.values(FT), { label: 'Поле' })}${sel('Проверка поля', ['Проверка поля', 'Своя проверка'], { label: 'Проверка' })}`;
     return `<div class="tb-simed-sw__row"><div class="tb-simed-sw__rowhead"><div style="flex:1;min-width:0;--ou-select-min-width:0">${sel(kind, kinds, { label: 'Что проверяем' }).replace('ou-field--s', 'ou-field--s ou-field--full')}</div>${ibtn('x', 'Убрать из условия', { s: 'xs' })}</div><div class="tb-simed-sw__params" style="--ou-select-min-width:0">${params}</div></div>`;
   };
-  return `${phead('Сценарий › Цель', c.title)}
-${ff('Название проверки', inp(c.title, { label: 'Название проверки' }), { desc: 'У проверки из нескольких условий имя задаёт автор: так она называется в дереве, в итоге прогона и в аналитике' })}
-${ff('Засчитана, если выполнены', seg(['Все условия', 'Любое условие'], c.all ? 0 : 1, { stretch: true, label: 'Как объединять условия' }))}
-<div class="tb-simed-sw__terms">${(c.all ?? c.any).map(termRow).join('')}</div>
+  // «Все условия» / «Любое условие» means something only with two conditions and more.
+  const join = terms.length > 1 ? ff('Засчитана, если выполнены', seg(['Все условия', 'Любое условие'], c.any ? 1 : 0, { stretch: true, label: 'Как объединять условия' })) : '';
+  return `${phead('Сценарий › Цель', checkName(c))}
+${ff('Название проверки', inp(c.title ?? '', { label: 'Название проверки', ph: checkName({ ...c, title: undefined }) }), { desc: 'Необязательно. Пустое — проверка называется по первому условию: так в дереве, в итоге прогона и в аналитике' })}
+${join}
+<div class="tb-simed-sw__terms">${terms.map(termRow).join('')}</div>
 ${btn('Добавить условие', { v: 'ghost', s: 's', icon: 'plus' })}
 ${sw('Критичная', !!c.critical)}
 ${ff('Вес', inp(String(c.weight), { label: 'Вес', w: 'var(--wf-size-120)' }))}
-${txt(`Вес всех проверок ${total} · проверки одни для всех устройств и судятся в момент финала`, 'body-s tone-muted')}`;
+${txt(`Вес всех проверок ${total} · проверки одни для всех устройств и судятся в момент финала · финал «Монитор WUXGA» — вход на сцену «Документ зарегистрирован»`, 'body-s tone-muted')}`;
 }
 
 /**

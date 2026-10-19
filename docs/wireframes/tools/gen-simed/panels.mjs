@@ -778,7 +778,7 @@ export function eventPanel(sceneId, source, over = {}, o = {}) {
   // «Отметить операцию»: the operation is chosen from the list of the scenario; «Новая операция…» names a new one right
   // here — it appears in the tree node «Операции» and becomes the chosen one (decision 86).
   const opEditor = (e) => (o.newOp
-    ? `${ff('Операция', full(sel('Новая операция…', [...OPERATIONS.map((x) => x.title), 'Новая операция…'], { label: 'Операция' })))}${ff('Название новой операции', inp(o.newOp, { label: 'Название новой операции' }), { desc: 'Операция общая для всех устройств: появится в узле «Операции» и сразу станет выбранной' })}${row(`${btn('Создать', { v: 'primary', s: 's' })}${btn('Отмена', { v: 'ghost', s: 's' })}`, 'ou-stack--gap-2')}`
+    ? `${ff('Операция', full(sel('Новая операция…', [...OPERATIONS.map((x) => x.title), 'Новая операция…'], { label: 'Операция' })))}${ff('Название новой операции', inp(o.newOp, { label: 'Название новой операции' }), { desc: 'Операция общая для всех устройств: появится в узле «Операции» с идентификатором op-3 и сразу станет выбранной. Название должно быть уникальным, идентификатор меняют в свойствах операции' })}${row(`${btn('Создать', { v: 'primary', s: 's' })}${btn('Отмена', { v: 'ghost', s: 's' })}`, 'ou-stack--gap-2')}`
     : `${ff('Операция', full(sel(OT[e.operation], [...OPERATIONS.map((x) => x.title), 'Новая операция…'], { label: 'Операция' })))}${txt('Операция общая для всех устройств. В условиях цели она «выполнена», если отмечена хоть раз за прогон', 'caption tone-muted')}`);
   let fxIdx = 0;
   // A reaction is one line «→ what: with what», a click opens its kind, target and delay.
