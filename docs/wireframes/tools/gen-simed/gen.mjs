@@ -29,7 +29,7 @@ import {
 
 const R2SUB = 'Контрольный · Монитор WUXGA · 16 сцен · 3 этапа · 3 маршрута';
 const routeChip = (name) => `<span class="ou-chip ou-chip--s ou-chip--removable"><span class="ou-chip__icon">${ic('route', 14)}</span><button type="button" class="ou-chip__action">Маршрут: ${name}</button><button type="button" class="ou-chip__close" aria-label="Снять маршрут">${ic('x', 10)}</button></span>`;
-const sceneCenter = (id, canvasOpts = {}, toolOpts = {}, capExtra = '') => `${tools(toolOpts)}<div class="wf-simed__view">${canvas(id, canvasOpts)}</div>${caption(id, (toolOpts.route ? routeChip(toolOpts.route) : '') + capExtra, toolOpts.drawn ?? 0)}`;
+const sceneCenter = (id, canvasOpts = {}, toolOpts = {}, capExtra = '') => `${tools(toolOpts)}<div class="wf-simed__view">${canvas(id, canvasOpts)}</div>${caption(id, (toolOpts.route ? routeChip(toolOpts.route) : '') + capExtra, toolOpts.drawn ?? 0, canvasOpts.fieldList?.length)}`;
 
 /* ───────────────────────── Map ───────────────────────── */
 /**
@@ -466,11 +466,13 @@ add('field-inherit', 'Р1', 'поле на сцене: рамка и фон', st
   right: fieldPanel('form', 'num', { look: 'frame' }),
 }));
 
-// The frame just drawn where «рег. номер» stands on other scenes; the menu asks which field it is.
+// The frame just drawn over «Рег. номер» of the screenshot: the author places «рег. номер» on the scene for the first
+// time, so it is the one field to choose; the others already stand here, and a field stands on a scene once (decision 100).
 const PICK = { x: 422, y: 348, w: 480, h: 72 };
 const pickItem = (title, meta, o = {}) => `<button type="button" class="ou-menu__item" role="menuitem"${o.dis ? ' disabled aria-disabled="true"' : ''}>${o.icon ? `<span class="ou-menu__item-ico">${ic(o.icon, 16)}</span>` : ''}<span class="ou-menu__item-text"><span class="ou-menu__item-title">${title}</span></span>${meta ? `<span class="ou-menu__item-meta">${meta}</span>` : ''}</button>`;
 const pickMenu = `<div class="ou-menu ou-menu--sm" role="menu" aria-label="Какое поле" style="left:${PICK.x / 19.2}%;top:calc(${(PICK.y + PICK.h) / 12}% + var(--ou-space-2));width:var(--wf-size-280);z-index:5">
 <div class="ou-menu__label">Поля сценария</div>
+${pickItem('рег. номер', '')}
 ${pickItem('корреспондент', 'уже на сцене', { dis: true })}
 ${pickItem('тема', 'уже на сцене', { dis: true })}
 ${pickItem('исполнитель', 'уже на сцене', { dis: true })}
@@ -481,7 +483,7 @@ ${pickItem('Вид документа', 'уже на сцене', { dis: true })
 <div style="position:relative"><button type="button" class="ou-menu__item" aria-haspopup="menu" role="menuitem" style="background:var(--ou-bg-hover)"><span class="ou-menu__item-ico">${ic('plus', 16)}</span><span class="ou-menu__item-text"><span class="ou-menu__item-title">Новое поле</span></span><span class="ou-menu__chevron">${ic('chevron-right', 14)}</span></button><div class="ou-menu ou-menu--sm ou-menu__sub" style="position:absolute;left:100%;top:auto;bottom:calc(var(--ou-space-1) * -1);margin-left:4px;min-width:var(--wf-size-180)" role="menu" aria-label="Новое поле">${pickItem('Текст', '', { icon: 'text-cursor-input' })}${pickItem('Флажок', '', { icon: 'square-check' })}${pickItem('Выбор', '', { icon: 'circle-dot' })}</div></div>
 </div>`;
 add('field-pick', 'Р1', 'место поля: выбор поля', state({
-  id: 'field-pick', left: left(tree({ sel: { scene: 'form', kind: 'scene' } })),
+  id: 'field-pick', left: left(tree({ sel: { scene: 'form', kind: 'scene' }, unplaced: ['num'] })),
   center: sceneCenter('form', {
     fields: true, fieldList: S.form.fields.filter((p) => p.field !== 'num'), faded: new Set(S.form.zones.map((z) => z.id)),
     extra: `<div class="tb-simed-field is-selected" style="${box(PICK.x, PICK.y, PICK.w, PICK.h)}">${HANDLES}</div>${pickMenu}`,
@@ -557,6 +559,18 @@ add('field-def', 'Р1', 'поле сценария', state({
 add('field-def-choice', 'Р1', 'поле сценария: выбор', state({
   id: 'field-def-choice', left: left(tree({ sel: { kind: 'field-def', id: 'delivery' } })),
   center: sceneCenter('form', { selField: 'delivery', fields: true, faded: new Set(S.form.zones.map((z) => z.id)) }, { fields: true }), right: fieldDefPanel('delivery'),
+}));
+// Removing an option the scenario refers to (decision 96): the dialog names every reference and what becomes of it.
+const refItem = (what, src) => `<div class="ou-stack ou-stack--gap-0">${txt(what, 'body-s w-semibold')}${txt(src, 'body-s')}</div>`;
+add('field-option-delete', 'Р1', 'поле сценария: удалить вариант со ссылками', state({
+  id: 'field-option-delete', left: left(tree({ sel: { kind: 'field-def', id: 'delivery' } })),
+  center: sceneCenter('form', { selField: 'delivery', fields: true, faded: new Set(S.form.zones.map((z) => z.id)) }, { fields: true }), right: fieldDefPanel('delivery'),
+  overlay: dialog({
+    size: 'm', icon: 'trash-2', tone: 'warning', title: 'Удалить вариант «Курьер»?',
+    desc: 'На вариант ссылаются 2 объекта сценария. После удаления ссылки очистятся. Действие отменяется Ctrl+Z.',
+    body: col(`${refItem('Место поля на сцене «Карточка документа»', 'Рамки отметки и зоны нажатия варианта удалятся')}${refItem('Ветка «Курьер» события «Выбор в „Способ доставки“»', 'Условие очистится — ветка без условия станет ошибкой проверок; реакция «Показать courier-note» останется')}`, 3),
+    foot: `${btn('Отмена', { go: 'field-def-choice' })}${btn('Удалить', { v: 'destructive', icon: 'trash-2' })}`,
+  }),
 }));
 add('field-def-check', 'Р1', 'поле сценария: флажок', state({
   id: 'field-def-check', left: left(tree({ sel: { kind: 'field-def', id: 'urgent' } })),
@@ -1621,7 +1635,7 @@ const SECTIONS = [
   ['Начало', ['empty', 'empty-loaded']],
   ['Окно и дерево', ['panels-hidden', 'pane-collapsed', 'tree-add', 'tree-menu', 'tree-drag', 'menu-file', 'menu-edit', 'menu-view', 'menu-insert', 'insert-place-scene', 'insert-place-stage']],
   ['Холст', ['scene', 'zone', 'polygon', 'element', 'element-affects', 'zone-element', 'polygon-edit', 'polygon-vertex-drag', 'polygon-vertex-min', 'polygon-vertex-menu', 'element-delete']],
-  ['Поля', ['field-def', 'field-def-choice', 'field-def-check', 'field', 'field-choice', 'field-check', 'field-list', 'field-pick']],
+  ['Поля', ['field-def', 'field-def-choice', 'field-option-delete', 'field-def-check', 'field', 'field-choice', 'field-check', 'field-list', 'field-pick']],
   ['Реакции', ['reactions-add', 'zone-cond', 'reactions-kinds', 'reactions-add-case', 'reactions-edit-fx', 'reactions', 'field-commit', 'reactions-choice', 'reactions-hover', 'end-finish', 'end', 'end-cond', 'reactions-op', 'reactions-op-new']],
   ['Клавиатура', ['key', 'focus-order', 'menu-bar', 'group', 'menu-pick', 'cost', 'menu-desc', 'menu-context']],
   ['Сценарий и цель', ['scenario', 'scenario-settings', 'scenario-settings-research', 'goal-check', 'research', 'research-zone', 'stage', 'look', 'look-pick', 'look-fonts', 'look-font-pick', 'look-font-custom', 'field-inherit', 'operation-def', 'goal-check-multi', 'goal']],
@@ -1634,7 +1648,7 @@ const SECTIONS = [
 const LABEL = {
   'panels-hidden': 'окно: панели свёрнуты', 'tree-menu': 'дерево: меню строки', 'menu-file': 'меню редактора: Файл',
   'menu-edit': 'меню редактора: Правка', 'menu-view': 'меню редактора: Вид', 'menu-insert': 'меню редактора: Вставка', 'insert-place-scene': 'вставка: место сцены', 'insert-place-stage': 'вставка: место этапа', polygon: 'зона: многоугольник',
-  'field-def': 'поле сценария: текст', field: 'поле на сцене: текст', 'field-pick': 'поле на сцене: какое поле',
+  'field-def': 'поле сценария: текст', 'field-option-delete': 'поле сценария: удалить вариант', field: 'поле на сцене: текст', 'field-pick': 'поле на сцене: какое поле',
   cost: 'зона: стоимость и клавиатура', 'devices-two': 'устройства: два', 'scene-mirror': 'устройства: новая сцена у других',
   'paste-recalc': 'устройства: вставка, пересчёт', 'paste-clear': 'устройства: вставка, очистить?',
   'route-canvas': 'маршрут: на холсте', run: 'прогон', 'run-done': 'прогон: итог', 'replace-menu': 'скриншот: заменить',

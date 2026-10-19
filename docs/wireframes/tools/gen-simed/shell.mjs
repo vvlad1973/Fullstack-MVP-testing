@@ -162,12 +162,14 @@ function sceneKids(id, sel, o) {
     // A polygon just closed (decision 79): an ordinary zone of the tree, selected, with its eye.
     + (sel.kind === 'zone' && sel.id === '__poly' && sel.scene === id ? node({ label: `Зона ${(sc.zones ?? []).length + 1}`, icon: 'mouse-pointer-click', trail: ibtn('eye', 'Видно — скрыть', { s: 'xs' }), sel: true }) : '');
   // A field placement can be hidden at first and shown by an effect, as an element: the same eye.
-  const fields = (sc.fields ?? []).map((p) => node({ label: FT[p.field], icon: fieldIcon(p.field), sel: sel.kind === 'field' && sel.id === p.field, trail: (p.editable ? '<span class="ou-tree__meta" role="img" title="Редактируется пользователем" aria-label="Редактируется пользователем">' + ic('user-pen', 14) + '</span>' : '') + ibtn(p.hidden ? 'eye-off' : 'eye', p.hidden ? 'Скрыто — показать' : 'Видно — скрыть', { s: 'xs' }) })).join('');
+  // A field not yet placed in this state (o.unplaced) is left out, as on the canvas.
+  const placed = (sc.fields ?? []).filter((p) => !o.unplaced?.includes(p.field));
+  const fields = placed.map((p) => node({ label: FT[p.field], icon: fieldIcon(p.field), sel: sel.kind === 'field' && sel.id === p.field, trail: (p.editable ? '<span class="ou-tree__meta" role="img" title="Редактируется пользователем" aria-label="Редактируется пользователем">' + ic('user-pen', 14) + '</span>' : '') + ibtn(p.hidden ? 'eye-off' : 'eye', p.hidden ? 'Скрыто — показать' : 'Видно — скрыть', { s: 'xs' }) })).join('');
   const keys = (sc.keys ?? []).map((k) => node({ label: k.keys, icon: 'keyboard', sel: sel.kind === 'key' && sel.id === k.id })).join('');
   // Zones and key bindings are actions (one ActionBase in the model); focus order and arrow groups only move the focus.
   let out = '';
   out += node({ label: 'Элементы', meta: String(sc.elements.length), open: true, kids: els });
-  if (fields) out += node({ label: 'Поля', meta: String(sc.fields.length), open: sel.kind === 'field', kids: fields });
+  if (fields) out += node({ label: 'Поля', meta: String(placed.length), open: sel.kind === 'field', kids: fields });
   let acts = '';
   // A zone being drawn or just closed is already a node of the tree, so the counters take it in.
   const drawn = sel.kind === 'zone' && (sel.id === '__new' || sel.id === '__poly') && sel.scene === id ? 1 : 0;
@@ -196,6 +198,7 @@ function sceneKids(id, sel, o) {
  * @param {string} [o.menuPlaces] children of the expanded scene's «Меню» node: places of menus
  * @param {number} [o.menuPlacesCount] how many places the scene holds
  * @param {Record<string, string>} [o.owners] zone id → id of the element that holds it
+ * @param {string[]} [o.unplaced] fields not yet placed on their scene in this state (`field-pick`)
  * @param {string[]} [o.goalOps] operations the goal checks in this state on top of the example data (the error of `checks`)
  * @param {boolean} [o.folded] directory folded into one scene by a group (R2)
  * @param {{id: string, before: string}} [o.drag] a scene being dragged and the scene it will land in front of
@@ -455,11 +458,12 @@ export function sceneTools(o = {}) {
  * @param {string} id scene id
  * @param {string} [extra]
  * @param {number} [drawn] zones being drawn, not yet in the scene's list
+ * @param {number} [fields] field places shown in this state, when the canvas draws a subset (`field-pick`)
  * @returns {string}
  */
-export function caption(id, extra = '', drawn = 0) {
+export function caption(id, extra = '', drawn = 0, fields) {
   const sc = S[id];
-  const z = (sc.zones ?? []).length + drawn; const f = (sc.fields ?? []).length; const k = (sc.keys ?? []).length;
+  const z = (sc.zones ?? []).length + drawn; const f = fields ?? (sc.fields ?? []).length; const k = (sc.keys ?? []).length;
   return row(`${txt(`${SCENE_TITLE[id]} · <span class="ou-text ou-text--mono-s">${id}</span> · 1920 × 1200 · зон ${z} · полей ${f} · сочетаний ${k}`, 'body-s tone-muted')}${grow}${extra}`);
 }
 

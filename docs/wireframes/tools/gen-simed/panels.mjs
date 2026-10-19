@@ -227,6 +227,47 @@ ${txt('Выберите поле в списке у рамки или в это�
 ${acc(accItem('Основное', basics, { open: true }))}`;
 }
 
+/** Field definition state per field id: where «Изменить в описании поля» leads (only the drawn ones). */
+const DEF_STATE = { num: 'field-def', delivery: 'field-def-choice', urgent: 'field-def-check' };
+
+/** Hints of the example fields, as their definitions show them. */
+const HINTS = { num: 'Номер указан в задании. Ввод подтверждается клавишей Enter', delivery: 'Способ доставки указан в задании' };
+
+/**
+ * Description of a field as its placement shows it (decision 100): what is common to every scene that places the field.
+ * The initial value and the mask are edited here too (decision 18), with a note that the edit changes the field on every
+ * scene; the right value, the input fault, paste and the hint are read-only, edited in the field definition.
+ * @param {string} fieldId
+ * @returns {{title: string, sub: string, body: string}} accordion section parts
+ */
+function sharedSection(fieldId) {
+  const def = FD[fieldId] ?? {};
+  const scenes = Object.values(S).filter((s) => (s.fields ?? []).some((p) => p.field === fieldId)).length;
+  const label = (v) => def.options?.find((x) => x.value === v)?.label ?? v;
+  const ro = (what, value) => `<div class="ou-stack ou-stack--gap-0">${txt(what, 'body-s w-semibold')}${txt(value, 'body-s')}</div>`;
+  const note = 'Меняет поле на всех сценах, где оно стоит';
+  const edit = def.kind === 'choice'
+    ? ff('Начальное значение', `<div style="--ou-select-min-width:0">${sel(label(def.initial), def.options.map((x) => x.label), { label: 'Начальное значение' }).replace('ou-field--s', 'ou-field--s ou-field--full')}</div>`, { desc: note })
+    : def.kind === 'check'
+      ? ff('Начальное значение', seg(['да', 'нет'], def.initial === 'да' ? 0 : 1, { label: 'Начальное значение' }), { desc: note })
+      : `${ff('Начальное значение', inp('', { label: 'Начальное значение', ph: 'пусто' }))}
+${ff('Маска ввода', inp('ВХ-0000', { label: 'Маска ввода' }))}
+${ff('Проба', `<div class="ou-field ou-field--m ou-field--full"><div class="ou-field__box"><input class="ou-field__input" type="text" value="ВХ-1183" aria-label="Проба маски" /></div></div>`, { desc: note })}`;
+  const right = def.kind ? (def.correct ? label(def.correct) : 'не задано') : '«ВХ-1183» или ^вх[-\\s]?1183$';
+  const fault = def.kind ? (def.correct ? 'выключен' : 'недоступен: нет верного значения') : 'включён';
+  const readOnly = col(`${ro('Верное значение', right)}${ro('Неверный ввод — сбой', fault)}${def.kind ? '' : ro('Вставка', 'разрешена')}${ro('Подсказка', HINTS[fieldId] ?? 'нет')}`, 3);
+  return {
+    title: `Поле «${FT[fieldId]}»`,
+    sub: `Общее для всех сцен: ${scenes}`,
+    body: col(`${edit}
+${readOnly}
+${btn('Изменить в описании поля', { v: 'ghost', s: 's', icon: 'arrow-right', go: DEF_STATE[fieldId] })}`, 4),
+  };
+}
+
+/** Under «Скрыто» of a field placement, as under the element's switch (decision 75). */
+const HIDDEN_DESC = 'Скрытое место не видно участнику и не принимает ввод, пока его не покажет реакция';
+
 /**
  * Field placement properties. The text, frame and background of the placement come from «Вид информационной системы» of the scenario
  * (decision 48): an inherited value reads «как в сценарии», an own value has «Вернуть как в сценарии».
@@ -244,16 +285,9 @@ export function fieldPanel(sceneId, fieldId, o = {}) {
   const basics = col(`
 ${ff('Поле', `<div style="--ou-select-min-width:0">${sel(FT[fieldId], Object.values(FT), { label: 'Поле' }).replace('ou-field--s', 'ou-field--s ou-field--full')}</div>`)}
 ${ff('Место и размер', xywh([p.x, p.y, p.w, p.h]))}
-${sw('Редактируется пользователем', !!p.editable)}`, 4);
-  const value = col(`
-${ff('Начальное значение', inp('', { label: 'Начальное значение', ph: 'пусто' }))}
-${ff('Маска ввода', inp('ВХ-0000', { label: 'Маска ввода' }))}
-${ff('Проба', `<div class="ou-field ou-field--m ou-field--full"><div class="ou-field__box"><input class="ou-field__input" type="text" value="ВХ-1183" aria-label="Проба маски" /></div></div>`)}`, 4);
-  const check = col(`
-${sw('Неверный ввод — сбой', true, { desc: 'Неверное значение при фиксации — сбой: штраф точности, шаг без продвижения' })}
-${sw('Разрешить вставку', true)}`, 4);
-  const rules = RULES_BLOCK;
-  const hint = col(`${area('Номер указан в задании. Ввод подтверждается клавишей Enter', { label: 'Подсказка' })}`, 4);
+${sw('Редактируется пользователем', !!p.editable)}
+${sw('Скрыто', !!p.hidden, { desc: HIDDEN_DESC })}`, 4);
+  const shared = sharedSection(fieldId);
   const inherited = (value) => `${value} · как в сценарии`;
   const reset = ibtn('rotate-ccw', 'Вернуть как в сценарии');
   const fontSel = `<div class="ou-select ou-field--s ou-field--full${o.fontOpen ? ' wf-open-static' : ''}"><button type="button" class="ou-select__trigger" aria-label="Шрифт"${o.fontOpen ? ' aria-expanded="true"' : ''}${sceneId === 'form' && fieldId === 'num' ? ` onclick="showState(null,'${o.fontOpen ? 'field' : 'look-font-pick'}')"` : ''}><span class="ou-select__value is-placeholder">${inherited(LOOK.font)}</span><svg class="ou-select__chev" width="14" height="14"><use href="#i-chevron-down"/></svg></button>${o.fontOpen ? fontMenu('Как в сценарии', { field: true, query: o.fontQuery }) : ''}</div>`;
@@ -273,7 +307,7 @@ ${ff('Толщина рамки, px', inp('', { label: 'Толщина рамк�
   // Clicks lead between the states of «рег. номер» only: other placements reuse the panel without wireframe links.
   const linked = sceneId === 'form' && fieldId === 'num';
   return `${phead(`${SCENE_TITLE[sceneId]} › Поле на сцене`, FT[fieldId])}
-${acc(`${accItem('Основное', basics, { open: rest })}${accItem('Значение', value, { open: rest })}${accItem('Проверка', check, { open: rest })}${accItem('Верное значение', rules, { open: rest })}${accItem('Реакции', reactionsLink(sceneId, `field:${fieldId}`, o.over), { open: rest })}${accItem('Подсказка', hint, { open: rest })}${accItem('Текст в поле', look, { open: lookOpen === 'text', go: linked && lookOpen !== 'text' ? 'field' : undefined })}${accItem('Рамка и фон', frame, { open: lookOpen === 'frame', go: linked && lookOpen !== 'frame' ? 'field-inherit' : undefined })}${accItem('Что на него влияет', affectsSection(sceneId, `field:${fieldId}`, !!p.hidden, o.over), { open: rest })}`)}`;
+${acc(`${accItem('Основное', basics, { open: rest })}${accItem('Реакции', reactionsLink(sceneId, `field:${fieldId}`, o.over), { open: rest })}${accItem('Текст в поле', look, { open: lookOpen === 'text', go: linked && lookOpen !== 'text' ? 'field' : undefined })}${accItem('Рамка и фон', frame, { open: lookOpen === 'frame', go: linked && lookOpen !== 'frame' ? 'field-inherit' : undefined })}${accItem('Что на него влияет', affectsSection(sceneId, `field:${fieldId}`, !!p.hidden, o.over, { noSwitch: true }), { open: rest })}${accItem(shared.title, shared.body, { open: rest, sub: shared.sub })}`)}`;
 }
 
 /**
@@ -927,10 +961,13 @@ function choicePanel(sceneId, fieldId, o = {}) {
   const basics = col(`
 ${ff('Поле', `<div style="--ou-select-min-width:0">${full(sel(FT[fieldId], Object.values(FT), { label: 'Поле' }))}</div>`)}
 ${sw('Редактируется пользователем', !!p.editable)}
+${sw('Скрыто', !!p.hidden, { desc: HIDDEN_DESC })}
 ${def.kind === 'choice' ? ff('Вид на сцене', seg(['Варианты', 'Список'], p.view === 'list' ? 1 : 0, { stretch: true, label: 'Вид на сцене' })) : ''}`, 4);
   const ref = (t, v) => txt(`${t}: ${v[0]}, ${v[1]} · ${v[2]} × ${v[3]}`, 'caption tone-muted');
   const two = (a, b) => `<div class="ou-formgroup ou-formgroup--two" style="grid-template-columns:repeat(2,minmax(0,1fr));--ou-select-min-width:0">${a}${b}</div>`;
-  const tail = `${accItem('Реакции', reactionsLink(sceneId, `field:${fieldId}`, o.over))}${accItem('Что на него влияет', affectsSection(sceneId, `field:${fieldId}`, !!p.hidden, o.over))}`;
+  // The common part of the field is folded here (decision 100): these states are about the frames and the mark.
+  const shared = sharedSection(fieldId);
+  const tail = `${accItem('Реакции', reactionsLink(sceneId, `field:${fieldId}`, o.over))}${accItem('Что на него влияет', affectsSection(sceneId, `field:${fieldId}`, !!p.hidden, o.over, { noSwitch: true }))}${accItem(shared.title, shared.body, { open: false, sub: shared.sub })}`;
   // «Список» (owner, 2026-10-18): a drop-down list is a «Выбор» field. The closed frame shows the chosen variant as
   // text over a fill that hides the screenshot's own text; the open list is an image; a row is an option's hit area,
   // and the chosen row is drawn with the same highlight look as an arrow group.

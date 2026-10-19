@@ -180,8 +180,9 @@ function choiceDefPanel(id) {
   const def = FD[id];
   const choice = def.kind === 'choice';
   const labelOf = (v) => (choice ? def.options.find((o) => o.value === v)?.label ?? '' : v);
+  // «Курьер» is referenced by a placement and a branch: its removal asks first (decision 96, state `field-option-delete`).
   const options = choice
-    ? ff('Варианты', `<div class="ou-lgrid ou-lgrid--gap-1" style="grid-template-columns:auto minmax(0,1fr) auto;align-items:center;--ou-select-min-width:0">${def.options.map((o) => `<span class="tb-simed-rx__if" title="Перетащите, чтобы изменить порядок">${ic('grip-vertical', 16)}</span>${inp(o.label, { label: 'Вариант' })}${ibtn('x', 'Убрать вариант', { s: 'xs' })}`).join('')}</div>${btn('Добавить вариант', { v: 'ghost', s: 's', icon: 'plus' })}`)
+    ? ff('Варианты', `<div class="ou-lgrid ou-lgrid--gap-1" style="grid-template-columns:auto minmax(0,1fr) auto;align-items:center;--ou-select-min-width:0">${def.options.map((o) => `<span class="tb-simed-rx__if" title="Перетащите, чтобы изменить порядок">${ic('grip-vertical', 16)}</span>${inp(o.label, { label: 'Вариант' })}${ibtn('x', 'Убрать вариант', { s: 'xs', go: id === 'delivery' && o.value === 'courier' ? 'field-option-delete' : undefined })}`).join('')}</div>${btn('Добавить вариант', { v: 'ghost', s: 's', icon: 'plus' })}`)
     : '';
   // The right value may be «не задано» (decision 99); the initial value always exists.
   const pick = (v, label, unset) => (choice
