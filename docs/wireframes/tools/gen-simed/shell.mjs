@@ -14,9 +14,9 @@ export const STAGES = [
 ];
 
 /**
- * Header of the editor window.
+ * Top of the editor window: the menu bar, the toolbar and the status bar contents.
  * @param {object} o
- * @param {string} [o.sub] subtitle
+ * @param {string} [o.sub] kind, device and scene count, shown at the right end of the status bar
  * @param {'scene'|'map'} [o.mode]
  * @param {number} [o.err] errors count
  * @param {number} [o.warn] warnings count
@@ -43,19 +43,17 @@ export function header(o = {}) {
   const warnBtn = `<button type="button" class="ou-btn ou-btn--ghost ou-btn--s" onclick="showState(null,'checks')"><span class="ou-btn__ico">${ic('triangle-alert', 14)}</span><span>${warn ? `${warn} предупр.` : 'Предупреждений нет'}</span></button>`;
   // Counters appear only when there is something to count; a clean scenario leaves the status bar to the save state.
   const counters = `${err ? errBtn : ''}${warn ? warnBtn : ''}`;
-  const status = `${counters}${counters ? '<span class="ou-separator ou-separator--vertical" role="separator"></span>' : ''}${row(`${saveText[0]}${txt(saveText[1], 'body-s tone-muted')}`)}`;
+  // The window has no header (decision 90): the scenario name is the window title, the kind, device and scene count
+  // stand at the right end of the status bar.
+  const status = `${counters}${counters ? '<span class="ou-separator ou-separator--vertical" role="separator"></span>' : ''}${row(`${saveText[0]}${txt(saveText[1], 'body-s tone-muted')}`)}${grow}${txt(sub, 'body-s tone-muted truncate')}`;
   const menus = [['Файл', 'menu-file'], ['Правка', 'menu-edit'], ['Вид', 'menu-view'], ['Вставка', 'menu-insert'], ['Сценарий', '']]
     .map(([l, go]) => `<button type="button" class="ou-btn ou-btn--${menu === l ? 'secondary' : 'ghost'} ou-btn--s"${go ? ` onclick="showState(null,'${go}')"` : ''}><span>${l}</span></button>`).join('');
   const vsep = '<span class="ou-separator ou-separator--vertical" role="separator"></span>';
   const group = (h) => `<div class="ou-iconbtn-group">${h}</div>`;
   const modeBtns = group(`${ibtn('square-mouse-pointer', 'Сцена (Alt+1)', { s: 'm', active: mode !== 'map' && mode !== 'gallery', go: 'scene' })}${ibtn('waypoints', 'Карта (Alt+2)', { s: 'm', active: mode === 'map', go: 'map' })}${ibtn('layout-grid', 'Галерея изображений (Alt+3)', { s: 'm', active: mode === 'gallery', go: 'library' })}`);
-  return `<header class="wf-simed__bar">
-  <div class="wf-simed__title">
-    ${row(`<h1 class="ou-text ou-text--heading-s">Регистрация входящего письма</h1>${txt(sub, 'body-s tone-muted truncate')}`)}
-    <nav class="tb-simed-menubar" aria-label="Меню редактора">${menus}</nav>
-  </div>
-  ${ibtn('x', 'Закрыть', { s: 'm', go: save === 'dirty' ? 'save-close' : undefined })}
-</header>
+  // Only the menu bar on top (decision 90): the name goes to the window title, the window closes with its own × or
+  // «Файл › Закрыть» — a header with a title and a × would repeat the window frame.
+  return `<nav class="tb-simed-menubar" aria-label="Меню редактора">${menus}</nav>
 <!--wf-status:${encodeURIComponent(status)}-->
 <div class="tb-simed-toolbar" role="toolbar" aria-label="Панель инструментов">
   ${group(saveBtn)}
