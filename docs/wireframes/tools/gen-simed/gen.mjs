@@ -16,7 +16,7 @@ import {
   barPlacePanel, dropPlacePanel, pickPanel, contextPlacePanel,
 } from './menus.mjs';
 import { galleryTiles, galleryImagePanel, galleryPreview, imagesPane, uploadReport } from './gallery.mjs';
-import { scenarioPanel, fieldDefPanel, goalCheckPanel, operationPanel, stagePanel } from './inspector.mjs';
+import { scenarioPanel, fieldDefPanel, goalPanel, goalCheckPanel, operationPanel, stagePanel } from './inspector.mjs';
 import { deviceProps, devicesPanel, stageDevicePanel } from './devices.mjs';
 import { DEVICES } from './shell.mjs';
 import { lookOverlay, pipetteOverlay, lookPanel } from './look.mjs';
@@ -631,6 +631,11 @@ add('field-list', 'Р1', 'поле на сцене: список', state({
   id: 'field-list', left: left(tree({ sel: { scene: 'form', kind: 'field', id: 'doctype' } })),
   center: sceneCenter('form', { selField: 'doctype', fields: true, faded: new Set(S.form.zones.map((z) => z.id)) }, { tool: 4, fields: true }),
   right: fieldPanel('form', 'doctype'),
+}));
+// The node «Цель» itself (decisions 86, 89): the outcome rule, the weights, where each device's finale is.
+add('goal', 'Р1', 'цель', state({
+  id: 'goal', left: left(tree({ sel: { kind: 'goal' } })),
+  center: sceneCenter('done'), right: goalPanel(),
 }));
 add('goal-check', 'Р1', 'проверка цели', state({
   id: 'goal-check', left: left(tree({ sel: { kind: 'check', id: 'corr' } })),
@@ -1651,7 +1656,7 @@ const SECTIONS = [
   ['Поля', ['field-def', 'field-def-choice', 'field-def-check', 'field', 'field-choice', 'field-check', 'field-list', 'field-pick']],
   ['Реакции', ['reactions-add', 'zone-cond', 'reactions-kinds', 'reactions-add-case', 'reactions-edit-fx', 'reactions', 'field-commit', 'reactions-choice', 'reactions-hover', 'end-finish', 'end', 'end-cond', 'reactions-op', 'reactions-op-new']],
   ['Клавиатура', ['key', 'focus-order', 'menu-bar', 'group', 'menu-pick', 'cost', 'menu-desc', 'menu-context']],
-  ['Сценарий и цель', ['scenario', 'scenario-settings', 'scenario-settings-research', 'goal-check', 'research', 'research-zone', 'stage', 'look', 'look-pick', 'look-fonts', 'look-font-pick', 'look-font-custom', 'field-inherit', 'operation-def', 'goal-check-multi']],
+  ['Сценарий и цель', ['scenario', 'scenario-settings', 'scenario-settings-research', 'goal-check', 'research', 'research-zone', 'stage', 'look', 'look-pick', 'look-fonts', 'look-font-pick', 'look-font-custom', 'field-inherit', 'operation-def', 'goal-check-multi', 'goal']],
   ['Устройства', ['device', 'variant', 'devices', 'devices-two', 'scene-mirror', 'paste-recalc', 'paste-clear']],
   ['Маршруты и карта', ['routes', 'route-new', 'route-edit', 'route-pick', 'map', 'map-select', 'map-link-sel', 'map-link', 'map-link-menu', 'map-opt', 'map-zoom', 'map-routes-off', 'scene-ms', 'scene-ms-place', 'scene-ms-draw', 'scene-ms-enter', 'scene-ms-link', 'scene-ms-fail', 'scene-ms-menu', 'scene-ms-menu-folded', 'map-link-action', 'scene-ms-all', 'scene-ms-final', 'scene-ms-key', 'scene-ms-final-event']],
   ['Прогон', ['run-device', 'run', 'run-done', 'run-axes', 'run-research', 'route-record', 'run-context']],

@@ -90,6 +90,28 @@ ${txt(`Вес всех проверок ${total} · проверки одни д
 }
 
 /**
+ * The node «Цель» (decisions 86, 89): what the tree does not show — how the outcome is decided, the weights in total,
+ * where each device's finale is and so where the checks are judged. The checks themselves are the node's children in the
+ * tree and are not repeated here (decision 21).
+ * @returns {string}
+ */
+export function goalPanel() {
+  const checks = SC.goal.checks;
+  const sum = (list) => list.reduce((s, x) => s + x.weight, 0);
+  const crit = checks.filter((x) => x.critical);
+  const rest = checks.filter((x) => !x.critical);
+  const finale = `<div class="tb-simed-routescene" onclick="showState(null,'scene-ms-final')" role="button" tabindex="0"><span class="tb-simed-routescene__ico">${ic('monitor', 14)}</span>${txt('Монитор WUXGA: вход на сцену «Документ зарегистрирован»', 'body-s')}${grow}${ic('chevron-right', 14)}</div>`;
+  return `${phead('Сценарий', 'Цель')}
+${ff('Исход прогона', col(`${txt('Все проверки прошли — успех', 'body-s')}${txt('Не прошли только некритичные — частичный успех', 'body-s')}${txt('Не прошла критичная — провал', 'body-s')}`, 1), { desc: 'Проверки судятся в момент финала. «Провал» по реакции заканчивает прогон сразу, без проверок' })}
+${ff('Проверки', kvRows([['Всего', `${checks.length} · вес ${sum(checks)}`], ['Критичные', `${crit.length} · вес ${sum(crit)}`], ['Некритичные', `${rest.length} · вес ${sum(rest)}`]]), { desc: 'При частичном успехе балл — доля веса прошедших проверок. Засчитывать ли частичное выполнение, решают настройки оценки теста' })}
+${ff('Где судятся', `<div class="ou-stack ou-stack--gap-0">${finale}</div>`, { desc: 'Финал у каждого устройства свой — сцена, на которой стоят его реакции «Завершить прогон»; проверки одни для всех' })}
+${btn('Добавить проверку', { v: 'ghost', s: 's', icon: 'plus' })}`;
+}
+
+/** Label and value rows, two columns. */
+const kvRows = (rows) => `<div class="ou-lgrid ou-lgrid--gap-1" style="grid-template-columns:auto minmax(0,1fr);column-gap:var(--ou-space-4)">${rows.map(([a, b]) => txt(a, 'body-s tone-muted') + txt(b, 'body-s')).join('')}</div>`;
+
+/**
  * Operation (decision 86): common to every device; where each device marks it, and whether the goal checks it.
  * @param {string} id operation id
  * @returns {string}
