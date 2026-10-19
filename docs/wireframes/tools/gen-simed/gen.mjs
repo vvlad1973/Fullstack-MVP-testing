@@ -935,15 +935,26 @@ const MS = {
 // From the entry two arrows: the first milestone is the correspondent, by the field or by «…» («или»); «рег. номер»
 // and «тема» have no arrows — any order; «Исполнитель» is the last one before leaving.
 const LINKS = { create: [['in', 'corr'], ['in', 'corr-btn'], ['exec', 'out']], file: [['topic', 'save'], ['save', 'out']], keys: [['exec', 'out']] };
+/** Titles of the milestone targets for the flag tooltips; «in#2» is a second milestone on entering the scene. */
+const MS_TITLE = { in: 'вход на сцену', 'in#2': 'вход на сцену', out: 'выход из сцены', corr: 'Корреспондент', 'corr-btn': '«…» корреспондента', num: 'рег. номер', topic: 'Тема', exec: 'Исполнитель', save: 'Сохранить' };
 const msLayer = (o = {}) => {
   const on = ROUTES.filter((r) => MS[r.id] && !(o.off ?? []).includes(r.id));
   const at = (r, id) => { const m = MS[r.id].find((x) => x[0] === id); return [m[1] + 32, m[2] - 40 + 32]; };
+  // The tooltip of a flag names its condition and its links (decision 98): flags of one target carry no numbers, the
+  // arrows tell them apart.
+  const links = (r, id) => {
+    const name = (x) => `«${MS_TITLE[x] ?? x}»`;
+    const before = (LINKS[r.id] ?? []).filter(([, b]) => b === id).map(([a]) => name(a));
+    const after = (LINKS[r.id] ?? []).filter(([a]) => a === id).map(([, b]) => name(b));
+    return `${before.length ? ` · после: ${before.join(' или ')}` : ''}${after.length ? ` · дальше: ${after.join(' или ')}` : ''}`;
+  };
   const node = (r, id, x, y, kind) => {
     const sel = o.sel === `${r.id}:${id}` ? ' is-selected' : '';
+    const entry = id === 'in' || id.startsWith('in#');
     // A trap of the route: the fail symbol in the route colour, its condition decoded beside it.
     if (id.startsWith('fail:')) return `<span class="tb-simed-msfailnode${sel}" style="${box(x + 16, y - 24, 32, 32)};--rc:${r.color}" role="img" aria-label="${r.title}: провал — ${id.slice(5)}" title="${r.title}: провал — ${id.slice(5)}">${ic('x', 16)}</span><span class="tb-simed-mscond" style="left:${((x + 56) / 1920) * 100}%;top:${((y - 24) / 1200) * 100}%;--rc:${r.color}">${id.slice(5)}</span>`;
-    if (id === 'in' || id === 'out') return `<span class="tb-simed-msnode${id === 'out' ? ' is-out' : ''}${kind === 'ms' ? ' is-ms' : ''}${sel}" style="${box(x + 16, y - 24, 32, 32)};--rc:${r.color}" title="${r.title}: ${kind === 'ms' ? 'веха «вход на сцену»' : id === 'in' ? 'вход в сцену' : 'выход из сцены'}">${kind === 'ms' ? ic('flag', 14) : ''}</span>`;
-    return `<span class="tb-simed-msflag${sel}" style="${box(x + 16, y - 24, 32, 32)};--rc:${r.color}" title="${r.title}: веха">${ic('flag', 14)}</span>`;
+    if (entry || id === 'out') return `<span class="tb-simed-msnode${id === 'out' ? ' is-out' : ''}${kind === 'ms' ? ' is-ms' : ''}${sel}" style="${box(x + 16, y - 24, 32, 32)};--rc:${r.color}" title="${r.title}: ${kind === 'ms' ? 'веха «вход на сцену»' : entry ? 'вход в сцену' : 'выход из сцены'}${links(r, id)}">${kind === 'ms' ? ic('flag', 14) : ''}</span>`;
+    return `<span class="tb-simed-msflag${sel}" style="${box(x + 16, y - 24, 32, 32)};--rc:${r.color}" title="${r.title}: веха «${MS_TITLE[id] ?? id}»${links(r, id)}">${ic('flag', 14)}</span>`;
   };
   const flagsHtml = on.map((r) => MS[r.id].map(([id, x, y, kind]) => node(r, id, x, y, kind)).join('')).join('');
   const ids = on.map((r) => `ms-${r.id}-${(msSeq += 1)}`);
@@ -1201,7 +1212,9 @@ const withNewRoute = (fn) => { ROUTES.push(NEW_ROUTE); try { fn(); } finally { R
 const NEW_MS = {
   place: [['in', -120, 840], ['corr', 742, 240], ['num', 742, 348], ['out', 1976, 840]],
   draw: [['in', -120, 840], ['corr', 742, 240], ['num', 742, 348], ['save', 440, 96], ['out', 1976, 840]],
-  enter: [['in', -120, 840, 'ms'], ['corr', 742, 240], ['num', 742, 348], ['save', 440, 96], ['out', 1976, 840]],
+  // Two milestones on entering the card (decision 98): the first entry and the return from the directory opened by «…»;
+  // they stand in a row without numbers, the arrow from «…» tells the return apart.
+  enter: [['in', -120, 840, 'ms'], ['in#2', -56, 840, 'ms'], ['corr-btn', 1456, 240], ['num', 742, 348], ['save', 440, 96], ['out', 1976, 840]],
 };
 const newLayer = (step, o = {}) => {
   MS.new = NEW_MS[step];
@@ -1249,11 +1262,12 @@ ${ff('Оценка', inp(NEW_ROUTE.rating, { label: 'Оценка', w: 'var(--wf
   // A click on the entry circle makes entering the scene a milestone: the route must pass this scene.
   add('scene-ms-enter', 'Р3', 'карта: веха входа на сцену', state({
     id: 'scene-ms-enter', head: r2head({ mode: 'map', sub: R4SUB }), left: left(tree({ sel: { kind: 'route', id: 'new' }, stages: true, focus: true })),
-    center: sceneMsCenter(newLayer('enter', { sel: 'new:in' }), MS_STATUS, `<span class="tb-simed-maplegend__item"><span class="tb-simed-msnode-sample">${ic('flag', 10)}</span>веха «вход на сцену»</span>`),
+    center: sceneMsCenter(newLayer('enter', { sel: 'new:in#2', links: [['corr-btn', 'in#2']] }), MS_STATUS, `<span class="tb-simed-maplegend__item"><span class="tb-simed-msnode-sample">${ic('flag', 10)}</span>веха «вход на сцену»</span>`),
     right: `${phead(`Маршрут «${NEW_ROUTE.title}» › Веха`, 'Вход на сцену «Карточка документа»')}
 ${ff('Засчитана', txt('Когда участник попал на сцену', 'body-s'))}
+${ff('После', txt('Веха «…» корреспондента — стрелка: возврат из справочника', 'body-s'))}
 ${ff('Что дальше', txt('Любая веха: стрелок из этой вехи нет', 'body-s'))}
-${txt('Протяните стрелку к вехе, которая должна идти первой на сцене; несколько стрелок — любая из них', 'caption tone-muted')}
+${txt('У маршрута две вехи на входе в эту сцену. Каждая засчитывается один раз: первый вход засчитывает первую, вход после «…» — эту; следующие входы — обычные шаги', 'caption tone-muted')}
 ${btn('Убрать веху', { v: 'ghost', s: 's', icon: 'trash-2' })}`,
   }));
 });

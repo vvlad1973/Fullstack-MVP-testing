@@ -24,7 +24,8 @@ export const S = Object.fromEntries(V.scenes.map((s) => [s.id, s]));
 SC.fields.push(
   { id: 'delivery', title: 'Способ доставки', kind: 'choice', fill: 'keyboard', initial: 'post', correct: 'email',
     options: [{ label: 'Почта', value: 'post' }, { label: 'Электронно', value: 'email' }, { label: 'Курьер', value: 'courier' }] },
-  { id: 'urgent', title: 'Срочный', kind: 'check', fill: 'keyboard', initial: 'нет', correct: 'да' },
+  // No right value (decision 99): nothing reads it — the field is not in the goal and has no milestones or branches.
+  { id: 'urgent', title: 'Срочный', kind: 'check', fill: 'keyboard', initial: 'нет', correct: null },
   { id: 'doctype', title: 'Вид документа', kind: 'choice', fill: 'keyboard', initial: 'letter', correct: 'request',
     options: [{ label: 'Письмо', value: 'letter' }, { label: 'Запрос', value: 'request' }, { label: 'Договор', value: 'contract' }] },
 );

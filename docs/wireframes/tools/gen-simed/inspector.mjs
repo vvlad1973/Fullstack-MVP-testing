@@ -10,6 +10,25 @@ import { phead, STAGES } from './shell.mjs';
 /** Under «Вид поля» (decision 95): what a change of the kind does to the rules and places of the field. */
 const KIND_NOTE = 'Правила и места прежнего вида сохраняются до конца сеанса: вернёте прежний вид — вернутся и они';
 
+/**
+ * Who reads the right value of a field (decision 99): the goal, milestones, branches «Значение верное/неверное», the
+ * input fault and the hint. Illustrative per field of the example.
+ * @type {Object<string, string>}
+ */
+const READERS = {
+  num: 'Читают: проверка цели «рег. номер»; вехи маршрутов «Кнопка „+ Создать“», «Меню „Файл“», «Сохранение клавишами»',
+  delivery: 'Никто не читает: поля нет в цели, вех и веток «Значение верное / неверное» на нём нет. Значение можно не задавать',
+  urgent: 'Не задано — поле никогда не бывает неверным. Никто не читает: поля нет в цели, вех и веток на нём нет',
+};
+
+/**
+ * The input fault switch (decision 99): replaces «Когда проверяется»; without a right value it is unavailable.
+ * @param {boolean} has the field has a right value
+ * @param {boolean} on the switch is on
+ * @returns {string}
+ */
+const faultSwitch = (has, on) => sw('Неверный ввод — сбой', has && on, { dis: !has, desc: has ? 'Неверное значение при фиксации — сбой: штраф точности, шаг без продвижения. Выключен — значение судят только проверка цели, вехи и ветки' : 'Нужно верное значение' });
+
 /** Two fields side by side, DS form group that can shrink. */
 const two = (a, b) => `<div class="ou-formgroup ou-formgroup--two" style="grid-template-columns:repeat(2,minmax(0,1fr));--ou-select-min-width:0">${a}${b}</div>`;
 
@@ -23,7 +42,7 @@ export function scenarioPanel(o = {}) {
   const costs = [['Клик', '1'], ['Двойной клик', '1'], ['Правый клик', '1'], ['Наведение', '0,5'], ['Перетаскивание', '1,5'], ['Клавиши, Enter на зоне', '0,5'], ['Шаг фокуса', '0,5'], ['Фиксация поля', '1']];
   const time = two(ff('Норма', inp('2:30', { label: 'Норма времени' })), ff('Лимит', inp('5:00', { label: 'Лимит', ph: 'без лимита' })));
   const all = o.open === 'all';
-  const learner = col(`${sw('Подсказки, если застрял', true)}${ff('Показывать после ошибок подряд', inp('3', { label: 'После ошибок подряд', w: 'var(--wf-size-72)' }))}${sw('Счётчик действий', false)}${sw('Счётчик ошибок', false)}${sw('Счётчик лишних шагов', false)}${o.research ? sw('Кнопка «Я закончил»', true) : ''}`, 1);
+  const learner = col(`${sw('Подсказки, если застрял', true)}${ff('Показывать после шагов без продвижения', inp('3', { label: 'После шагов без продвижения', w: 'var(--wf-size-72)' }), { desc: 'Подряд, пока не засчитана веха маршрута. Шаги фокуса и прокрутка не считаются' })}${sw('Счётчик действий', false)}${sw('Счётчик ошибок', false)}${sw('Счётчик лишних шагов', false)}${o.research ? sw('Кнопка «Я закончил»', true) : ''}`, 1);
   const costGrid = grid(['Действие', 'Шагов'], costs.map(([a, v]) => [a, inp(v, { label: a, w: 'var(--wf-size-72)' })]), { center: [1] });
   return `${phead('Сценарий', 'Регистрация входящего письма')}
 ${ff('Название', inp('Регистрация входящего письма', { label: 'Название' }))}
@@ -51,8 +70,8 @@ export function fieldDefPanel(id) {
   return `${phead('Сценарий › Поля', FT[id])}
 ${two(ff('Название', inp(FT[id], { label: 'Название' })), ff('Идентификатор', inp(id, { label: 'Идентификатор' })))}
 ${ff('Вид поля', seg(['Текст', 'Флажок', 'Выбор'], { check: 1, choice: 2 }[FD[id]?.kind] ?? 0, { stretch: true, label: 'Вид поля' }), { desc: KIND_NOTE })}
-${ff('Когда проверяется', seg(['При вводе', 'Только в цели'], 0, { stretch: true, label: 'Когда проверяется' }))}
-${acc(accItem('Верное значение', RULES_BLOCK, { open: true }))}
+${acc(accItem('Верное значение', `${RULES_BLOCK}${txt(READERS[id] ?? '', 'caption tone-muted')}`, { open: true }))}
+${faultSwitch(true, true)}
 ${ff('Начальное значение', inp('', { label: 'Начальное', ph: 'пусто' }))}
 ${ff('Маска ввода', inp('ВХ-0000', { label: 'Маска ввода' }))}
 ${ff('Проба маски', `<div class="tb-probe"><div class="ou-field ou-field--m ou-field--full"><div class="ou-field__box"><input class="ou-field__input" type="text" value="ВХ-1183" aria-label="Проба маски" /></div></div></div>`)}
@@ -164,12 +183,16 @@ function choiceDefPanel(id) {
   const options = choice
     ? ff('Варианты', `<div class="ou-lgrid ou-lgrid--gap-1" style="grid-template-columns:auto minmax(0,1fr) auto;align-items:center;--ou-select-min-width:0">${def.options.map((o) => `<span class="tb-simed-rx__if" title="Перетащите, чтобы изменить порядок">${ic('grip-vertical', 16)}</span>${inp(o.label, { label: 'Вариант' })}${ibtn('x', 'Убрать вариант', { s: 'xs' })}`).join('')}</div>${btn('Добавить вариант', { v: 'ghost', s: 's', icon: 'plus' })}`)
     : '';
-  const pick = (v, label) => (choice ? sel(labelOf(v), def.options.map((o) => o.label), { label }) : seg(['да', 'нет'], v === 'да' ? 0 : 1, { label }));
+  // The right value may be «не задано» (decision 99); the initial value always exists.
+  const pick = (v, label, unset) => (choice
+    ? sel(v == null ? 'не задано' : labelOf(v), [...(unset ? ['не задано'] : []), ...def.options.map((o) => o.label)], { label })
+    : seg(unset ? ['да', 'нет', 'не задано'] : ['да', 'нет'], v == null ? 2 : v === 'да' ? 0 : 1, { label }));
   return `${phead('Сценарий › Поля', FT[id])}
 ${two(ff('Название', inp(FT[id], { label: 'Название' })), ff('Идентификатор', inp(id, { label: 'Идентификатор' })))}
 ${ff('Вид поля', seg(['Текст', 'Флажок', 'Выбор'], choice ? 2 : 1, { stretch: true, label: 'Вид поля' }), { desc: KIND_NOTE })}
 ${options}
-${two(ff('Начальное значение', pick(def.initial, 'Начальное значение')), ff('Верное значение', pick(def.correct, 'Верное значение')))}
-${ff('Когда проверяется', seg(['При вводе', 'Только в цели'], 1, { stretch: true, label: 'Когда проверяется' }))}
+${ff('Начальное значение', pick(def.initial, 'Начальное значение'))}
+${ff('Верное значение', pick(def.correct, 'Верное значение', true), { desc: READERS[id] })}
+${faultSwitch(def.correct != null, false)}
 ${ff('Подсказка к полю', area(choice ? 'Способ доставки указан в задании' : '', { label: 'Подсказка' }))}`;
 }
