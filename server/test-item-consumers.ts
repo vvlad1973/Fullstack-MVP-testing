@@ -37,6 +37,7 @@ export const ITEM_CONSUMERS: Record<string, ItemDecision> = {
   "server/services/scale-composition.ts": { decision: "handles", how: "Читает разделы через источник выдачи; у сценария нет вкладов в шкалы" },
   "server/services/home/assigned.ts": { decision: "handles", how: "У теста «Сценарий» задание одно — счёт по режиму; пункты роутера в число вопросов не входят" },
   "server/services/home/my-tests.ts": { decision: "handles", how: "У теста «Сценарий» задание одно — счёт по режиму; пункты роутера в число вопросов не входят" },
+  "server/services/test-topic-context.ts": { decision: "handles", how: "Темы теста — разделы и темы-банки пунктов-сценариев вместе (`getTestScenarios`)" },
   "server/routes/questions.ts": { decision: "not-applicable", why: "Разделы читаются для экспорта вопросов теста в книгу, а сценарии книга не переносит — они переносятся архивом" },
   "server/routes/content-pages.ts": { decision: "not-applicable", why: "Страницы «перед темой / после темы» привязаны к теме; у пункта-сценария таких страниц нет" },
   "server/services/breakdown-warnings.ts": { decision: "not-applicable", why: "Разрезы и квоты PRD-50 считаются по тегам вопросов раздела; у пункта-сценария их нет" },
