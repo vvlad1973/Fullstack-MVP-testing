@@ -105,6 +105,7 @@ import {
     conditionsToFilter,
     type RegistryFilter,
 } from "@/features/analytics/registry/filter-state";
+import { AssignmentProgressCard } from "@/features/analytics/registry/assignment-progress";
 import { PassageRegistry, type RegistryRow } from "@/features/analytics/registry/passage-registry";
 import { SLICES_VIEW_PARAM, TestSlicesTab } from "@/features/analytics/slices/test-slices-tab";
 import {
@@ -1261,12 +1262,16 @@ export default function TestAnalyticsPage() {
                         id: "passages",
                         label: "Прохождения",
                         content: underFilter(
-                            <PassageRegistry
-                                testId={testId!}
-                                filter={filter}
-                                onFilterChange={setFilter}
-                                onOpenPassage={(row: RegistryRow) => setOpenedAttempt(attemptOfRegistryRow(row))}
-                            />,
+                            <>
+                                {/* FR-09: people first, passages below — whoever has not started is not in them. */}
+                                <AssignmentProgressCard testId={testId!} filter={filter} />
+                                <PassageRegistry
+                                    testId={testId!}
+                                    filter={filter}
+                                    onFilterChange={setFilter}
+                                    onOpenPassage={(row: RegistryRow) => setOpenedAttempt(attemptOfRegistryRow(row))}
+                                />
+                            </>,
                         ),
                     },
                     { id: "questions", label: "Вопросы", content: underFilter(questionsPanel) },

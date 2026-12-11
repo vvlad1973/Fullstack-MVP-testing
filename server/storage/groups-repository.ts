@@ -7,7 +7,7 @@
  * read. Exposed through the `IStorage` facade, never imported by routes.
  */
 import { randomUUID } from "crypto";
-import { eq, and, desc, sql } from "drizzle-orm";
+import { eq, and, desc, inArray, sql } from "drizzle-orm";
 import { db } from "../db";
 import {
   groups, userGroups, users, scormAttempts, lmsImportBatches,
@@ -69,6 +69,24 @@ export class GroupsRepository {
       .innerJoin(groups, eq(userGroups.groupId, groups.id))
       .where(eq(userGroups.userId, userId));
     return result.map(r => r.group);
+  }
+
+  /**
+   * Groups of many people at once (PRD-56 FR-09): the table «Контроль прохождения по группам» puts
+   * every assigned person into their groups, and a query per person would be a query per row.
+   *
+   * @param userIds people whose groups are asked for
+   * @returns one row per membership; a person without groups gives none
+   */
+  async getGroupMemberships(
+    userIds: readonly string[],
+  ): Promise<Array<{ userId: string; groupId: string; groupName: string }>> {
+    if (userIds.length === 0) return [];
+    return db
+      .select({ userId: userGroups.userId, groupId: groups.id, groupName: groups.name })
+      .from(userGroups)
+      .innerJoin(groups, eq(userGroups.groupId, groups.id))
+      .where(inArray(userGroups.userId, [...userIds]));
   }
 
   /**

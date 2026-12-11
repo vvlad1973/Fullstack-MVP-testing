@@ -340,6 +340,10 @@ describe("<TestAnalyticsPage />", () => {
     const asked = fetchMock.mock.calls.map(call => String(call[0])).find(url => url.startsWith("/api/analytics/registry"));
     expect(asked).toContain("testId=t1");
     expect(screen.getByText("Прохождения теста")).toBeInTheDocument();
+    // FR-09: «Контроль прохождения по группам» stands above the passages.
+    const control = await screen.findByText("Контроль прохождения по группам");
+    expect(control.compareDocumentPosition(screen.getByText("Прохождения теста")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(fetchMock.mock.calls.some(call => String(call[0]).startsWith("/api/analytics/tests/t1/assignment-progress"))).toBe(true);
     expect(screen.queryByRole("columnheader", { name: /^Тест/ })).toBeNull();
     // Фильтр — один на уровень теста: второй панели внутри карточки нет, экспорт — в общей.
     expect(screen.getAllByRole("button", { name: /^Фильтр/ })).toHaveLength(1);

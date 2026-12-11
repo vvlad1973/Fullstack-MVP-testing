@@ -142,6 +142,8 @@ export interface IStorage {
   // User-Group relations
   getUserGroups(userId: string): Promise<Group[]>;
   getGroupUsers(groupId: string): Promise<User[]>;
+  /** Groups of many people at once: one row per membership. */
+  getGroupMemberships(userIds: readonly string[]): Promise<Array<{ userId: string; groupId: string; groupName: string }>>;
   addUserToGroup(userId: string, groupId: string): Promise<UserGroup>;
   ensureGroupMember(userId: string, groupId: string): Promise<boolean>;
   getGroupImportSummary(groupId: string): Promise<{ attempts: number; batches: number }>;
@@ -693,6 +695,10 @@ export class DatabaseStorage implements IStorage {
 
   getUserGroups(userId: string): Promise<Group[]> {
     return this.groupsRepo.getUserGroups(userId);
+  }
+
+  getGroupMemberships(userIds: readonly string[]): Promise<Array<{ userId: string; groupId: string; groupName: string }>> {
+    return this.groupsRepo.getGroupMemberships(userIds);
   }
 
   getGroupUsers(groupId: string): Promise<User[]> {

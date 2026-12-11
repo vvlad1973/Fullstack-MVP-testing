@@ -3371,6 +3371,28 @@
 .tb-compare__max--sub { padding-left: calc(28px + var(--ou-space-5)); }
 .tb-compare--matrix .ou-grid__table { table-layout: fixed; }
 .tb-compare--matrix .ou-grid__table th:not(:first-child) .ou-grid__th { padding-inline: var(--ou-space-1); }
+/* ─── «Контроль прохождения по группам» (`AssignmentProgressCard`) ───────────
+   Column widths are fixed, as in the approved wireframe: the progress bars of all rows share one
+   scale, and a long group name wraps instead of squeezing them. */
+.tb-assignment .ou-grid__scroll { max-height: none; }
+.tb-assignment .ou-grid__table { table-layout: fixed; min-width: 640px; }
+.tb-assignment .ou-grid__th,
+.tb-assignment .ou-grid__table tbody td { white-space: normal; }
+.tb-assignment .ou-grid__th--center { padding-inline: var(--ou-space-1); }
+/* On a narrow screen «Начали, не завершили» with its sort mark needs the width of the outer columns. */
+@media (max-width: 1200px) {
+  .tb-assignment .ou-grid__table th:first-child,
+  .tb-assignment .ou-grid__table th:last-child { width: 22%; }
+}
+.tb-assignment tbody tr.is-total > td { background: var(--ou-bg-muted); font-weight: 600; }
+.tb-assignment tbody tr:focus-visible { outline: 2px solid var(--ou-accent-default); outline-offset: -2px; }
+.tb-assignment__progress { display: flex; align-items: center; gap: var(--ou-space-3); }
+.tb-assignment__progress > .ou-text { flex: none; width: 52px; font-variant-numeric: tabular-nums; }
+.tb-assignment__progress > .ou-progress { flex: 1; min-width: 0; }
+.tb-assignment__note > svg { flex: none; }
+.tb-assignment-people .ou-grid__table { table-layout: fixed; }
+.tb-assignment-people .ou-grid__table tbody td { white-space: normal; }
+.tb-assignment-people .ou-grid__scroll { max-height: 280px; }
 /* Ступень разницы — доля цвета из настроек установки поверх фона темы. */
 .tb-diff { --tb-diff-color: var(--tb-diff-higher); background-color: var(--ou-bg-muted); }
 .tb-diff--lower-1, .tb-diff--lower-2, .tb-diff--lower-3 { --tb-diff-color: var(--tb-diff-lower); }
