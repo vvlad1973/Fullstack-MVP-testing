@@ -51,6 +51,8 @@ import { resolveEffectiveScoring } from "@shared/scoring/effective-scoring";
 // PRD-31: the clamp is shared with the mapper so the field and a value read back
 // from the server can never disagree about the valid range.
 import { clampIntervalHours } from "../test-editor.mappers";
+import { RETURN_TERM_MIN_HOURS, RETURN_TERM_MAX_HOURS } from "@shared/attempt/return-term";
+import { describeReturnTerm } from "../return-term-hint";
 import {
   FeedbackEditorModal,
   type FeedbackEditorValue,
@@ -624,7 +626,7 @@ export function ReportContentPane({ model, updateModel, design }: SettingsSectio
  * the in-attempt ones (attempt count, time) and the between-attempts retake
  * block, which lives here instead of a rail item of its own.
  */
-export function LimitsPane({ model, updateModel }: SettingsSectionProps) {
+export function LimitsPane({ model, updateModel, fieldErrors = EMPTY_FIELD_ERRORS }: SettingsSectionProps) {
   // Срок прохождения автор нередко набирает таймером: две недели превращаются в
   // 20160 минут, и без расшифровки ни поле, ни обложка не говорят, что это за
   // число. Раскладку даёт ТОТ ЖЕ построитель, что печатает лимит ученику, поэтому
@@ -663,6 +665,7 @@ export function LimitsPane({ model, updateModel }: SettingsSectionProps) {
         </div>
         <PerTopicLimitsBlock model={model} updateModel={updateModel} />
         <CloseSectionOnLeaveField model={model} updateModel={updateModel} />
+        <AttemptReturnTermField model={model} updateModel={updateModel} fieldErrors={fieldErrors} />
       </FormSection>
 
       <FormSection title="Ограничения повторных попыток" stacked>
@@ -773,6 +776,68 @@ function CloseSectionOnLeaveField({ model, updateModel }: SettingsSectionProps) 
         </span>
       </label>
     </div>
+  );
+}
+
+// ─── PRD-74: «Срок возврата к начатой попытке» ───────────────────────────────
+
+/** Hours seeded into the field when the author switches the term on (wireframe `s-on`). */
+const RETURN_TERM_SEED_HOURS = 72;
+
+/**
+ * PRD-74 block, the last one of «Ограничения попытки» (wireframe
+ * `approved/prd74-attempt-return-term.html`, states `s-off` / `s-on` / `s-invalid`).
+ *
+ * Unlike the other limits it is shown ALWAYS: an attempt can be abandoned in a test with no
+ * time limit at all. The switch is derived from the value (`null` = off), so switching off
+ * clears the term. The field deliberately does NOT clamp: the wireframe shows an
+ * out-of-range value together with its error, so the range is judged by the central
+ * validation (`runtime.attemptReturnTermHours`) and surfaced through `fieldErrors`.
+ */
+function AttemptReturnTermField({ model, updateModel, fieldErrors = EMPTY_FIELD_ERRORS }: SettingsSectionProps) {
+  const hours = model.runtime.attemptReturnTermHours ?? null;
+  const on = hours !== null;
+  const spelled = on ? describeReturnTerm(hours) : null;
+  const rangeHint = `От ${RETURN_TERM_MIN_HOURS} до ${RETURN_TERM_MAX_HOURS} часов (до года).`;
+  const setHours = (next: number | null) =>
+    updateModel((m) => ({ ...m, runtime: { ...m.runtime, attemptReturnTermHours: next } }));
+  return (
+    <>
+      <div className="ou-formfield">
+        <label className="ou-switch-field">
+          <Switch
+            size="m"
+            checked={on}
+            aria-label="Ограничить срок возврата к начатой попытке"
+            onChange={(e) => setHours(e.target.checked ? RETURN_TERM_SEED_HOURS : null)}
+            data-testid="settings-attempt-return-term-switch"
+          />
+          <span className="ou-switch-field__text">
+            <span className="ou-switch-field__label">Ограничить срок возврата к начатой попытке</span>
+            <span className="ou-switch-field__desc">
+              {on
+                ? "Если ученик не вернулся к начатой попытке за этот срок, она завершается с теми ответами, что были, и результат уходит в LMS."
+                : "Выключено — начатая попытка ждёт ученика, пока действует назначение."}
+            </span>
+          </span>
+        </label>
+      </div>
+      {on && (
+        <div className="ou-formfield">
+          <NumberInput
+            id="settings-attempt-return-term"
+            size="m"
+            label="Срок возврата, часов"
+            hint={spelled ? `${rangeHint} Сейчас это ${spelled}.` : rangeHint}
+            error={fieldErrors.get("runtime.attemptReturnTermHours")}
+            value={hours}
+            min={0}
+            data-testid="settings-attempt-return-term-input"
+            onChange={(next) => setHours(next)}
+          />
+        </div>
+      )}
+    </>
   );
 }
 

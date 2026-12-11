@@ -1102,6 +1102,35 @@ describe("запрет завершения при неотвеченных (PRD
   });
 });
 
+// ─── Срок возврата к начатой попытке (PRD-74) ────────────────────────────────
+
+describe("срок возврата к начатой попытке (PRD-74)", () => {
+  it("новый тест заводится без срока", () => {
+    expect(emptyEditorModel({ folderId: null }).runtime.attemptReturnTermHours).toBeNull();
+  });
+
+  it("тест без колонки и с мусорным значением читается как «без срока»", () => {
+    expect(apiToEditorModel({}).runtime.attemptReturnTermHours).toBeNull();
+    expect(apiToEditorModel({ attemptReturnTermHours: null }).runtime.attemptReturnTermHours).toBeNull();
+    expect(apiToEditorModel({ attemptReturnTermHours: "72" as never }).runtime.attemptReturnTermHours).toBeNull();
+  });
+
+  it("срок читается дословно и уезжает в полезную нагрузку", () => {
+    expect(apiToEditorModel({ attemptReturnTermHours: 72 }).runtime.attemptReturnTermHours).toBe(72);
+    const model = emptyEditorModel({ folderId: null });
+    model.runtime.attemptReturnTermHours = 72;
+    expect(editorModelToPayload(model).attemptReturnTermHours).toBe(72);
+  });
+
+  it("снятый срок уезжает явным null: PUT очищает колонку, а не оставляет прежнее значение", () => {
+    const model = emptyEditorModel({ folderId: null });
+    model.runtime.attemptReturnTermHours = null;
+    const payload = editorModelToPayload(model);
+    expect("attemptReturnTermHours" in payload).toBe(true);
+    expect(payload.attemptReturnTermHours).toBeNull();
+  });
+});
+
 // ─── PRD-50 FR-11/FR-12: section-group (block) round-trip ────────────────────
 
 describe("PRD-50 FR-44 положение показа разреза (Э4)", () => {

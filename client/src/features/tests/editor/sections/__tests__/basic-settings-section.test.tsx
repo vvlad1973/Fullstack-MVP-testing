@@ -392,6 +392,77 @@ describe("<LimitsPane /> — «Ограничения»", () => {
     });
   });
 
+  // PRD-74: срок возврата к начатой попытке (эскиз prd74-attempt-return-term.html).
+  describe("«Срок возврата к начатой попытке» (PRD-74)", () => {
+    const withTerm = (hours: number | null) =>
+      baseModel({ runtime: { ...baseModel().runtime, attemptReturnTermHours: hours } });
+
+    it("виден всегда, даже когда лимитов нет, и выключен по умолчанию", () => {
+      render(<LimitsPane model={baseModel()} updateModel={vi.fn()} />);
+      expect(screen.getByTestId("settings-attempt-return-term-switch")).toBeInTheDocument();
+      expect(
+        screen.getByText("Выключено — начатая попытка ждёт ученика, пока действует назначение."),
+      ).toBeInTheDocument();
+      expect(screen.queryByTestId("settings-attempt-return-term-input")).toBeNull();
+    });
+
+    it("включение подставляет 72 часа", () => {
+      const updateModel = vi.fn();
+      const model = withTerm(null);
+      render(<LimitsPane model={model} updateModel={updateModel} />);
+      fireEvent.click(screen.getByTestId("settings-attempt-return-term-switch"));
+      expect(runUpdater(updateModel, model).runtime.attemptReturnTermHours).toBe(72);
+    });
+
+    it("выключение снимает срок: значение становится null", () => {
+      const updateModel = vi.fn();
+      const model = withTerm(72);
+      render(<LimitsPane model={model} updateModel={updateModel} />);
+      fireEvent.click(screen.getByTestId("settings-attempt-return-term-switch"));
+      expect(runUpdater(updateModel, model).runtime.attemptReturnTermHours).toBeNull();
+    });
+
+    it("включённый срок показывает поле, описание и расшифровку в сутках", () => {
+      render(<LimitsPane model={withTerm(72)} updateModel={vi.fn()} />);
+      const input = screen.getByTestId("settings-attempt-return-term-input") as HTMLInputElement;
+      expect(input.value).toBe("72");
+      expect(screen.getByText("Срок возврата, часов")).toBeInTheDocument();
+      expect(
+        screen.getByText(/Если ученик не вернулся к начатой попытке за этот срок, она завершается/),
+      ).toBeInTheDocument();
+      expect(screen.getByText("От 1 до 8760 часов (до года). Сейчас это 3 суток.")).toBeInTheDocument();
+    });
+
+    it("короткий срок не расшифровывается", () => {
+      render(<LimitsPane model={withTerm(12)} updateModel={vi.fn()} />);
+      expect(screen.getByText("От 1 до 8760 часов (до года).")).toBeInTheDocument();
+    });
+
+    it("значение вне диапазона НЕ зажимается: поле держит набранное, ошибку показывает проверка", () => {
+      const updateModel = vi.fn();
+      const model = withTerm(72);
+      render(<LimitsPane model={model} updateModel={updateModel} />);
+      fireEvent.change(screen.getByTestId("settings-attempt-return-term-input"), {
+        target: { value: "9000" },
+      });
+      expect(runUpdater(updateModel, model).runtime.attemptReturnTermHours).toBe(9000);
+    });
+
+    it("ошибка проверки подставляется под поле вместо подсказки и красит его", () => {
+      const fieldErrors = buildFieldErrorIndex([
+        {
+          field: "runtime.attemptReturnTermHours",
+          code: "range",
+          message: "Допустимо от 1 до 8760 часов.",
+          severity: "error",
+        },
+      ]);
+      render(<LimitsPane model={withTerm(9000)} updateModel={vi.fn()} fieldErrors={fieldErrors} />);
+      expect(screen.getByText("Допустимо от 1 до 8760 часов.")).toBeInTheDocument();
+      expect(screen.getByTestId("settings-attempt-return-term-input")).toHaveAttribute("aria-invalid", "true");
+    });
+  });
+
   it("переключает результат для LMS на последнюю попытку", () => {
     const updateModel = vi.fn();
     const model = baseModel();

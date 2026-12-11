@@ -73,6 +73,7 @@ import { makeQuestionOverride, type QuestionScoringOverride } from "./scoring-ap
 import type { DraftBlock } from "./use-report-document";
 import { normalizeReportBlockOutcome } from "@shared/report/report-outcome";
 import { itemOrderForSave } from "./sections/composition-items";
+import { isReturnTermValid } from "@shared/attempt/return-term";
 import { scenarioItemKey } from "@shared/test-items";
 
 // ─── API response shape ───────────────────────────────────────────────────────
@@ -118,6 +119,8 @@ export type ApiTestResponse = {
   showAttemptsCount?: boolean | null;
   skipReviewWhenComplete?: boolean | null;
   closeSectionOnLeave?: boolean | null;
+  /** PRD-74: hours an unfinished attempt waits for its learner; absent/null = no term. */
+  attemptReturnTermHours?: number | null;
   requireAllAnsweredToFinish?: boolean | null;
   lmsAttemptResult?: "best" | "last" | null;
   copyProtection?: boolean | null;
@@ -1313,6 +1316,8 @@ export function emptyEditorModel(args: { folderId: string | null }): TestEditorM
       skipReviewWhenComplete: false,
       // PRD-67: новый тест — выход из раздела лишь замораживает время.
       closeSectionOnLeave: false,
+      // PRD-74: новый тест - без срока возврата: попытка живёт, пока действует назначение.
+      attemptReturnTermHours: null,
       // PRD-73: новый тест — завершение раздела и теста без запрета.
       requireAllAnsweredToFinish: false,
       lmsAttemptResult: "last",
@@ -1456,6 +1461,9 @@ export function apiToEditorModel(api: unknown): TestEditorModel {
       // PRD-67: a response without the column is a test that never closed sections.
       closeSectionOnLeave:
         typeof src.closeSectionOnLeave === "boolean" ? src.closeSectionOnLeave : false,
+      // PRD-74: a response without the column (or with a value that is no legal term) is a
+      // test without a term of its own.
+      attemptReturnTermHours: isReturnTermValid(src.attemptReturnTermHours) ? src.attemptReturnTermHours : null,
       // PRD-73: a response without the column is a test that finished as before.
       requireAllAnsweredToFinish:
         typeof src.requireAllAnsweredToFinish === "boolean" ? src.requireAllAnsweredToFinish : false,
@@ -1562,6 +1570,9 @@ export function editorModelToPayload(model: TestEditorModel): TestSettingsPayloa
     showAttemptsCount: model.runtime.showAttemptsCount,
     skipReviewWhenComplete: model.runtime.skipReviewWhenComplete,
     closeSectionOnLeave: model.runtime.closeSectionOnLeave,
+    // PRD-74: an explicit null — a PUT without the key would leave the old term in place, and
+    // switching the term off in the editor must actually clear it.
+    attemptReturnTermHours: model.runtime.attemptReturnTermHours ?? null,
     // PRD-73: without returning nothing can be skipped, so there is nothing to forbid —
     // a value the UI could not reset (an imported draft) leaves as «off».
     requireAllAnsweredToFinish:

@@ -680,6 +680,13 @@ export type TestEditorModel = {
      */
     closeSectionOnLeave: boolean;
     /**
+     * PRD-74: hours an unfinished attempt waits for its learner; `null` = no term of its own
+     * (the attempt lives as long as the LMS assignment does). Optional in the TYPE only, like
+     * `requireAllAnsweredToFinish`: the mappers always fill it, and making it required would
+     * churn every fixture that spells the whole runtime block out. Absent = `null`.
+     */
+    attemptReturnTermHours?: number | null;
+    /**
      * PRD-73: the обзор's «Завершить раздел / тест» stays disabled while the scope still
      * holds a question without an answer. Meaningful only with `allowReturnToUnanswered`.
      * Optional in the TYPE only: the mappers always fill it, and making it required would
@@ -832,6 +839,8 @@ export type TestSettingsPayload = {
   skipReviewWhenComplete: boolean;
   // PRD-67: leaving a started section with a time limit closes it.
   closeSectionOnLeave: boolean;
+  // PRD-74: hours an unfinished attempt waits for its learner; `null` clears the term.
+  attemptReturnTermHours?: number | null;
   // PRD-73: the обзор's finish stays disabled while the scope has an unanswered question.
   requireAllAnsweredToFinish?: boolean;
   lmsAttemptResult: "best" | "last";
