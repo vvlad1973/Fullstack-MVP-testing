@@ -622,6 +622,56 @@ describe("<TakeTestPage /> resume", () => {
   });
 });
 
+// ─── PRD-74: срок возврата к начатой попытке ───────────────────────────────────
+
+describe("<TakeTestPage /> PRD-74: срок возврата", () => {
+  const closedByTerm = () =>
+    jsonRes({ hasInProgress: true, closedByTerm: { hours: 72 }, attempt: { id: "attempt-r", testId: "test-1" } });
+
+  it("просроченная попытка сдаётся через finish, ученик видит сообщение и уходит на итоги", async () => {
+    const fn = installFetch({
+      tests: [standardTest({ inProgressAttemptId: "attempt-r", resumeIndex: 0, resumeTotal: 1 })],
+      resume: closedByTerm(),
+    });
+    render(<TakeTestPage />);
+    await screen.findByTestId("template-screen");
+    fireEvent.click(screen.getByTestId("ts-resume"));
+    await waitFor(() => expect(navigateSpy).toHaveBeenCalledWith("/learner/result/attempt-r"));
+    const finish = fn.mock.calls.find(([u]) => String(u) === "/api/attempts/attempt-r/finish");
+    expect(finish).toBeTruthy();
+    expect(toastSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        title: "Срок возврата к попытке истёк",
+        description: "Попытка завершена. Засчитаны ответы, данные до выхода. Срок возврата — 72 ч.",
+      }),
+    );
+    expect(screen.queryByTestId("question-screen")).toBeNull();
+  });
+
+  it("без признака поведение прежнее: попытка возобновляется", async () => {
+    await renderToStart({
+      tests: [standardTest({ inProgressAttemptId: "attempt-r", resumeIndex: 0, resumeTotal: 1 })],
+      resume: jsonRes({
+        hasInProgress: true,
+        savedAnswers: {},
+        currentIndex: 0,
+        questionStatus: {},
+        attempt: {
+          id: "attempt-r",
+          testTitle: "Тест по основам",
+          showCorrectAnswers: false,
+          timeLimitMinutes: null,
+          variantJson: { sections: [{ topicName: "Тема A", topicId: "topic-a", questionIds: ["q1"] }] },
+          questions: [q("q1", "Восстановленный вопрос")],
+        },
+      }),
+    });
+    fireEvent.click(screen.getByTestId("ts-resume"));
+    await screen.findByTestId("question-screen");
+    expect(navigateSpy).not.toHaveBeenCalledWith("/learner/result/attempt-r");
+  });
+});
+
 // ─── PRD-73: завершение только после ответа на все вопросы ──────────────────────
 
 describe("<TakeTestPage /> PRD-73: завершение только после ответа на все вопросы", () => {

@@ -1300,6 +1300,29 @@ export default function TakeTestPage() {
         return;
       }
 
+      // PRD-74: the attempt waited for the learner longer than the test's return term. The
+      // server does not close it on its own — the client hands it in through `/finish`, which
+      // grades the answers SAVED before the leave and ignores the body.
+      if (data.closedByTerm) {
+        const attemptId = data.attempt.id as string;
+        const finishRes = await fetch(`/api/attempts/${attemptId}/finish`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          credentials: "include",
+          body: JSON.stringify({ answers: {} }),
+        });
+        if (!finishRes.ok) throw new Error("Failed to close the attempt by term");
+        toast({
+          tone: "info",
+          duration: LEAVE_NOTICE_MS,
+          icon: <Lock size={18} aria-hidden="true" />,
+          title: "Срок возврата к попытке истёк",
+          description: `Попытка завершена. Засчитаны ответы, данные до выхода. Срок возврата — ${data.closedByTerm.hours} ч.`,
+        });
+        navigate(resultsScreenHidden ? "/learner" : `/learner/result/${attemptId}`);
+        return;
+      }
+
       // Восстанавливаем стандартный тест
       setAttempt(data.attempt);
       setShowCorrectAnswers(data.attempt.showCorrectAnswers || false);
