@@ -51,6 +51,7 @@ import {
   conditionsToFilter, describeConditions, EMPTY_FILTER, sliceConditionsOf, type RegistryFilter,
 } from "../registry/filter-state";
 import { useRegistryDictionaries, useTestDictionary } from "../registry/use-dictionaries";
+import { TermHint } from "../test/term-hint";
 
 /** Срез с посчитанными величинами — то, что отдаёт `GET /api/analytics/slices`. */
 export interface SliceRow {
@@ -70,12 +71,10 @@ export interface SliceRow {
    */
   assigned?: number | null;
   /**
-   * Слабейшая тема среза (FR-06): та, где доля верных ниже всех. `null` — говорить не о чем:
-   * ответов нет либо ни одна тема не набрала порога наблюдений.
+   * Слабейшая тема среза (FR-06): та, где средний результат ниже всех. `null` — говорить не о
+   * чем: результатов нет либо ни одна тема не набрала порога наблюдений.
    */
   weakest?: SliceTopic | null;
-  /** Темы среза целиком — ими сравнение сопоставляет доли верных (FR-07). */
-  topics?: SliceTopic[];
 }
 
 export interface SliceListProps {
@@ -226,7 +225,8 @@ export function compareSlices(a: SliceRow, b: SliceRow, column: SliceSort, dir: 
 export interface SliceTopic {
   topicId: string;
   topicName: string;
-  correctShare: number | null;
+  /** Средний результат темы в процентах — то же число, что в сравнении и на «Обзоре». */
+  meanPercent: number | null;
   inSample: number;
 }
 
@@ -487,15 +487,20 @@ export function SliceList({
     },
     {
       key: "weakest",
-      header: "Слабейшая тема",
-      // Тема названа вместе со своей долей: «Корпоративные финансы» без числа не говорит,
+      header: <TermHint entry="weakestTopic" />,
+      // Тема названа вместе со своим результатом: «Корпоративные финансы» без числа не говорит,
       // провал это или ровный результат, у которого просто кто-то обязан быть последним.
       // Прочерк здесь честен — он значит «называть слабейшую не из чего» (FR-06d).
-      render: (row: SliceRow) => (row.weakest
-        ? `${row.weakest.topicName}${row.weakest.correctShare === null
-          ? ""
-          : ` · ${percent(row.weakest.correctShare)}`}`
-        : "—"),
+      render: (row: SliceRow) => {
+        if (!row.enoughData) return <Text variant="body-s" tone="muted">мало данных</Text>;
+        if (!row.weakest) return "—";
+        return (
+          <>
+            <span className="ou-grid__cell-wrap">{row.weakest.topicName}</span>
+            <span className="ou-grid__cell-sub">{`средний результат ${percent(row.weakest.meanPercent)}`}</span>
+          </>
+        );
+      },
     },
     {
       key: "actions",
@@ -572,17 +577,15 @@ export function SliceList({
                   render: (topic: SliceTopic) => topic.topicName,
                 },
                 {
-                  key: "correct",
-                  header: "Доля верных, % ответов",
+                  key: "mean",
+                  header: <TermHint entry="topicMean" />,
                   align: "center" as const,
                   numeric: true,
-                  render: (topic: SliceTopic) => (topic.correctShare === null
-                    ? "—"
-                    : `${percent(topic.correctShare)}`),
+                  render: (topic: SliceTopic) => percent(topic.meanPercent),
                 },
                 {
                   key: "sample",
-                  header: "В выборке, прохождений",
+                  header: <TermHint entry="topicPassages" />,
                   align: "center" as const,
                   numeric: true,
                   render: (topic: SliceTopic) => topic.inSample || "—",

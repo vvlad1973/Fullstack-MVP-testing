@@ -82,7 +82,7 @@ describe("SliceList", () => {
       {
         ...SLICE,
         assigned: 18,
-        weakest: { topicId: "t2", topicName: "Право", correctShare: 46, inSample: 12 },
+        weakest: { topicId: "t2", topicName: "Право", meanPercent: 46, inSample: 12 },
       },
       { ...SLICE, id: "s3", name: "Вторая попытка", assigned: null, weakest: null },
     ]));
@@ -90,11 +90,23 @@ describe("SliceList", () => {
     render(<SliceList testId="test1" axis="group" />);
 
     expect(await screen.findByText("Назначено")).toBeTruthy();
-    expect(screen.getByText("Слабейшая тема")).toBeTruthy();
+    expect(screen.getByText(/^Слабейшая/)).toBeTruthy();
     expect(screen.getByText("18")).toBeTruthy();
-    expect(screen.getByText("Право · 46 %")).toBeTruthy();
+    expect(screen.getByText("Право")).toBeTruthy();
+    expect(screen.getByText("средний результат 46 %")).toBeTruthy();
     // Строка без обеих величин: два прочерка, а не «0» и не пустая ячейка.
     expect(screen.getAllByText("—").length).toBe(2);
+  });
+
+  // Слабейшую тему среза ниже порога назвать не из чего по той же причине, что и его средний
+  // результат, поэтому и слова те же (эскиз approved/analytics-slices-compare.html).
+  it("у среза ниже порога слабейшая тема — «мало данных», подсказка объясняет выбор темы", async () => {
+    fetchMock.mockResolvedValue(answer([{ ...SCARCE, weakest: null }]));
+    render(<SliceList testId="test1" />);
+
+    expect((await screen.findAllByText("мало данных")).length).toBe(3);
+    await userEvent.hover(screen.getByText(/Слабейшая/));
+    expect((await screen.findAllByText(/Тема с самым низким средним результатом/)).length).toBeGreaterThan(0);
   });
 
   // Эскиз PRD-56: колонки «Участников» в списке нет — число людей среза видно в реестре по
@@ -196,12 +208,14 @@ describe("SliceList — разворот строки по темам (FR-06e)",
     expect(fetchMock).toHaveBeenCalledTimes(1);
 
     fetchMock.mockResolvedValueOnce(topicsAnswer([
-      { topicId: "tp-1", topicName: "Бюджет", correctShare: 64, inSample: 12 },
+      { topicId: "tp-1", topicName: "Бюджет", meanPercent: 64, inSample: 12 },
     ]));
     await userEvent.click(screen.getByRole("button", { name: "Развернуть" }));
 
     await waitFor(() => expect(screen.getByText("Бюджет")).toBeTruthy());
     expect(screen.getByText("64 %")).toBeTruthy();
+    // То же число, что в сравнении и на «Обзоре»: средний результат темы, а не доля верных ответов.
+    expect(screen.queryByText(/Доля верных/)).toBeNull();
     expect(fetchMock).toHaveBeenCalledTimes(2);
     // Срез адресуется осью и ключом: условия реестра покрывают не всякую ось.
     expect(String(fetchMock.mock.calls[1][0])).toContain("axis=group");
@@ -212,7 +226,7 @@ describe("SliceList — разворот строки по темам (FR-06e)",
     render(<SliceList testId="t1" axis="group" />);
     await screen.findByText("Отдел продаж");
     fetchMock.mockResolvedValueOnce(topicsAnswer([
-      { topicId: "tp-1", topicName: "Бюджет", correctShare: 64, inSample: 12 },
+      { topicId: "tp-1", topicName: "Бюджет", meanPercent: 64, inSample: 12 },
     ]));
 
     const chevron = screen.getByRole("button", { name: "Развернуть" });

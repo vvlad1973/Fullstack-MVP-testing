@@ -454,7 +454,7 @@ describe("GET /api/analytics/slices/topics — разворот строки (FR
 
     expect(res.status).toBe(200);
     expect(res.body.topics).toEqual([
-      { topicId: "tp-1", topicName: "Бюджет", correctShare: 100, inSample: 1, answeredIn: 1 },
+      { topicId: "tp-1", topicName: "Бюджет", meanPercent: 100, inSample: 1 },
     ]);
   });
 
@@ -573,5 +573,133 @@ describe("DELETE /api/analytics/filters/:id — удалить сохранён�
     storageMock.getSlice.mockResolvedValue(undefined);
     expect((await del("nope")).status).toBe(404);
     expect(storageMock.deleteSlice).not.toHaveBeenCalled();
+  });
+});
+
+describe("GET /api/analytics/slices/compare — сравнение «Результат и темы» (FR-07)", () => {
+  const compare = (query: string) =>
+    request(makeApp()).get(`/api/analytics/slices/compare?${query}`).set("x-test-user", "u-owner");
+
+  /** Web attempts of two topics: «Бюджет» of two questions and «Право» of one. */
+  const run = (index: number, percent: number, userId = `u${index}`) => ({
+    id: `r${index}`, testId: "test1", userId,
+    startedAt: new Date("2026-09-11T14:00:00Z"), finishedAt: new Date("2026-09-11T14:20:00Z"),
+    variantJson: {}, answersJson: {},
+    resultJson: {
+      overallPercent: percent, overallPassed: percent >= 70,
+      totalEarnedPoints: percent / 10, totalPossiblePoints: 10,
+      topicResults: [
+        { topicId: "law", topicName: "Право", percent, earnedPoints: percent / 10, possiblePoints: 10, passed: percent >= 70, passRule: { type: "percent", value: 70 } },
+      ],
+    },
+  });
+
+  beforeEach(() => {
+    storageMock.getAllAttempts.mockResolvedValue([run(1, 80), run(2, 50), run(3, 90, "u2")]);
+    storageMock.getTopics.mockResolvedValue([{ id: "law", name: "Право" }]);
+    storageMock.getTestSections.mockResolvedValue([
+      { id: "sec", testId: "test1", topicId: "law", sortOrder: 0, topicPassRuleJson: { type: "percent", value: 70 } },
+    ]);
+    storageMock.getSlices.mockResolvedValue([
+      { id: "s1", name: "Розница", testId: "test1", conditionsJson: { outcomes: ["passed"] }, createdBy: "u-owner" },
+      { id: "s2", name: "Офис", testId: "test1", conditionsJson: {}, createdBy: "u-owner" },
+    ]);
+  });
+
+  it("counts only the asked slices, in the order they were asked", async () => {
+    const res = await compare("testId=test1&sliceId=s1&sliceId=whole");
+
+    expect(res.status).toBe(200);
+    expect(res.body.slices.map((slice: { id: string }) => slice.id)).toEqual(["s1", "whole"]);
+    expect(res.body.slices[0]).toMatchObject({ name: "Розница", participants: 2, passedParticipants: 2 });
+    expect(res.body.slices[1]).toMatchObject({ name: "Тест целиком", participants: 2, passedParticipants: 2 });
+    expect(res.body.slices[1].total.percents).toMatchObject({ n: 3, min: 50, max: 90, median: 80 });
+  });
+
+  it("names the rows, the thresholds and what the screen needs to know about the test", async () => {
+    const res = await compare("testId=test1&sliceId=s1&sliceId=whole");
+
+    expect(res.body).toMatchObject({
+      adaptive: false, passCriterion: true, threshold: 70, minObservations: 10,
+      differenceColors: { higher: "#0891B2", lower: "#C98A1B" },
+      rows: [{ topicId: "law", topicName: "Право", threshold: 70, subtopics: [] }],
+    });
+    expect(res.body.slices[0].topics[0]).toMatchObject({ topicId: "law", percents: { n: 2, mean: 85 } });
+  });
+
+  it("draws no threshold of the test when the topics alone decide the verdict", async () => {
+    storageMock.getTest.mockResolvedValue({ ...TEST, passDecisionPolicy: "required_topics_only" });
+
+    expect((await compare("testId=test1&sliceId=whole")).body).toMatchObject({ threshold: null, passCriterion: true });
+  });
+
+  it("says that the test has no pass criterion", async () => {
+    storageMock.getTest.mockResolvedValue({ ...TEST, overallPassRuleJson: { type: "none" } });
+
+    expect((await compare("testId=test1&sliceId=whole")).body).toMatchObject({ threshold: null, passCriterion: false });
+  });
+
+  it("counts the selection that was never saved", async () => {
+    const conditions = encodeURIComponent(JSON.stringify({ outcomes: ["failed"] }));
+    const res = await compare(`testId=test1&sliceId=adhoc&conditions=${conditions}&conditionsName=${encodeURIComponent("Не сдали")}`);
+
+    expect(res.body.slices).toHaveLength(1);
+    expect(res.body.slices[0]).toMatchObject({ id: "adhoc", name: "Не сдали", participants: 1, passedParticipants: 0 });
+  });
+
+  it("intersects the period of the frame with the conditions of the slice", async () => {
+    storageMock.getSlices.mockResolvedValue([{
+      id: "july", name: "Июль", testId: "test1",
+      conditionsJson: { from: "2026-07-01", to: "2026-07-31" }, createdBy: "u-owner",
+    }]);
+
+    await compare("testId=test1&sliceId=july&from=2026-07-15");
+
+    expect(storageMock.selectObservations).toHaveBeenCalledWith(expect.objectContaining({
+      from: new Date("2026-07-15T00:00:00.000Z"), to: new Date("2026-07-31T23:59:59.999Z"),
+    }));
+  });
+
+  it("refuses a slice that is unknown or belongs to somebody else", async () => {
+    expect((await compare("testId=test1&sliceId=foreign")).status).toBe(404);
+    expect((await compare("testId=test1&sliceId=adhoc")).status).toBe(404);
+  });
+
+  it("refuses without a test, without slices and with more than four", async () => {
+    expect((await compare("sliceId=s1")).status).toBe(400);
+    expect((await compare("testId=test1")).status).toBe(400);
+    expect((await compare("testId=test1&sliceId=a,b,c,d,e")).status).toBe(400);
+  });
+
+  it("refuses a reader without the right to the test", async () => {
+    storageMock.getUserRoles.mockResolvedValue(["author"]);
+    storageMock.getTest.mockResolvedValue({ ...TEST, ownerId: "someone-else" });
+
+    expect((await compare("testId=test1&sliceId=whole")).status).toBe(403);
+  });
+});
+
+describe("GET /api/analytics/slices — слабейшая тема", () => {
+  it("is the topic with the lowest mean result, and full topics are not sent with the list", async () => {
+    storageMock.getAllAttempts.mockResolvedValue(Array.from({ length: 12 }, (_, index) => ({
+      id: `w${index}`, testId: "test1", userId: `u${index}`,
+      startedAt: new Date("2026-09-11T14:00:00Z"), finishedAt: new Date("2026-09-11T14:20:00Z"),
+      variantJson: {}, answersJson: {},
+      resultJson: {
+        overallPercent: 60, overallPassed: false, totalPossiblePoints: 20, totalEarnedPoints: 12,
+        topicResults: [
+          { topicId: "a", topicName: "Право", percent: 80, earnedPoints: 8, possiblePoints: 10, passed: null },
+          { topicId: "b", topicName: "Финансы", percent: 40, earnedPoints: 4, possiblePoints: 10, passed: null },
+        ],
+      },
+    })));
+    storageMock.getSlices.mockResolvedValue([
+      { id: "s2", name: "Офис", testId: "test1", conditionsJson: {}, createdBy: "u-owner" },
+    ]);
+
+    const [slice] = (await ask("?testId=test1")).body.slices;
+
+    expect(slice.weakest).toEqual({ topicId: "b", topicName: "Финансы", meanPercent: 40, inSample: 12 });
+    expect(slice.topics).toBeUndefined();
   });
 });

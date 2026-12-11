@@ -108,6 +108,7 @@ async function counts(query: string, conditions: Record<string, unknown>): Promi
   const registry = await get(`/registry?testId=${TEST}${query ? `&${query}` : ""}`);
   const asked = encodeURIComponent(JSON.stringify(conditions));
   const slices = await get(`/slices?testId=${TEST}&conditions=${asked}`);
+  const comparison = await get(`/slices/compare?testId=${TEST}&sliceId=adhoc&conditions=${asked}`);
   const bySource = await get(`/slices?testId=${TEST}&axis=source&conditions=${asked}`);
   const delivery = await get(`/tests/${TEST}/delivery${suffix}`);
   const scaleView = await get(`/tests/${TEST}/scales${suffix}`);
@@ -119,6 +120,7 @@ async function counts(query: string, conditions: Record<string, unknown>): Promi
     overview: overview.summary.totalAttempts,
     registry: registry.total,
     slice: slices.slices[0].started,
+    comparison: comparison.slices[0].total.percents.n,
     bySource: bySource.slices[0]?.started ?? 0,
     delivery: delivery.versions.reduce((sum: number, v: { attempts: number }) => sum + v.attempts, 0),
     scales: scaleView.observations,

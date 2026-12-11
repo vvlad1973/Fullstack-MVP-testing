@@ -128,7 +128,7 @@ export type {
 } from './components/Card';
 export type { BarLineChartProps, BarLinePoint } from './components/BarLineChart';
 export type {
-  BoxPlotProps, BoxPlotSeries, BoxPlotSpread, BoxPlotAxisProps, BoxPlotLegendProps,
+  BoxPlotProps, BoxPlotSeries, BoxPlotSpread, BoxPlotTone, BoxPlotAxisProps, BoxPlotLegendProps,
 } from './components/BoxPlot';
 export type {
   ChartProps, ChartLegendItem, ChartSwatchTone,

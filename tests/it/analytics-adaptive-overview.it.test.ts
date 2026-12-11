@@ -47,6 +47,15 @@ async function overview() {
   return res.body;
 }
 
+/** The comparison of the whole test with a period that holds none of its passages. */
+async function compared() {
+  const conditions = encodeURIComponent(JSON.stringify({ from: "2027-01-01" }));
+  const res = await request(app)
+    .get(`/api/analytics/slices/compare?testId=${TEST}&sliceId=whole&sliceId=adhoc&conditions=${conditions}`);
+  expect(res.status, JSON.stringify(res.body)).toBe(200);
+  return res.body;
+}
+
 /** A test of the given mode with one web passage (passed) and two LMS ones (passed, failed). */
 async function seed(mode: "standard" | "adaptive"): Promise<void> {
   await insert(tests as never, {
@@ -111,5 +120,29 @@ describe("overview of a test passed on the web and in an LMS", () => {
     expect(body.summary.avgPercent).toBeCloseTo(200 / 3, 5);
     expect(body.scoreDistribution.reduce((sum: number, b: { count: number }) => sum + b.count, 0)).toBe(3);
     expect(body.topicStats.map((topic: { inSample: number }) => topic.inSample)).toEqual([3]);
+  });
+});
+
+describe("comparison of slices (FR-07)", () => {
+  it("counts web and LMS passages together and repeats the numbers of the overview", async () => {
+    await seed("standard");
+    const [{ topicStats: [topic], summary }, body] = [await overview(), await compared()];
+    const [whole, empty] = body.slices;
+
+    expect(body).toMatchObject({ adaptive: false, passCriterion: true, threshold: 70 });
+    expect(body.rows).toEqual([{ topicId: TOPIC, topicName: "Тема", threshold: 70, subtopics: [] }]);
+    expect(whole).toMatchObject({ participants: 3, passedParticipants: 2 });
+    expect(whole.total.percents).toMatchObject({ n: 3, mean: summary.avgPercent });
+    expect(whole.topics[0]).toMatchObject({ percents: topic.percents, points: topic.points });
+    expect(empty).toMatchObject({ participants: 0, passedParticipants: null, total: { percents: null } });
+  });
+
+  it("an adaptive test is compared by its verdicts alone", async () => {
+    await seed("adaptive");
+    const body = await compared();
+
+    expect(body.adaptive).toBe(true);
+    expect(body.slices[0]).toMatchObject({ participants: 3, passedParticipants: 2, total: { percents: null } });
+    expect(body.slices[0].topics[0].percents).toBeNull();
   });
 });

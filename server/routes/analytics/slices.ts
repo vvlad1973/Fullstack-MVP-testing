@@ -35,8 +35,11 @@ import { loadAxisBuckets } from "../../services/analytics/axis-selection";
 import { isAttemptPick } from "@shared/analytics/attempt-pick";
 import { readAssigned } from "../../services/analytics/assigned-count";
 import { summariseSlice } from "../../services/analytics/slice-stats";
+import { compareSlice, comparisonRows } from "../../services/analytics/slice-compare";
 import { readSliceTopics, weakestTopic } from "../../services/analytics/slice-topics";
-import { analyticsScope } from "./helpers";
+import { analyticsScope, declaresPassThreshold, thresholdPercentOfTest } from "./helpers";
+import { listOf } from "./observation-query";
+import { resolvePassDecisionPolicy } from "@shared/scoring/pass-rule";
 import { isUniqueViolation } from "../../utils/pg-error";
 import { canReadTestAnalytics } from "../../services/test-access";
 
@@ -438,17 +441,14 @@ router.get("/slices", requirePermission("analytics.read"), async (req: Request, 
         scope,
       );
 
-      // Темы среза считаются один раз и служат двум ответам: слабейшему месту в списке
-      // (FR-06) и сопоставлению долей верных в режиме сравнения (FR-07).
-      const ofSlice = topics.topicsOf(new Set(rows.map(row => row.id)));
       return {
         id: slice.id,
         name: slice.name,
         conditions: slice.conditionsJson,
         ...summariseSlice({ observations: rows, minObservations }),
         assigned: assigned.countFor(groupIdsOf(slice.conditionsJson)),
-        weakest: weakestTopic(ofSlice, minObservations),
-        topics: ofSlice,
+        // Список называет только слабейшую тему (FR-06): полные темы отдаёт ручка сравнения.
+        weakest: weakestTopic(topics.topicsOf(new Set(rows.map(row => row.id))), minObservations),
       };
     }));
 
@@ -459,12 +459,96 @@ router.get("/slices", requirePermission("analytics.read"), async (req: Request, 
   }
 });
 
+/** Сколько срезов сравнивают разом: столько же мест в выборе срезов на экране. */
+const MAX_COMPARED = 4;
+
+/**
+ * Порог итога для графика сравнения.
+ *
+ * При решающем правиле «только обязательные темы» и «все темы с порогом» проходной балл теста ни
+ * на что не влияет, и линия показала бы границу, по которой никого не судят.
+ */
+function drawnThresholdOf(test: { overallPassRuleJson?: unknown; passDecisionPolicy?: unknown }): number | null {
+  const policy = resolvePassDecisionPolicy(test.passDecisionPolicy);
+  return policy === "required_topics_only" || policy === "all_topics_passed"
+    ? null
+    : thresholdPercentOfTest(test);
+}
+
+/**
+ * GET /api/analytics/slices/compare — сравнение выбранных срезов, «Результат и темы» (FR-07).
+ *
+ * Срезы называет параметр `sliceId` (повтором или через запятую) в том порядке, в каком их выбрали:
+ * сохранённый срез, `whole` — тест целиком, `adhoc` — отбор из параметра `conditions`. Отдаются
+ * только сводки; разницы считает экран, потому что меру и единицы выбирают уже на нём.
+ */
+router.get("/slices/compare", requirePermission("analytics.read"), async (req: Request, res: Response) => {
+  try {
+    const testId = typeof req.query.testId === "string" ? req.query.testId.trim() : "";
+    if (!testId) {
+      return res.status(400).json({ error: "Нужен тест: средние считаются внутри одного теста" });
+    }
+    const sliceIds = [...new Set(listOf(req.query.sliceId))];
+    if (sliceIds.length === 0) return res.status(400).json({ error: "Нужны срезы для сравнения" });
+    if (sliceIds.length > MAX_COMPARED) {
+      return res.status(400).json({ error: `Сравнить можно не больше ${MAX_COMPARED} срезов` });
+    }
+    const denied = await denyOutsideTest(req, testId);
+    if (denied) return res.status(denied.status).json({ error: denied.error });
+
+    const known = new Map([
+      ...adhocSource(req.query.conditions, req.query.conditionsName),
+      { id: "whole", name: "Тест целиком", conditionsJson: {} },
+      ...await storage.getSlices(req.currentUser?.id ?? "", "slice", testId),
+    ].map(source => [source.id, source] as const));
+    const sources = sliceIds.flatMap(id => known.get(id) ?? []);
+    if (sources.length < sliceIds.length) return res.status(404).json({ error: "Срез не найден" });
+
+    const scope = await analyticsScope(req);
+    const from = dateOf(req.query.from, "start");
+    const to = dateOf(req.query.to, "end");
+    const [test, sections, selections] = await Promise.all([
+      storage.getTest(testId),
+      storage.getTestSections(testId),
+      Promise.all(sources.map(async source =>
+        (await loadObservations(withinFrame(conditionsOf(source.conditionsJson), testId, from, to), scope)).rows)),
+    ]);
+    if (!test) return res.status(404).json({ error: "Test not found" });
+
+    // Один сбор ответов на все срезы: прохождение двух срезов читается один раз.
+    const passages = [...new Map(selections.flat().map(row => [row.id, row])).values()];
+    const order = [...sections].sort((a, b) => a.sortOrder - b.sortOrder).map(section => section.topicId);
+    const reader = await readSliceTopics(testId, passages, order);
+    const topics = selections.map(rows => reader.statsOf(new Set(rows.map(row => row.id))));
+
+    res.json({
+      minObservations: config.analytics.minObservations,
+      differenceColors: config.analytics.differenceColors,
+      adaptive: test.mode === "adaptive",
+      // Критерий есть, если он объявлен у теста или по прохождениям вынесен вердикт: его могут
+      // решать одни темы.
+      passCriterion: declaresPassThreshold(test) !== false || passages.some(row => row.passed !== null),
+      threshold: drawnThresholdOf(test),
+      rows: comparisonRows(topics, order),
+      slices: sources.map((source, index) => ({
+        id: source.id,
+        name: source.name,
+        conditions: source.conditionsJson,
+        ...compareSlice(selections[index], topics[index]),
+      })),
+    });
+  } catch (error) {
+    logger.error("Compare slices error: " + (error as Error).message);
+    res.status(500).json({ error: "Failed to compare slices" });
+  }
+});
+
 /**
  * GET /api/analytics/slices/topics — разворот строки среза по темам (FR-06e).
  *
  * Отвечает на «в какой теме провал У ЭТОГО среза» и ни с чем не сравнивает: за сравнением ведёт
- * отдельный режим вкладки. Поэтому в строке только доля верных и объём выборки — ни разницы, ни
- * базы, ни порога.
+ * отдельный режим вкладки. Поэтому в строке только средний результат темы и объём выборки — ни
+ * разницы, ни базы, ни порога.
  *
  * Срез задаётся ОСЬЮ и ключом либо идентификатором сохранённого среза, а не условиями реестра:
  * условия покрывают не всякую ось (номер попытки, внешний участник), и по ним срез не
@@ -524,7 +608,7 @@ router.get("/slices/topics", requirePermission("analytics.read"), async (req: Re
     const reader = await readSliceTopics(testId, observations);
 
     res.json({
-      // Только то, о чём спрашивает FR-06e: доля верных этого среза по темам и объём выборки.
+      // Только то, о чём спрашивает FR-06e: средний результат тем этого среза и объём выборки.
       topics: reader.topicsOf(new Set(observations.map(o => o.id))),
     });
   } catch (error) {

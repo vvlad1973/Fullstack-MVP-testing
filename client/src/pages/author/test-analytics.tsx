@@ -1288,6 +1288,7 @@ export default function TestAnalyticsPage() {
                                 conditions={filterConditions}
                                 completed={summary.completedAttempts}
                                 onOpenPassages={openPassages}
+                                onOpenDelivery={() => setActiveTab("delivery")}
                             />
                         ),
                     },

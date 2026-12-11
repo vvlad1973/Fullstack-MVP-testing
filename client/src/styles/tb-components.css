@@ -3336,6 +3336,52 @@
 .tb-topics__pad { flex: none; width: 28px; }
 .tb-topics__subtopic { display: block; padding-left: calc(28px + var(--ou-space-5)); color: var(--ou-fg-muted); }
 
+/* ─── Сравнение срезов «Результат и темы» (approved/analytics-slices-compare.html) ── */
+.tb-slice-name { display: inline-flex; align-items: center; gap: var(--ou-space-2); text-align: left; }
+.tb-slice-name__dot {
+  flex: none;
+  width: var(--ou-space-3);
+  height: var(--ou-space-3);
+  border-radius: var(--ou-radius-pill);
+  background: var(--ou-boxplot-color);
+}
+/* Таблицы стоят на странице друг под другом: своей прокрутки по высоте у них нет. */
+.tb-compare .ou-grid__scroll { max-height: none; }
+.tb-compare .ou-grid__th { white-space: normal; cursor: default; }
+.tb-compare .ou-grid__table tbody td { white-space: normal; }
+.tb-compare .ou-grid__cell-strong { font: var(--ou-text-body-s); font-weight: 600; }
+/* В легенде цвет среза — та же точка, что в выборе и в заголовках таблиц. */
+.tb-compare-legend .ou-boxplot__swatch { width: var(--ou-space-3); height: var(--ou-space-3); border-radius: var(--ou-radius-pill); }
+.tb-compare--spread .ou-grid__table { table-layout: fixed; min-width: 640px; }
+/* Крайние подписи шкалы стоят по центру её концов, им нужно место с обеих сторон. */
+.tb-compare--spread .ou-grid__table th:nth-child(2),
+.tb-compare--spread .ou-grid__table td:nth-child(2) { padding-inline: var(--ou-space-6); }
+.tb-compare--spread .ou-grid__table th:nth-child(2) .ou-grid__th { padding-inline: 0; }
+/* Итог по тесту — первая строка графика и сводки. */
+.tb-compare--spread .ou-grid__table tbody tr:first-child td,
+.tb-compare--summary .ou-grid__table tbody tr:first-child td { background: var(--ou-bg-muted); font-weight: 600; }
+.tb-compare--spread tbody tr:first-child .ou-boxplot__note { background: var(--ou-bg-muted); }
+.tb-compare--summary .ou-grid__table th:not(.col-stick) .ou-grid__th,
+.tb-compare--summary .ou-grid__table tbody td:not(.col-stick) { padding-inline: var(--ou-space-1); }
+.tb-compare--summary .ou-grid__table tbody td:not(.col-stick) { min-width: 44px; white-space: nowrap; }
+.tb-compare--summary .ou-grid__table th.col-stick .ou-grid__th { padding-inline: var(--ou-space-4); }
+.tb-compare--summary .ou-grid__table .col-stick { min-width: 220px; max-width: 240px; }
+.tb-compare--summary .is-group-start { border-left: 1px solid var(--ou-border-soft); }
+.tb-compare__max { padding-left: calc(28px + var(--ou-space-1)); }
+.tb-compare__max--sub { padding-left: calc(28px + var(--ou-space-5)); }
+.tb-compare--matrix .ou-grid__table { table-layout: fixed; }
+.tb-compare--matrix .ou-grid__table th:not(:first-child) .ou-grid__th { padding-inline: var(--ou-space-1); }
+/* Ступень разницы — доля цвета из настроек установки поверх фона темы. */
+.tb-diff { --tb-diff-color: var(--tb-diff-higher); background-color: var(--ou-bg-muted); }
+.tb-diff--lower-1, .tb-diff--lower-2, .tb-diff--lower-3 { --tb-diff-color: var(--tb-diff-lower); }
+.tb-diff--higher-1, .tb-diff--lower-1 { background-color: color-mix(in oklab, var(--tb-diff-color) 14%, var(--ou-bg-elevated)); }
+.tb-diff--higher-2, .tb-diff--lower-2 { background-color: color-mix(in oklab, var(--tb-diff-color) 28%, var(--ou-bg-elevated)); }
+.tb-diff--higher-3, .tb-diff--lower-3 { background-color: color-mix(in oklab, var(--tb-diff-color) 46%, var(--ou-bg-elevated)); }
+.tb-diff-ramp { display: grid; grid-template-columns: repeat(7, 1fr); gap: 1px; }
+.tb-diff-ramp > span { height: var(--ou-space-4); }
+.tb-diff-grid { align-items: start; }
+.tb-diff-note { flex: none; color: var(--ou-fg-muted); }
+
 /* ─── «Как читать график» (`HowToReadBoxPlot`) ──────────────────────────────── */
 .tb-howplot { padding: var(--ou-space-3) var(--ou-space-6) 0; }
 .tb-howplot svg { display: block; overflow: visible; }

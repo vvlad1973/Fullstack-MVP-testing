@@ -16,7 +16,7 @@ import { TestSlicesTab } from "../test-slices-tab";
 let fetchMock: ReturnType<typeof vi.fn>;
 
 /** What the page hands to the tab besides the test. */
-const PAGE = { filterBar: <div>Фильтр теста</div>, conditions: { sources: ["web"] }, completed: 486 };
+const PAGE = { filterBar: <div>Фильтр теста</div>, conditions: { sources: ["web"] }, completed: 486, onOpenDelivery: vi.fn() };
 
 /** Open the tab in a view, the way a link does. */
 function openView(view: string | null) {
@@ -191,6 +191,31 @@ describe("TestSlicesTab — вид «Результаты по группам»"
 
     expect(await screen.findByText("Сравнение срезов")).toBeTruthy();
     await waitFor(() => expect(lastConditions()).toEqual({ sources: ["web"], groupIds: ["g1"], testIds: ["t1"] }));
+  });
+});
+
+describe("TestSlicesTab — «Результат и темы» (эскиз approved/analytics-slices-compare.html)", () => {
+  it("selection and its colours survive a visit to another kind of comparison", async () => {
+    openView("compare");
+    render(<TestSlicesTab {...PAGE} testId="t1" adhoc={{ sources: ["web"] }} onOpenPassages={vi.fn()} />);
+    const pickers = () => screen.findAllByRole("button", { name: /Сохранённый срез/ });
+    await userEvent.click((await pickers())[1]);
+    await userEvent.click(await screen.findByRole("option", { name: "Розница, первый поток" }));
+    expect(document.querySelectorAll(".tb-slice-name__dot.ou-boxplot__series--2")).toHaveLength(1);
+
+    await userEvent.click(screen.getByRole("button", { name: "Качество вопросов" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Результат и темы" }));
+
+    expect((await pickers())[1].textContent).toContain("Розница, первый поток");
+    await waitFor(() => expect(document.querySelectorAll(".tb-slice-name__dot.ou-boxplot__series--2")).toHaveLength(1));
+  });
+
+  it("a questionnaire says that there is nothing to judge by", async () => {
+    openView("compare");
+    render(<TestSlicesTab {...PAGE} testId="t1" measurement onOpenPassages={vi.fn()} />);
+    await userEvent.click(await screen.findByRole("button", { name: "Результат и темы" }));
+
+    expect(await screen.findByText("В этом тесте нет оценивания")).toBeTruthy();
   });
 });
 

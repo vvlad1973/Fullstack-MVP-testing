@@ -1757,7 +1757,9 @@ a.ou-crumbs__crumb:hover { color: var(--ou-fg-default); background: var(--ou-bg-
 .ou-boxplot__series--1 { --ou-boxplot-color: var(--ou-accent-default); }
 .ou-boxplot__series--2 { --ou-boxplot-color: var(--ou-accent-secondary); }
 .ou-boxplot__series--3 { --ou-boxplot-color: oklch(0.62 0.18 240); }
-.ou-boxplot__series--4 { --ou-boxplot-color: oklch(0.62 0.15 150); }
+/* Darker than the green of other charts: beside the orange the two merge for a red-green blind reader. */
+.ou-boxplot__series--4 { --ou-boxplot-color: oklch(0.48 0.12 160); }
+.ou--dark .ou-boxplot__series--4 { --ou-boxplot-color: oklch(0.55 0.12 160); }
 .ou-boxplot__whisker { stroke: var(--ou-boxplot-color); stroke-width: 1.5; }
 .ou-boxplot__box { fill: color-mix(in oklab, var(--ou-boxplot-color) 24%, var(--ou-bg-elevated)); stroke: var(--ou-boxplot-color); stroke-width: 1; }
 .ou-boxplot__median { stroke: var(--ou-boxplot-color); stroke-width: 3; }

@@ -31,6 +31,9 @@ export interface BoxPlotSpread {
   outliers: ReadonlyArray<{ value: number; count: number }>;
 }
 
+/** Colour of a group. */
+export type BoxPlotTone = 1 | 2 | 3 | 4;
+
 /** One line of the plot. */
 export interface BoxPlotSeries {
   id: string;
@@ -38,12 +41,14 @@ export interface BoxPlotSeries {
   label?: string;
   /** Summary; `null` — there were no observations. */
   spread: BoxPlotSpread | null;
+  /** Colour of the group; by default the place of the line gives it. */
+  tone?: BoxPlotTone;
 }
 
 export interface BoxPlotProps extends Omit<React.HTMLAttributes<HTMLDivElement>, 'title'> {
   /** What the row is about; heads the hint and the accessible name. */
   title: string;
-  /** Up to four groups: the order gives the colour and the line, and is the order of the legend. */
+  /** Up to four groups, in the order of the legend. */
   series: readonly BoxPlotSeries[];
   /** Upper end of the scale; the lower one is zero. */
   max?: number;
@@ -234,11 +239,11 @@ export const BoxPlot = forwardRef<HTMLDivElement, BoxPlotProps>(({
         {(ticks ?? [0, scale / 2, scale]).map(tick => (
           <line key={tick} className="ou-chart__grid" x1={at(tick)} x2={at(tick)} y1={0} y2={height} />
         ))}
-        {lines.map(({ id, spread }, index) => {
+        {lines.map(({ id, spread, tone }, index) => {
           if (!spread || !isEnough(spread)) return null;
           const y = PAD + LINE * index + LINE / 2;
           return (
-            <g key={id} className={`ou-boxplot__series--${index + 1}`}>
+            <g key={id} className={`ou-boxplot__series--${tone ?? index + 1}`}>
               {/* A compressed box may leave the whisker inside itself: there is nothing to draw. */}
               {spread.whiskerLow < spread.q1 && whisker(spread.whiskerLow, spread.q1, spread.whiskerLow, y)}
               {spread.whiskerHigh > spread.q3 && whisker(spread.q3, spread.whiskerHigh, spread.whiskerHigh, y)}
@@ -306,7 +311,7 @@ BoxPlotAxis.displayName = 'BoxPlotAxis';
 
 export interface BoxPlotLegendProps extends React.HTMLAttributes<HTMLDivElement> {
   /** Groups in the order of `series`. Without them the legend explains the parts of the plot. */
-  groups?: ReadonlyArray<{ id: string; label: React.ReactNode }>;
+  groups?: ReadonlyArray<{ id: string; label: React.ReactNode; tone?: BoxPlotTone }>;
   /** Name of the threshold line; `null` — the plots have none. */
   thresholdLabel?: React.ReactNode;
 }
@@ -327,7 +332,7 @@ export const BoxPlotLegend = forwardRef<HTMLDivElement, BoxPlotLegendProps>(({
     {groups
       ? groups.slice(0, MAX_SERIES).map((group, index) => (
         <span key={group.id} className="ou-chart__legend-item">
-          <span className={cn('ou-chart__legend-swatch', 'ou-boxplot__swatch', `ou-boxplot__series--${index + 1}`)} />
+          <span className={cn('ou-chart__legend-swatch', 'ou-boxplot__swatch', `ou-boxplot__series--${group.tone ?? index + 1}`)} />
           {group.label}
         </span>
       ))

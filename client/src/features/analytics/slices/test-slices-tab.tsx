@@ -9,8 +9,9 @@
  * («Сохранить как срез»), здесь их смотрят и сравнивают.
  *
  * Сравнение одно на два вопроса: «Результат и темы» (расчёт PRD-56) и «Качество вопросов»
- * (расчёт PRD-66). Переключатель метрик стоит между выбором срезов и таблицами, выбор общий —
- * смена метрик его не сбрасывает. Отбор, присланный кнопкой «Сравнить со срезом», занимает первый
+ * (расчёт PRD-66). Переключатель метрик стоит под выбором срезов, выбор общий — смена метрик его
+ * не сбрасывает. У «Результата и тем» сравнение стоит отдельными карточками под выбором (эскиз
+ * approved/analytics-slices-compare.html). Отбор, присланный кнопкой «Сравнить со срезом», занимает первый
  * слот, и обе метрики считают его одинаково — переключение метрик его не теряет.
  *
  * PRD-56 FR-07k, FR-21g (эскизы approved/slice-compare-answers.html, approved/analytics-indicators.html):
@@ -44,6 +45,7 @@ import { AnswersCompareBody } from "../test/answers-compare-panel";
 import { ResultsByAxis } from "./results-by-axis";
 import { SliceCompare } from "./slice-compare";
 import { SliceList } from "./slice-list";
+import { useSliceTones } from "./use-slice-tones";
 
 /** Параметр адреса с видом вкладки. */
 export const SLICES_VIEW_PARAM = "view";
@@ -78,6 +80,8 @@ export interface TestSlicesTabProps {
   completed: number;
   /** Открыть вкладку «Прохождения» этого теста с условиями среза. */
   onOpenPassages: (conditions: Record<string, unknown>) => void;
+  /** Открыть вкладку «Выдача»: уровни адаптивного теста — там. */
+  onOpenDelivery: () => void;
 }
 
 /** Метрики сравнения (FR-07k). */
@@ -99,7 +103,7 @@ function isoOf(value: DatePickerValue): string | undefined {
  */
 export function TestSlicesTab({
   testId, adhoc = null, measurement = false, bestAttemptUnavailable = measurement,
-  filterBar, conditions, completed, onOpenPassages,
+  filterBar, conditions, completed, onOpenPassages, onOpenDelivery,
 }: TestSlicesTabProps) {
   /** Вид, с которого открывается сравнение. */
   const firstMetric: Metric = measurement ? "answers" : "result";
@@ -111,6 +115,7 @@ export function TestSlicesTab({
   const [metric, setMetric] = useState<Metric>(firstMetric);
   /** Выбор срезов — общий для обеих метрик. */
   const [slots, setSlots] = useState<Array<string | null>>([adhoc ? "adhoc" : "whole", null]);
+  const tones = useSliceTones(slots);
   /** Срез из строки списка, отправленный в сравнение пунктом «Сравнить с другим срезом». */
   const [compareSlice, setCompareSlice] = useState<{ conditions: Record<string, unknown>; name: string } | null>(null);
 
@@ -180,6 +185,31 @@ export function TestSlicesTab({
     );
   }
 
+  const heading = (
+    <CardHeader
+      title={mode === "compare" ? "Сравнение срезов" : "Сохранённые срезы"}
+      subtitle={mode === "compare"
+        ? "Срезы этого теста в одной рамке · от двух до четырёх"
+        : savedCount === undefined
+          ? "Срезы этого теста · считаются заново при каждом открытии"
+          : `${savedCount} ${pluralize(savedCount, "срез", "среза", "срезов")} этого теста · считаются заново при каждом открытии`}
+      trail={viewSwitch}
+    />
+  );
+
+  /** Общее у всех видов сравнения: рамка, присланный отбор и выбор срезов. */
+  const selection = {
+    testId,
+    measurement: bestAttemptUnavailable,
+    from: fromIso,
+    to: toIso,
+    adhoc: compareSlice?.conditions ?? adhoc,
+    adhocName: compareSlice?.name ?? null,
+    slots,
+    onSlotsChange: setSlots,
+    between: metricSwitch,
+  };
+
   return (
     <Stack gap={4}>
       {/* Рамка расчёта: тест задан страницей, остаётся период. */}
@@ -188,72 +218,42 @@ export function TestSlicesTab({
         <DatePicker label="по" value={to} onChange={setTo} placeholder="не ограничен" />
       </Stack>
 
-      <Card>
-        <CardHeader
-          title={mode === "compare" ? "Сравнение срезов" : "Сохранённые срезы"}
-          subtitle={mode === "compare"
-            ? "Срезы этого теста в одной рамке: сравниваются доли, а не объёмы"
-            : savedCount === undefined
-              ? "Срезы этого теста · считаются заново при каждом открытии"
-              : `${savedCount} ${pluralize(savedCount, "срез", "среза", "срезов")} этого теста · считаются заново при каждом открытии`}
-          trail={viewSwitch}
+      {mode === "compare" && metric === "result" ? (
+        <SliceCompare
+          {...selection}
+          heading={heading}
+          tones={tones}
+          notGraded={measurement}
+          onOpenDelivery={onOpenDelivery}
         />
-        <CardBody>
-          {mode === "list" ? (
-            <SliceList
-              fill
-              testId={testId}
-              measurement={bestAttemptUnavailable}
-              from={fromIso}
-              to={toIso}
-              onLoaded={setSavedCount}
-              // Строка среза — в «Прохождения» этого теста с условиями среза и периодом рамки.
-              onOpenRegistry={sliceConditions => onOpenPassages({
-                ...sliceConditions,
-                ...(fromIso ? { from: fromIso } : {}),
-                ...(toIso ? { to: toIso } : {}),
-              })}
-              onCompare={compareWith}
-            />
-          ) : metric === "result" ? (
-            <SliceCompare
-              testId={testId}
-              measurement={bestAttemptUnavailable}
-              from={fromIso}
-              to={toIso}
-              adhoc={compareSlice?.conditions ?? adhoc}
-              adhocName={compareSlice?.name ?? null}
-              slots={slots}
-              onSlotsChange={setSlots}
-              between={metricSwitch}
-            />
-          ) : metric === "answers" ? (
-            <AnswersCompareBody
-              testId={testId}
-              measurement={bestAttemptUnavailable}
-              from={fromIso}
-              to={toIso}
-              adhoc={compareSlice?.conditions ?? adhoc}
-              adhocName={compareSlice?.name ?? null}
-              slots={slots}
-              onSlotsChange={setSlots}
-              between={metricSwitch}
-            />
-          ) : (
-            <PsychometricsCompareBody
-              testId={testId}
-              measurement={bestAttemptUnavailable}
-              from={fromIso}
-              to={toIso}
-              adhoc={compareSlice?.conditions ?? adhoc}
-              adhocName={compareSlice?.name ?? null}
-              slots={slots}
-              onSlotsChange={setSlots}
-              between={metricSwitch}
-            />
-          )}
-        </CardBody>
-      </Card>
+      ) : (
+        <Card>
+          {heading}
+          <CardBody>
+            {mode === "list" ? (
+              <SliceList
+                fill
+                testId={testId}
+                measurement={bestAttemptUnavailable}
+                from={fromIso}
+                to={toIso}
+                onLoaded={setSavedCount}
+                // Строка среза — в «Прохождения» этого теста с условиями среза и периодом рамки.
+                onOpenRegistry={sliceConditions => onOpenPassages({
+                  ...sliceConditions,
+                  ...(fromIso ? { from: fromIso } : {}),
+                  ...(toIso ? { to: toIso } : {}),
+                })}
+                onCompare={compareWith}
+              />
+            ) : metric === "answers" ? (
+              <AnswersCompareBody {...selection} />
+            ) : (
+              <PsychometricsCompareBody {...selection} />
+            )}
+          </CardBody>
+        </Card>
+      )}
     </Stack>
   );
 }

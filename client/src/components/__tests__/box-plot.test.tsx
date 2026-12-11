@@ -101,6 +101,20 @@ describe("<BoxPlot>", () => {
       .toEqual(["Розница", "Отдел продаж", "Логистика", "Бэк-офис"]);
   });
 
+  it("цвет группы задаёт вызывающий: он не зависит от места линии", () => {
+    const { container } = render(
+      <BoxPlot title="Итог" series={[
+        { id: "a", label: "Розница", spread: SPREAD, tone: 3 },
+        { id: "b", label: "Офис", spread: SPREAD },
+      ]} />,
+    );
+    expect([...container.querySelectorAll("svg g")].map(g => g.getAttribute("class")))
+      .toEqual(["ou-boxplot__series--3", "ou-boxplot__series--2"]);
+    const legend = render(<BoxPlotLegend groups={[{ id: "a", label: "Розница", tone: 4 }, { id: "b", label: "Офис" }]} />);
+    expect([...legend.container.querySelectorAll(".ou-boxplot__swatch")].map(n => n.className.match(/series--(\d)/)![1]))
+      .toEqual(["4", "2"]);
+  });
+
   it("подсказка открывается фокусом, закрывается Esc и уходом фокуса", () => {
     render(<BoxPlot title="Право" threshold={70} series={one(SPREAD)} />);
     const line = screen.getByRole("img");

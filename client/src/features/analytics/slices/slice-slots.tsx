@@ -20,6 +20,7 @@ import {
 
 import { RegistryFilterPanel } from "../registry/filter-panel";
 import { conditionsToFilter, sliceConditionsOf } from "../registry/filter-state";
+import { SliceDot, type SliceTones } from "./comparison-names";
 
 /** Срез в слоте: то, что про него знает любой из экранов сравнения. */
 export interface SlotSlice {
@@ -47,6 +48,8 @@ export interface SliceSlotsProps<T extends SlotSlice> {
   minSlots?: number;
   /** Measurement test: there is no total score, so the best attempt cannot be chosen. */
   measurement?: boolean;
+  /** Colours of the slices — where the comparison below draws them. */
+  tones?: SliceTones;
 }
 
 /**
@@ -59,7 +62,7 @@ export const MAX_SLICES = 4;
 
 /** Слоты сравниваемых срезов с правкой условий. */
 export function SliceSlots<T extends SlotSlice>({
-  slots, onSlotsChange, available, conditionsOf, countLabel, onConditionsSaved, minSlots = 1, measurement = false,
+  slots, onSlotsChange, available, conditionsOf, countLabel, onConditionsSaved, minSlots = 1, measurement = false, tones,
 }: SliceSlotsProps<T>) {
   /** Срез, у которого открыта правка условий (FR-07b). */
   const [editing, setEditing] = useState<T | null>(null);
@@ -83,6 +86,7 @@ export function SliceSlots<T extends SlotSlice>({
             <Box key={index} pad={6} border radius="l">
               <Stack gap={4}>
                 <Stack direction="row" gap={1} align="center">
+                  {slice && <SliceDot tone={tones?.get(slice.id)} />}
                   <Text variant="body-s" weight="medium">{`Срез ${index + 1}`}</Text>
                   {slice && <Text variant="body-xs" tone="muted">{countLabel(slice)}</Text>}
                 </Stack>
