@@ -209,6 +209,8 @@ export interface TestPayload {
   skipReviewWhenComplete?: boolean;
   /** PRD-67: leaving a started section with a time limit closes it. */
   closeSectionOnLeave?: boolean;
+  /** PRD-74: hours an unfinished attempt waits for its learner; `null`/absent = no term. */
+  attemptReturnTermHours?: number | null;
   /** PRD-73: the обзор's finish stays disabled while the scope has an unanswered question. */
   requireAllAnsweredToFinish?: boolean;
   /** Что SCORM-пакет отдаёт в LMS при нескольких попытках: лучшую или последнюю. */
@@ -414,6 +416,8 @@ export class TestSettingsService {
         skipReviewWhenComplete: payload.test.skipReviewWhenComplete ?? false,
         // PRD-67: новый тест — выход из раздела лишь замораживает время, как прежде.
         closeSectionOnLeave: payload.test.closeSectionOnLeave ?? false,
+        // PRD-74: новый тест - без срока возврата: попытка живёт, пока действует назначение.
+        attemptReturnTermHours: payload.test.attemptReturnTermHours ?? null,
         // PRD-73: новый тест — завершение раздела и теста как прежде, без запрета.
         requireAllAnsweredToFinish: payload.test.requireAllAnsweredToFinish ?? false,
         // Результат в LMS: новый тест отчитывается за ТЕКУЩУЮ попытку, как того ждёт

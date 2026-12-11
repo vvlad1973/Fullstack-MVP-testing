@@ -38,6 +38,7 @@ import { generateScormPackage } from "../scorm-exporter";
 import { buildScormExportData, ScormBuildError } from "../scorm/build-export-data";
 import { isSupportedTemplateApiVersion } from "../template-registry";
 import { DEFAULT_TEMPLATE_ID } from "../services/template-rebind";
+import { RETURN_TERM_MIN_HOURS, RETURN_TERM_MAX_HOURS } from "@shared/attempt/return-term";
 import { logger } from "../logger";
 import { telemetryBaseUrl } from "../config";
 import {
@@ -197,6 +198,8 @@ const testBodyBaseSchema = z.object({
   skipReviewWhenComplete: z.boolean().optional(),
   // PRD-67: leaving a started section with a time limit closes it (see schema).
   closeSectionOnLeave: z.boolean().optional(),
+  // PRD-74: hours an unfinished attempt waits for its learner; null = no term of its own.
+  attemptReturnTermHours: z.number().int().min(RETURN_TERM_MIN_HOURS).max(RETURN_TERM_MAX_HOURS).nullable().optional(),
   // PRD-73: the обзор's finish stays disabled while the scope has an unanswered question.
   requireAllAnsweredToFinish: z.boolean().optional(),
   // Что SCORM-пакет отдаёт в LMS при нескольких попытках (в вебе не применяется).
@@ -810,6 +813,7 @@ router.post("/", requirePermission("tests.create"), async (req, res) => {
       showAttemptsCount,
       skipReviewWhenComplete,
       closeSectionOnLeave,
+      attemptReturnTermHours,
       requireAllAnsweredToFinish,
       lmsAttemptResult,
       copyProtection,
@@ -917,6 +921,7 @@ router.post("/", requirePermission("tests.create"), async (req, res) => {
         showAttemptsCount,
         skipReviewWhenComplete,
         closeSectionOnLeave,
+        attemptReturnTermHours,
         requireAllAnsweredToFinish,
         lmsAttemptResult,
         copyProtection,
@@ -1317,6 +1322,7 @@ router.put("/:id", requirePermission("tests.edit"), requireTestScope("edit"), as
       showAttemptsCount,
       skipReviewWhenComplete,
       closeSectionOnLeave,
+      attemptReturnTermHours,
       requireAllAnsweredToFinish,
       lmsAttemptResult,
       copyProtection,
@@ -1406,6 +1412,7 @@ router.put("/:id", requirePermission("tests.edit"), requireTestScope("edit"), as
         showAttemptsCount,
         skipReviewWhenComplete,
         closeSectionOnLeave,
+        attemptReturnTermHours,
         requireAllAnsweredToFinish,
         lmsAttemptResult,
         copyProtection,

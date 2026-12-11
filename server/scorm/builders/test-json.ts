@@ -359,6 +359,12 @@ export function buildTestJson(data: ExportData): string {
     // PRD-67: baked ONLY when on — the runtime reads absence as the old freeze-on-leave, so
     // the package of a test that never touched the setting stays byte-for-byte the same.
     ...(data.test.closeSectionOnLeave ? { closeSectionOnLeave: true } : {}),
+    // PRD-74: baked ONLY when a term is set - the runtime reads absence as «no term of its own»
+    // (the attempt lives as long as the LMS assignment), so a package of a test that never
+    // touched the setting stays byte-for-byte the same.
+    ...(typeof data.test.attemptReturnTermHours === "number" && data.test.attemptReturnTermHours > 0
+      ? { attemptReturnTermHours: data.test.attemptReturnTermHours }
+      : {}),
     // PRD-73: baked ONLY when on and never for an adaptive test (no skipping there, FR-09).
     // The runtime reads absence as «off», so a package that never touched the setting stays
     // byte-for-byte the same.
