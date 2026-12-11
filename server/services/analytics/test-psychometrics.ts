@@ -11,9 +11,10 @@ import { loadTestScoringContext } from "../effective-scoring";
 import { loadDeliveryPool } from "../delivery-pool";
 import { outcomeFor } from "./answer-outcome";
 import type { ObservationFilter } from "./observations";
-import { computePsychometrics, pickMatrixResponses, type QuestionInfo } from "./psychometrics";
+import { computePsychometrics, type QuestionInfo } from "./psychometrics";
 import type { AttemptPick } from "@shared/analytics/attempt-pick";
-import { loadResponseMatrix } from "./response-matrix";
+import { loadPickedMatrix } from "./attempt-selection";
+import type { loadResponseMatrix } from "./response-matrix";
 
 /**
  * Кэш расчёта (FR-57).
@@ -199,9 +200,10 @@ export async function testPsychometrics(
   const batches = await storage.getLmsImportBatches(test.id);
   return cached(coreKey(test, batches, filter, attempts), async () => {
     const { grade, questionById } = await buildGrader(test.id);
-    const matrix = await loadResponseMatrix(filter, { all: true, ids: new Set<string>() }, grade);
+    const { observations, responses } = await loadPickedMatrix(
+      filter, { all: true, ids: new Set<string>() }, grade, attempts,
+    );
     const sections = await storage.getTestSections(test.id);
-    const responses = pickMatrixResponses(matrix, attempts);
     const psychometrics = computePsychometrics(responses, {
       questionById,
       minObservations: config.analytics.minObservations,
@@ -212,7 +214,7 @@ export async function testPsychometrics(
       // Определение пула — то же, что у профиля экспозиции и проверки публикации.
       poolQuestionIds: (await loadDeliveryPool(test.id)).questionIds,
     });
-    return { psychometrics, observations: matrix.observations, sections, batches, responses, questionById };
+    return { psychometrics, observations, sections, batches, responses, questionById };
   });
 }
 

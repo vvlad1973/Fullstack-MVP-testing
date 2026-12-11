@@ -20,6 +20,7 @@ import { storage } from "../../storage";
 import { renderBlanksText } from "@shared/questions/blanks-render";
 import { plainPromptOf } from "@shared/questions/prompt-format";
 import { loadObservations } from "../../services/analytics/observations";
+import { readTestFilterQuery } from "./observation-query";
 import { loadDeliveryPool } from "../../services/delivery-pool";
 import {
   exposureProfile,
@@ -93,10 +94,16 @@ router.get(
       const test = await storage.getTest(testId);
       if (!test) return res.status(404).json({ error: "Test not found" });
 
-      const [{ rows: observations }, sections, snapshots, topics] = await Promise.all([
+      // Варианты и версии подчиняются фильтру страницы, как остальные вкладки. Профиль банка —
+      // нет: счётчики выдач (PRD-55) агрегированы по тесту и месяцу, и делить их на отобранные
+      // прохождения значило бы сравнивать две разные совокупности.
+      const { filter } = readTestFilterQuery(req, testId, "all");
+      const scope = { all: true, ids: new Set([testId]) };
+      const [{ rows: selected }, { rows: observations }, sections, snapshots, topics] = await Promise.all([
         // Область видимости уже проверена `requireTestScope`, поэтому здесь она открыта —
         // тот же порядок, что на остальных ручках теста.
-        loadObservations({ testIds: [testId] }, { all: true, ids: new Set([testId]) }),
+        loadObservations(filter, scope),
+        loadObservations({ testIds: [testId] }, scope),
         storage.getTestSections(testId),
         storage.getSnapshotsForTest(testId),
         storage.getTopics(),
@@ -173,9 +180,9 @@ router.get(
       res.json({
         testId,
         testMode: test.mode,
-        variants: variantStats(observations, sectionForms, opts),
+        variants: variantStats(selected, sectionForms, opts),
         versions: versionStats(
-          observations,
+          selected,
           snapshots.map(s => ({ id: s.id, version: s.version, publishedAt: s.publishedAt })),
           opts,
         ),

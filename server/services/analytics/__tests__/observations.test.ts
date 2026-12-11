@@ -113,6 +113,18 @@ describe("toObservation — web and telemetry describe one passage the same way"
     expect(observation.outcome).toBe("completed");
   });
 
+  it("нулевую длительность импорта читает как «не измерялось»", () => {
+    // Выгрузка без `meta_duration` длительности не сообщает, и импорт ставит конец равным началу.
+    // Ноль в медиане утверждал бы, что тест проходят мгновенно.
+    const at = new Date("2026-09-01T10:00:00Z");
+    const ctx = { users, packages, gradedTest: true };
+    const row = { startedAt: at, finishedAt: at };
+    expect(toObservation.lms(lmsAttempt({ ...row, origin: "import" }), ctx).durationMs).toBeNull();
+
+    const measured = { startedAt: at, finishedAt: new Date(at.getTime() + 60_000) };
+    expect(toObservation.lms(lmsAttempt({ ...measured, origin: "import" }), ctx).durationMs).toBe(60_000);
+  });
+
   it("measures duration between start and finish, and reports null while it runs", () => {
     expect(toObservation.web(webAttempt(), { users, gradedTest: true }).durationMs)
       .toBe(20 * 60 * 1000);

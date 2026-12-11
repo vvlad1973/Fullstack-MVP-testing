@@ -201,6 +201,23 @@ describe("GET /api/analytics/tests/:testId/delivery", () => {
     expect(res.body.exposure[0].neverDelivered).toBe(1);
   });
 
+  it("условия страницы сужают варианты и версии, а профиль банка остаётся по всему тесту", async () => {
+    storageMock.getAllAttempts.mockResolvedValue([
+      attempt("form-a", true, "a1"),
+      attempt("form-b", false, "a2"),
+    ]);
+
+    const whole = await ask();
+    const res = await ask("?outcome=passed");
+
+    const attemptsOf = (body: { variants: Array<{ rows: Array<{ attempts: number }> }> }) =>
+      body.variants[0].rows.reduce((sum, row) => sum + row.attempts, 0);
+    expect(attemptsOf(whole.body)).toBe(2);
+    expect(attemptsOf(res.body)).toBe(1);
+    // Счётчики выдач — агрегат по тесту, поэтому и знаменатель профиля не сужается.
+    expect(res.body.exposure).toEqual(whole.body.exposure);
+  });
+
   it("несуществующий тест — 404", async () => {
     storageMock.getTest.mockResolvedValue(undefined);
 

@@ -37,6 +37,20 @@ describe("answerSpread — шкала", () => {
   });
 });
 
+describe("answerSpread — пропуск не выбор", () => {
+  // `Number(null)` и `Number("")` — ноль, и пропуск из выгрузки LMS читался выбором ПЕРВОГО варианта.
+  it.each(["single", "multiple", "scale"] as const)("%s: пустой ответ не становится первым вариантом", (type) => {
+    const spread = answerSpread({ type, options: GRADES, answers: [1, 1, null, null, "", undefined] });
+
+    expect(spread?.answered).toBe(2);
+    expect(spread?.options.map(o => o.share)).toEqual([0, 100, 0, 0]);
+  });
+
+  it("одни пропуски — разброса нет", () => {
+    expect(answerSpread({ type: "single", options: GRADES, answers: [null, ""] })).toBeNull();
+  });
+});
+
 describe("answerSpread — распределение баллов", () => {
   it("считает долю ОТДАННЫХ баллов, а не долю людей", () => {
     // Человек делит бюджет между несколькими утверждениями сразу, поэтому доли считаются от

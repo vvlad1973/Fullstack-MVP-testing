@@ -121,6 +121,25 @@ describe("GET /api/analytics/tests/:testId — «Прохождения с ош�
   });
 });
 
+describe("GET /api/analytics/tests/:testId — все условия фильтра", () => {
+  // «Обзор» разбирал адрес сам и знал не все условия: чип висел, а числа считались по всему тесту.
+  it("исход сужает плитки «Обзора»", async () => {
+    const res = await request(makeApp())
+      .get("/api/analytics/tests/test1?outcome=passed").set("x-test-user", "a1");
+
+    expect(res.body.summary.completedAttempts).toBe(1);
+    expect(res.body.summary.passRate).toBe(100);
+  });
+
+  it("вариант и версия публикации уходят в отбор", async () => {
+    await request(makeApp())
+      .get("/api/analytics/tests/test1?formId=f1&snapshotId=s1").set("x-test-user", "a1");
+
+    expect(storageMock.selectObservations.mock.calls[0][0])
+      .toMatchObject({ testIds: ["test1"], formIds: ["f1"], snapshotIds: ["s1"] });
+  });
+});
+
 describe("GET /api/analytics/tests/:testId — блоки экрана", () => {
   it("строит распределение результатов по всем источникам", async () => {
     const res = await request(makeApp()).get("/api/analytics/tests/test1").set("x-test-user", "a1");
@@ -189,7 +208,7 @@ describe("GET /api/analytics/tests/:testId — блоки экрана", () => {
       resultJson: { overallPercent: 100, overallPassed: true, totalPossiblePoints: 20, totalEarnedPoints: 20 },
     }]);
     storageMock.selectAnswersForTest.mockResolvedValue([
-      { questionId: "q1", result: "incorrect", latencyMs: 42_000, origin: "telemetry" },
+      { questionId: "q1", result: "incorrect", userAnswer: 1, latencyMs: 42_000, origin: "telemetry" },
     ]);
 
     const res = await request(makeApp()).get("/api/analytics/tests/test1").set("x-test-user", "a1");
@@ -291,8 +310,8 @@ describe("GET /api/analytics/tests/:testId — блоки экрана", () => {
       { id: "q1", prompt: "Шкальный", type: "scale", topicId: "t1", difficulty: 50 },
     ]);
     storageMock.selectAnswersForTest.mockResolvedValue([
-      { questionId: "q1", result: "neutral", latencyMs: null, origin: "telemetry" },
-      { questionId: "q1", result: "neutral", latencyMs: null, origin: "telemetry" },
+      { questionId: "q1", result: "neutral", userAnswer: 2, latencyMs: null, origin: "telemetry" },
+      { questionId: "q1", result: "neutral", userAnswer: 2, latencyMs: null, origin: "telemetry" },
     ]);
 
     const res = await request(makeApp()).get("/api/analytics/tests/test1").set("x-test-user", "a1");

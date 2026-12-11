@@ -51,7 +51,7 @@ export interface Observation {
   groupId: string | null;
   startedAt: Date;
   finishedAt: Date | null;
-  /** Длительность прохождения; `null`, пока попытка не завершена. */
+  /** Длительность прохождения; `null` — попытка не завершена либо длительность не измерялась. */
   durationMs: number | null;
   /** Результат в процентах; `null`, когда оценивать было нечего. */
   percent: number | null;
@@ -229,6 +229,25 @@ function durationOf(startedAt: Date, finishedAt: Date | null): number | null {
   return finishedAt ? finishedAt.getTime() - startedAt.getTime() : null;
 }
 
+/**
+ * Duration of a passage that came from the LMS.
+ *
+ * An export without `meta_duration` names no duration at all, and the import stores the end
+ * equal to the start so that the passage still reads as finished (PRD-54, decision 13). Zero
+ * there means «not measured», and it must not drag the average and the median down.
+ *
+ * @param row row of `scorm_attempts`
+ * @returns milliseconds, or `null` when the duration is unknown
+ */
+export function lmsDurationOf(row: {
+  origin: string;
+  startedAt: Date;
+  finishedAt: Date | null;
+}): number | null {
+  const duration = durationOf(row.startedAt, row.finishedAt);
+  return row.origin === "import" && duration === 0 ? null : duration;
+}
+
 export const toObservation = {
   /** Веб-попытка (`attempts`). */
   web(row: WebAttemptRow, ctx: ObservationContext): Observation {
@@ -304,7 +323,7 @@ export const toObservation = {
       groupId: row.groupId,
       startedAt: row.startedAt,
       finishedAt: row.finishedAt,
-      durationMs: durationOf(row.startedAt, row.finishedAt),
+      durationMs: lmsDurationOf(row),
       percent: scored ? row.resultPercent ?? null : null,
       passed,
       earnedPoints: scored ? row.totalPoints ?? null : null,

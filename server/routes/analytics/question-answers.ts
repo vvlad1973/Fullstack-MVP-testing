@@ -23,6 +23,7 @@ import { requireTestScope } from "../../middleware/test-scope";
 import { storage } from "../../storage";
 import { addAoaSheet, workbookToBuffer } from "../../utils/excel";
 import { loadObservations, type ObservationFilter } from "../../services/analytics/observations";
+import { resultConditionsWait, withoutResultConditions } from "../../services/analytics/attempt-selection";
 import { loadTestAnswerFacts } from "../../services/analytics/test-answer-facts";
 import {
   buildQuestionAnswerRows,
@@ -138,9 +139,18 @@ async function selectFacts(
   // одинаково. Без условий — прежнее поведение: все ответы теста.
   let selected = facts;
   if (selection) {
-    const ids = pickAnswered(observations.rows, new Set(facts.map((fact) => fact.attemptId)), selection.attempts)
-      ?? new Set(observations.rows.map((row) => row.id));
-    selected = facts.filter((fact) => ids.has(fact.attemptId));
+    const inScope = new Set(observations.rows.map((row) => row.id));
+    // Попытка выбирается ДО условий на её результат — тот же порядок, что у психометрики
+    // (`attempt-selection`): «первая» — первая у участника, а не первая среди несданных.
+    const pool = resultConditionsWait(selection.filter, selection.attempts)
+      ? (await loadObservations(
+        withoutResultConditions(selection.filter),
+        { all: true, ids: new Set([testId]) },
+      )).rows
+      : observations.rows;
+    const picked = pickAnswered(pool, new Set(facts.map((fact) => fact.attemptId)), selection.attempts);
+    selected = facts.filter((fact) =>
+      inScope.has(fact.attemptId) && (picked === null || picked.has(fact.attemptId)));
   }
 
   return { question, selected: selected.filter((fact) => fact.questionId === questionId), observations };

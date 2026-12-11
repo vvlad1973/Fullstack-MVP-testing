@@ -80,6 +80,22 @@ export interface AnswerSpreadInput {
   rules?: AnswerRuleSet | null;
 }
 
+/**
+ * Index of an option in a raw answer, or `null` when the answer names none.
+ *
+ * The LMS export delivers indices as strings, hence the conversion. It must not touch an empty
+ * answer: `Number(null)` and `Number("")` are both zero, and a skipped question used to be
+ * counted as a choice of the FIRST option.
+ *
+ * @param value raw index (number, numeric string or an empty answer)
+ * @param count how many options the question has
+ * @returns index within `0..count - 1` or `null`
+ */
+function optionIndexOf(value: unknown, count: number): number | null {
+  const index = typeof value === "string" && value.trim() !== "" ? Number(value) : value;
+  return typeof index === "number" && Number.isInteger(index) && index >= 0 && index < count ? index : null;
+}
+
 /** Разброс выбора: доля людей, выбравших каждый вариант (FR-28x для оцениваемых заданий). */
 function choiceSpread(input: AnswerSpreadInput): AnswerSpread | null {
   const { type, options, answers } = input;
@@ -91,8 +107,8 @@ function choiceSpread(input: AnswerSpreadInput): AnswerSpread | null {
     // Одиночный выбор приходит индексом, множественный — списком индексов; строкой индекс
     // бывает у выгрузки LMS, как и у шкалы.
     const picks = (Array.isArray(answer) ? answer : [answer])
-      .map((index) => (typeof index === "number" ? index : Number(index)))
-      .filter((index) => Number.isInteger(index) && index >= 0 && index < options.length);
+      .map((index) => optionIndexOf(index, options.length))
+      .filter((index): index is number => index !== null);
     if (picks.length === 0) continue;
     for (const index of new Set(picks)) chosen[index] += 1;
     counted += 1;
@@ -352,8 +368,8 @@ export function answerSpread(input: AnswerSpreadInput): AnswerSpread | null {
   for (const answer of answers) {
     if (type === "scale") {
       // Индекс приходит числом от веба и строкой из выгрузки LMS — оба вида читаются.
-      const index = typeof answer === "number" ? answer : Number(answer);
-      if (!Number.isInteger(index) || index < 0 || index >= options.length) continue;
+      const index = optionIndexOf(answer, options.length);
+      if (index === null) continue;
       weight[index] += 1;
       counted += 1;
       continue;

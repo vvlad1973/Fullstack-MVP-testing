@@ -320,6 +320,35 @@ describe("GET /analytics/psychometrics/:testId", () => {
     expect(res.body.sample.responses).toBe(1);
   });
 
+  describe("условие исхода", () => {
+    /** Выборка с отбором по исходу — как у настоящего хранилища; первая попытка сдана, вторая нет. */
+    const byOutcome = () => storageMock.selectObservations.mockImplementation(async (query: { outcomes?: string[] }) => {
+      const rows = ATTEMPTS.filter((_, index) => !query.outcomes?.length
+        || query.outcomes.includes(index === 0 ? "passed" : "failed"));
+      return { web: rows, lms: [], order: rows.map(a => ({ id: a.id, source: "web" })), total: rows.length };
+    });
+
+    it("сужает выборку", async () => {
+      byOutcome();
+      const res = await ask("?attempts=all&outcome=failed");
+
+      expect(res.body.sample.responses).toBe(1);
+      expect(res.body.items[0].difficulty).toBe(0);
+      expect(res.body.observations).toBe(1);
+    });
+
+    it("применяется ПОСЛЕ выбора попытки: несданная вторая не подменяет первую", async () => {
+      // «Первая попытка» — первая у участника, а не первая среди несданных: иначе «Не сдал» с
+      // умолчанием «первая» показал бы вторую попытку человека, который сдал с первого раза.
+      byOutcome();
+      const failed = await ask("?attempts=first&outcome=failed");
+      expect(failed.body.sample.responses).toBe(0);
+
+      const last = await ask("?attempts=last&outcome=failed");
+      expect(last.body.sample.responses).toBe(1);
+    });
+  });
+
   it("называет состав выборки по источникам", async () => {
     const res = await ask();
     expect(res.body.sample.bySource).toEqual({ web: 1 });

@@ -435,8 +435,8 @@ export default function TestAnalyticsPage() {
      *
      * Выборку «Качества вопросов» задаёт тот же фильтр, что у «Обзора»: без условий в адресе
      * автор выбирал группу, а числа считались по всем прохождениям теста. Выгрузки идут по тем же
-     * условиям — файл, собранный иначе, чем показано на экране, невоспроизводим. Условие исхода
-     * сервер психометрики не читает, как и сервер обзора.
+     * условиям — файл, собранный иначе, чем показано на экране, невоспроизводим. Исход и «ошиблись
+     * на вопросе» сервер применяет после выбора попытки (PRD-66 FR-51e).
      *
      * @param path путь ручки без параметров
      * @param extra собственные параметры ручки поверх условий экрана
@@ -464,12 +464,13 @@ export default function TestAnalyticsPage() {
 
     /**
      * PRD-56 FR-18 - FR-20: данные вкладки «Выдача» — своим запросом и ТОЛЬКО когда вкладку
-     * открыли: варианты, версии и профиль банка не нужны тому, кто смотрит обзор.
+     * открыли: варианты, версии и профиль банка не нужны тому, кто смотрит обзор. Условия
+     * страницы — в адресе: варианты и версии считаются по отобранному, как остальные вкладки.
      */
     const { data: delivery } = useQuery<DeliveryAnalytics>({
-        queryKey: [`/api/analytics/tests/${testId}/delivery`],
+        queryKey: [`/api/analytics/tests/${testId}/delivery${filterSearch}`],
         queryFn: async () => {
-            const response = await fetch(`/api/analytics/tests/${testId}/delivery`, {
+            const response = await fetch(`/api/analytics/tests/${testId}/delivery${filterSearch}`, {
                 credentials: "include",
             });
             if (!response.ok) throw new Error("Не удалось загрузить данные выдачи");
@@ -903,7 +904,7 @@ export default function TestAnalyticsPage() {
         <Stack gap={5}>
             <VariantTable sections={delivery?.variants ?? []} />
             <VersionTable versions={delivery?.versions ?? []} />
-            <ExposureProfile profiles={delivery?.exposure ?? []} />
+            <ExposureProfile profiles={delivery?.exposure ?? []} filtered={hasFilterConditions} />
             {analytics.testMode === "adaptive" && levelsPanel}
         </Stack>
     );

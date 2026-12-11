@@ -22,13 +22,12 @@ import { logger } from "../../logger";
 import { requirePermission } from "../../middleware/auth";
 import { requireTestScope } from "../../middleware/test-scope";
 import { storage } from "../../storage";
-import { loadResponseMatrix } from "../../services/analytics/response-matrix";
+import { loadPickedMatrix } from "../../services/analytics/attempt-selection";
 import { adhocSource, conditionsOf, dateOf, withinFrame } from "./slices";
 import {
   computeItemBreakdown,
   computePsychometrics,
   defaultVersionOf,
-  pickMatrixResponses,
   type PsychometricsContext,
 } from "../../services/analytics/psychometrics";
 import {
@@ -42,7 +41,7 @@ import { toMeasurementSpecs } from "../../services/scale-domain";
 import { loadDeliveryPool } from "../../services/delivery-pool";
 import { addAoaSheet, workbookToBuffer } from "../../utils/excel";
 import { hasOwnExternalIdFormat } from "../../utils/crypto";
-import type { ObservationFilter } from "../../services/analytics/observations";
+import type { ObservationFilter, ObservationOutcome } from "../../services/analytics/observations";
 import { analyticsScope } from "./helpers";
 import { listOf, readTestFilterQuery } from "./observation-query";
 import {
@@ -247,12 +246,12 @@ router.get(
         // Тест рамки перебивает тест среза (PRD-56 FR-07e): он общий для всех сравниваемых.
         // Период рамки ПЕРЕСЕКАЕТСЯ с периодом среза — тем же `withinFrame`, что у «Результата и
         // тем»: две метрики одного сравнения обязаны считаться по одним прохождениям.
-        const matrix = await loadResponseMatrix(
+        const { responses } = await loadPickedMatrix(
           withinFrame(conditionsOf(slice.conditionsJson), testId, from, to),
           scope,
           grade,
+          attempts,
         );
-        const responses = pickMatrixResponses(matrix, attempts);
         const psychometrics = computePsychometrics(responses, ctx);
 
         slices.push({
@@ -320,8 +319,7 @@ router.get(
       const { filter, attempts } = readQuery(req, testId);
       const scope = await analyticsScope(req);
       const { grade } = await buildGrader(testId);
-      const matrix = await loadResponseMatrix(filter, scope, grade);
-      const responses = pickMatrixResponses(matrix, attempts);
+      const { responses } = await loadPickedMatrix(filter, scope, grade, attempts);
 
       const [scales, measurements] = await Promise.all([
         storage.getScales(testId),
@@ -365,8 +363,7 @@ router.get(
       const { filter, attempts } = readQuery(req, testId);
       const scope = await analyticsScope(req);
       const { grade, questionById } = await buildGrader(testId);
-      const matrix = await loadResponseMatrix(filter, scope, grade);
-      const responses = pickMatrixResponses(matrix, attempts);
+      const { responses } = await loadPickedMatrix(filter, scope, grade, attempts);
 
       const [question] = await storage.getQuestionsByIds([questionId]);
       const currentVersion = question?.psychoHash ?? null;
@@ -428,8 +425,7 @@ async function collectForExport(req: Request, testId: string) {
   const { filter, attempts } = readQuery(req, testId);
   const scope = await analyticsScope(req);
   const { grade, questionById } = await buildGrader(testId);
-  const matrix = await loadResponseMatrix(filter, scope, grade);
-  const responses = pickMatrixResponses(matrix, attempts);
+  const { responses } = await loadPickedMatrix(filter, scope, grade, attempts);
   const test = await storage.getTest(testId);
 
   const ctx: ExportContext = {
@@ -453,6 +449,11 @@ async function collectForExport(req: Request, testId: string) {
   return { ctx, psychometrics, responses, questionById };
 }
 
+/** Исход словами — теми же, что в окне фильтра. */
+const OUTCOME_WORDS: Record<ObservationOutcome, string> = {
+  passed: "сдал", failed: "не сдал", completed: "завершил", incomplete: "не завершил",
+};
+
 /** Условия отбора словами — то же, что подписано на экране. */
 function describeFilter(filter: ObservationFilter): string {
   const parts: string[] = [];
@@ -464,6 +465,8 @@ function describeFilter(filter: ObservationFilter): string {
   if (filter.organizations?.length) parts.push(`организация: ${filter.organizations.join(", ")}`);
   if (filter.units?.length) parts.push(`подразделение: ${filter.units.join(", ")}`);
   if (filter.positions?.length) parts.push(`должность: ${filter.positions.join(", ")}`);
+  if (filter.outcomes?.length) parts.push(`исход: ${filter.outcomes.map(outcome => OUTCOME_WORDS[outcome]).join(", ")}`);
+  if (filter.wrongQuestionIds?.length) parts.push(`ошибка в вопросах: ${filter.wrongQuestionIds.length}`);
   if (filter.from) parts.push(`с ${filter.from.toISOString().slice(0, 10)}`);
   if (filter.to) parts.push(`по ${filter.to.toISOString().slice(0, 10)}`);
   return parts.join("; ");

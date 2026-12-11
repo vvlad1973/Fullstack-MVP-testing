@@ -17,6 +17,7 @@ import { reviewOf } from "../../services/analytics/review-inputs";
 import { summariseTopics } from "../../services/analytics/topic-stats";
 import { summariseObservations } from "../../services/analytics/test-summary";
 import { declaresPassThreshold, thresholdPercentOfTest } from "./helpers";
+import { narrowsSelection, readTestFilterQuery } from "./observation-query";
 import { plainPromptOf } from "@shared/questions/prompt-format";
 import { questionLabel } from "@shared/questions/question-label";
 import { analyseUnits, type UnitAnalysis } from "@shared/psychometrics/units";
@@ -34,37 +35,14 @@ router.get("/:testId", requirePermission("analytics.read"), requireTestScope("an
     }
 
     /**
-     * PRD-56 FR-13: экран считается по отобранному — источнику, группе и периоду.
+     * PRD-56 FR-13: экран считается по отобранному — по ВСЕМ условиям фильтра страницы.
      *
-     * Условия те же, что у реестра, и разбираются так же: тест в них не входит, он задан
-     * страницей. Отсутствие условий значит «все прохождения», а не «никакие».
+     * Разбор адреса общий с остальными вкладками: собственный знал не все условия, и чип исхода,
+     * версии или варианта висел, а числа считались по всему тесту. Правило попыток сюда не
+     * идёт: «Обзор» считает все попытки (PRD-66 FR-51). Отсутствие условий значит «все
+     * прохождения», а не «никакие».
      */
-    const listOf = (value: unknown): string[] => {
-      const raw = Array.isArray(value) ? value : value === undefined ? [] : [value];
-      return raw.flatMap(item => String(item).split(",")).map(item => item.trim()).filter(Boolean);
-    };
-    const dateOf = (value: unknown, edge: "start" | "end"): Date | undefined => {
-      if (typeof value !== "string" || !value.trim()) return undefined;
-      const date = new Date(`${value}T${edge === "start" ? "00:00:00.000" : "23:59:59.999"}Z`);
-      return Number.isNaN(date.getTime()) ? undefined : date;
-    };
-    // Оргструктура (FR-06b) — повтором параметра, без деления по запятой: она бывает в имени.
-    const repeated = (value: unknown): string[] =>
-      (Array.isArray(value) ? value : value === undefined ? [] : [value])
-        .map(item => String(item).trim())
-        .filter(Boolean);
-    const filter = {
-      ...(listOf(req.query.source).length ? { sources: listOf(req.query.source) as never } : {}),
-      ...(listOf(req.query.groupId).length ? { groupIds: listOf(req.query.groupId) } : {}),
-      // Э3.1: «Прохождения с ошибкой» ставят условие на уровне теста — «Обзор» и шапка обязаны
-      // считать по тому же отбору, что показывает чип, иначе условие висит, а числа его не знают.
-      ...(listOf(req.query.wrongQuestionId).length ? { wrongQuestionIds: listOf(req.query.wrongQuestionId) } : {}),
-      ...(repeated(req.query.organization).length ? { organizations: repeated(req.query.organization) } : {}),
-      ...(repeated(req.query.unit).length ? { units: repeated(req.query.unit) } : {}),
-      ...(repeated(req.query.position).length ? { positions: repeated(req.query.position) } : {}),
-      ...(dateOf(req.query.from, "start") ? { from: dateOf(req.query.from, "start") } : {}),
-      ...(dateOf(req.query.to, "end") ? { to: dateOf(req.query.to, "end") } : {}),
-    };
+    const { filter } = readTestFilterQuery(req, testId, "all");
 
     // PRD-70 FR-01: the test by query, not the whole table filtered in memory.
     const testAttempts = await storage.getAttemptsByTests([testId]);
@@ -83,7 +61,7 @@ router.get("/:testId", requirePermission("analytics.read"), requireTestScope("an
     // который проходят в LMS, её числа расходились с разделом «Аналитика» (FR-25).
     // Область видимости уже проверена `requireTestScope` выше, поэтому здесь она открыта.
     const observations = await loadObservations(
-      { testIds: [testId], ...filter },
+      filter,
       { all: true, ids: new Set([testId]) },
     );
     const stats = summariseObservations(observations.rows);
@@ -101,7 +79,7 @@ router.get("/:testId", requirePermission("analytics.read"), requireTestScope("an
      * названо (старые строки телеметрии). Резать такие следует только тогда, когда отбор
      * ДЕЙСТВИТЕЛЬНО что-то ограничивает, иначе экран молча теряет данные на ровном месте.
      */
-    const narrowed = Object.keys(filter).length > 0;
+    const narrowed = narrowsSelection(filter);
     const selects = (attemptId: string) => !narrowed || inScope.has(attemptId);
 
     const summary = {

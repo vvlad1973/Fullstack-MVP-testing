@@ -201,11 +201,12 @@ export function conditionsFromBody(body: unknown): ObservationConditions {
 }
 
 /**
- * Conditions of the test page for one test — the reading psychometrics has always used.
+ * Conditions of the test page for one test — ONE reading for every tab of the page.
  *
- * The test comes from the route, not from the address. The outcome condition and «ошиблись на
- * вопросе» are not read: the test page does not offer them, and psychometrics computed over
- * only the failed passages would be a different statistic, not a narrower one.
+ * The test comes from the route, not from the address. Every other condition is read: the page
+ * shows a chip for each of them, and a number that ignores a visible chip is wrong. When the
+ * attempt rule keeps one attempt per participant, the outcome and «ошиблись на вопросе» are
+ * applied AFTER the choice — see `services/analytics/attempt-selection`.
  *
  * @param req request whose query carries the page filter
  * @param testId the test of the route
@@ -224,8 +225,6 @@ export function readTestFilterQuery(
     filter: buildObservationFilter({
       ...conditions,
       testIds: [testId],
-      outcomes: [],
-      wrongQuestionIds: [],
     }),
   };
 }
