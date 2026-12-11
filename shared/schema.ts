@@ -2458,6 +2458,22 @@ export const lmsImportBatchUsers = pgTable("lms_import_batch_users", {
 }));
 
 /**
+ * PRD-54 BR-54-47: which batches a passage was present in.
+ *
+ * One passage may come with several files: the same export loaded twice, or a later export of
+ * the same test that repeats the earlier rows. `scorm_attempts.batch_id` names only the LAST of
+ * them, so a rollback by that column alone removed passages another batch had brought as well.
+ * A passage is deleted only when the last batch holding it is rolled back.
+ */
+export const lmsImportBatchAttempts = pgTable("lms_import_batch_attempts", {
+  batchId: varchar("batch_id", { length: 36 }).notNull(),
+  attemptId: varchar("attempt_id", { length: 36 }).notNull(),
+}, (table) => ({
+  pk: uniqueIndex("lms_import_batch_attempts_pk").on(table.batchId, table.attemptId),
+  attemptIdx: index("lms_import_batch_attempts_attempt_idx").on(table.attemptId),
+}));
+
+/**
  * PRD-56 FR-07b: СРЕЗ — сохранённый набор условий отбора прохождений.
  *
  * Хранит УСЛОВИЯ, а не список прохождений (FR-07d): срез пересчитывается при каждом открытии,

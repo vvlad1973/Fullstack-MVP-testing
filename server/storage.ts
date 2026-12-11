@@ -19,6 +19,7 @@ import {
   type ImportedAttemptInput,
   type ImportedAttemptKeyRow,
   type LmsImportCounts,
+  type LmsRollbackImpact,
 } from "./storage/scorm-repository";
 import { AdaptiveRepository } from "./storage/adaptive-repository";
 import { ExposureRepository } from "./storage/exposure-repository";
@@ -462,6 +463,8 @@ export interface IStorage {
   updateLmsImportBatch(id: string, counts: LmsImportCounts): Promise<void>;
   getLmsImportBatchById(id: string): Promise<LmsImportBatch | undefined>;
   getLmsImportBatches(testId: string): Promise<LmsImportBatch[]>;
+  /** PRD-54 BR-54-47: что откат каждой партии теста сделает с прохождениями. */
+  getLmsRollbackImpact(testId: string): Promise<Map<string, LmsRollbackImpact>>;
   deleteLmsImportBatch(id: string): Promise<void>;
   recordImportBatchUser(
     batchId: string,
@@ -1548,6 +1551,10 @@ export class DatabaseStorage implements IStorage {
 
   getLmsImportBatches(testId: string): Promise<LmsImportBatch[]> {
     return this.scormRepo.getLmsImportBatches(testId);
+  }
+
+  getLmsRollbackImpact(testId: string): Promise<Map<string, LmsRollbackImpact>> {
+    return this.scormRepo.getLmsRollbackImpact(testId);
   }
 
   deleteLmsImportBatch(id: string): Promise<void> {

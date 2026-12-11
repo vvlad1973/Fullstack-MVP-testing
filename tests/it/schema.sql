@@ -102,6 +102,11 @@ CREATE TABLE "groups" (
 	"created_by" varchar(36)
 );
 
+CREATE TABLE "lms_import_batch_attempts" (
+	"batch_id" varchar(36) NOT NULL,
+	"attempt_id" varchar(36) NOT NULL
+);
+
 CREATE TABLE "lms_import_batch_users" (
 	"batch_id" varchar(36) NOT NULL,
 	"user_id" varchar(36) NOT NULL,
@@ -644,6 +649,8 @@ CREATE INDEX "attempts_snapshot_id_idx" ON "attempts" USING btree ("snapshot_id"
 CREATE INDEX "content_pages_test_topic_position_sort_idx" ON "content_pages" USING btree ("test_id","topic_id","position","sort_order");
 CREATE INDEX "content_pages_test_kind_idx" ON "content_pages" USING btree ("test_id","kind");
 CREATE INDEX "content_pages_topic_id_idx" ON "content_pages" USING btree ("topic_id");
+CREATE UNIQUE INDEX "lms_import_batch_attempts_pk" ON "lms_import_batch_attempts" USING btree ("batch_id","attempt_id");
+CREATE INDEX "lms_import_batch_attempts_attempt_idx" ON "lms_import_batch_attempts" USING btree ("attempt_id");
 CREATE UNIQUE INDEX "lms_import_batch_users_pk" ON "lms_import_batch_users" USING btree ("batch_id","user_id");
 CREATE INDEX "lms_import_batch_users_user_idx" ON "lms_import_batch_users" USING btree ("user_id");
 CREATE INDEX "lms_import_batches_test_id_idx" ON "lms_import_batches" USING btree ("test_id");

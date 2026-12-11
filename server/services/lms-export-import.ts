@@ -593,6 +593,17 @@ export async function runImport(
   const plan = buildImportPlan(book, opts);
   const warnings = [...plan.warnings];
   const dryRun = ctx.dryRun === true;
+  // Хеш СОДЕРЖИМОГО, а не имени: тот же файл под другим именем — тот же файл.
+  const fileHash = createHash("sha256").update(ctx.fileBuffer).digest("hex");
+
+  // BR-54-48: повтор файла не запрещён — им обновляют прохождения, — но о нём сказано заранее:
+  // вторая строка в списке загрузок иначе читается как ещё один набор прохождений.
+  const sameFile = (await storage.getLmsImportBatches(ctx.testId)).find((b) => b.fileHash === fileHash);
+  if (sameFile) {
+    warnings.push(
+      `Этот файл уже загружен: «${sameFile.fileName}», ${sameFile.importedAt.toLocaleDateString("ru-RU")}. Новых прохождений повтор не добавит, прежние обновятся.`,
+    );
+  }
 
   const questions = await storage.getQuestionsByIds(book.questionIds);
   const questionById = new Map(questions.map((q) => [q.id, q]));
@@ -662,8 +673,7 @@ export async function runImport(
       testId: ctx.testId,
       groupId: ctx.groupId,
       fileName: ctx.fileName,
-      // Хеш СОДЕРЖИМОГО, а не имени: тот же файл под другим именем — тот же файл.
-      fileHash: createHash("sha256").update(ctx.fileBuffer).digest("hex"),
+      fileHash,
       anonymized: opts.anonymize,
       // Колонка прежнего флажка теперь значит «файл пришёл с `external_id`»: признак берётся из
       // книги, а не со слов загрузившего.

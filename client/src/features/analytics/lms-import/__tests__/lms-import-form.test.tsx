@@ -3,7 +3,7 @@
  * @description Форма загрузки выгрузки LMS: список загрузок с откатом и подписи плана.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { getQueryFn, queryClient } from "@/lib/queryClient";
 import { LmsImportForm, type LmsInspectResult } from "../lms-import-form";
@@ -15,8 +15,8 @@ const INSPECT: LmsInspectResult = {
 };
 
 const BATCHES = [
-  { id: "b1", fileName: "сентябрь.xlsx", importedAt: "2026-09-11T20:40:00Z", rowsCreated: 3, rowsUpdated: 0, rowsLinked: 0 },
-  { id: "b2", fileName: "август.xlsx", importedAt: "2026-08-14T07:12:00Z", rowsCreated: 18, rowsUpdated: 0, rowsLinked: 0 },
+  { id: "b1", fileName: "сентябрь.xlsx", importedAt: "2026-09-11T20:40:00Z", rowsCreated: 3, rowsUpdated: 0, rowsLinked: 0, attemptsRemoved: 1, attemptsKept: 2 },
+  { id: "b2", fileName: "август.xlsx", importedAt: "2026-08-14T07:12:00Z", rowsCreated: 18, rowsUpdated: 0, rowsLinked: 0, attemptsRemoved: 18, attemptsKept: 0 },
 ];
 
 let fetchMock: ReturnType<typeof vi.fn>;
@@ -63,6 +63,20 @@ describe("<LmsImportForm /> — список загрузок", () => {
     expect(screen.getAllByRole("button", { name: "Откатить" })).toHaveLength(2);
   });
 
+  it("до отката называет, сколько прохождений удалится и сколько останется (BR-54-47)", async () => {
+    renderForm();
+    await screen.findByText("сентябрь.xlsx");
+    fireEvent.click(screen.getAllByRole("button", { name: "Откатить" })[0]);
+
+    const dialog = await screen.findByRole("dialog");
+    expect(dialog.textContent).toContain("Будет удалено: 1 прохождение.");
+    expect(dialog.textContent).toContain("Останется: 2 прохождения");
+    // Окно только спрашивает: без подтверждения ничего не удалено.
+    expect(fetchMock).not.toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ method: "DELETE" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Отмена" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
   it("после отката числа аналитики на странице пересчитываются", async () => {
     // Ключи запросов аналитики — целые адреса («/api/analytics/psychometrics/t1»), и сброс по
     // ключу ["/api/analytics"] их не задевал: страница показывала числа с откаченной загрузкой.
@@ -73,6 +87,7 @@ describe("<LmsImportForm /> — список загрузок", () => {
 
     await screen.findByText("сентябрь.xlsx");
     fireEvent.click(screen.getAllByRole("button", { name: "Откатить" })[0]);
+    fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Откатить" }));
 
     await waitFor(() => expect(
       queryClient.getQueryState(["/api/analytics/psychometrics/t1?source=import"])?.isInvalidated,

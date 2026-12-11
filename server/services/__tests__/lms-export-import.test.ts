@@ -2,6 +2,7 @@
  * @module server/services/__tests__/lms-export-import
  * @description PRD-54 разделы 4 и 8: план импорта, источники `external_id`, связывание и запись.
  */
+import { createHash } from "node:crypto";
 import { describe, it, expect } from "vitest";
 import { anonymizeOf, buildImportPlan, runImport } from "../lms-export-import";
 import { asScenario } from "@shared/sim/upgrade";
@@ -135,6 +136,7 @@ function storageStub(
   externalKeys: Record<string, string> = {},
   learnerIds: Record<string, string> = {},
   existing: Array<{ id: string; participantKey: string; startedAt: Date; attemptKey: string | null }> = [],
+  earlierBatches: Array<{ id: string; fileName: string; fileHash: string; importedAt: Date }> = [],
 ) {
   /** Переданные ключи (BR-54-37): какая запись какой ключ переняла. */
   const keyTransfers: Array<{ id: string; attemptKey: string }> = [];
@@ -192,6 +194,7 @@ function storageStub(
     },
     getQuestionsByIds: async (ids: string[]) =>
       [{ id: "q1", type: "allocation", prompt: "Вопрос", topicId: "t1" }].filter((q) => ids.includes(q.id)),
+    getLmsImportBatches: async () => earlierBatches,
     createLmsImportBatch: async (b: unknown) => { batches.push(b); return { id: "batch-1" }; },
     updateLmsImportBatch: async (_id: string, patch: Record<string, unknown>) => { batchPatches.push(patch); return undefined; },
     upsertImportedAttempt: async (a: unknown) => { attempts.push(a); return { id: "a1", created: true }; },
@@ -1020,5 +1023,24 @@ describe("anonymizeOf — флажок формы против параметр�
     expect(anonymizeOf(undefined, true)).toBe(true);
     expect(anonymizeOf(undefined, false)).toBe(false);
     expect(anonymizeOf("да", false)).toBe(false);
+  });
+});
+
+describe("runImport — тот же файл второй раз (BR-54-48)", () => {
+  const hash = createHash("sha256").update(ctx.fileBuffer).digest("hex");
+  const earlier = (fileHash: string) => [
+    { id: "b-old", fileName: "сентябрь.xlsx", fileHash, importedAt: new Date("2026-09-11T20:40:00Z") },
+  ];
+
+  it.each([true, false])("предупреждает и называет прежнюю загрузку (сухой прогон: %s)", async (dryRun) => {
+    const res = await runImport(book as never, ON, { ...ctx, dryRun }, storageStub({}, {}, [], earlier(hash)) as never);
+
+    expect(res.warnings.filter(w => w.includes("«сентябрь.xlsx»"))).toHaveLength(1);
+  });
+
+  it("другой файл предупреждения не даёт", async () => {
+    const res = await runImport(book as never, ON, ctx, storageStub({}, {}, [], earlier("f".repeat(64))) as never);
+
+    expect(res.warnings.join()).not.toContain("сентябрь.xlsx");
   });
 });

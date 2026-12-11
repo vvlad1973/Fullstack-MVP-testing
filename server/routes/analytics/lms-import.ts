@@ -140,7 +140,16 @@ router.get(
   requireTestScope("analytics", "testId"),
   async (req: Request, res: Response) => {
     try {
-      res.json(await storage.getLmsImportBatches(req.params.testId));
+      const [batches, impact] = await Promise.all([
+        storage.getLmsImportBatches(req.params.testId),
+        storage.getLmsRollbackImpact(req.params.testId),
+      ]);
+      // BR-54-47: окно отката называет, сколько прохождений удалится, а сколько останется.
+      res.json(batches.map(batch => ({
+        ...batch,
+        attemptsRemoved: impact.get(batch.id)?.removed ?? 0,
+        attemptsKept: impact.get(batch.id)?.kept ?? 0,
+      })));
     } catch (error) {
       logger.error("LMS batches error: " + (error as Error).message, "analytics");
       res.status(500).json({ error: "Не удалось получить список загрузок" });
