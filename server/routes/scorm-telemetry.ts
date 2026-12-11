@@ -210,6 +210,10 @@ router.post("/scorm-telemetry/start", async (req: Request, res: Response) => {
       // попытки — пакет сообщает их вместе со стартом, как и состав выдачи (PRD-55).
       const snapshotId = await resolveSnapshotId(pkg.testId, data?.publicationVersion);
       const formsJson = readDeliveredForms(data?.deliveredForms);
+      // The delivered set arrives only here: `answer` tells what was answered, not what was shown.
+      const deliveredIds: string[] = Array.isArray(data?.deliveredQuestionIds)
+        ? data.deliveredQuestionIds.filter((id: unknown): id is string => typeof id === "string")
+        : [];
 
       // Создаём новую попытку
       attempt = await storage.createScormAttempt({
@@ -232,6 +236,10 @@ router.post("/scorm-telemetry/start", async (req: Request, res: Response) => {
         lmsUserOrg: data?.lmsUserOrg || null,
         snapshotId,
         formsJson,
+        // Kept with the passage: without it a skipped question is invisible, and the result of its
+        // topic comes out too high. NULL is «unknown» — a package that does not send the field, or
+        // one that could not name the set.
+        deliveredQuestionIds: deliveredIds.length > 0 ? deliveredIds : null,
         startedAt: new Date(),
         lastActivityAt: new Date(),
       });
@@ -241,9 +249,6 @@ router.post("/scorm-telemetry/start", async (req: Request, res: Response) => {
       // `answer` описывает отвеченное, а экспозиция это показ. Инкремент привязан к СОЗДАНИЮ
       // прохождения: продолжение той же попытки счётчик не двигает. Пакеты, собранные до
       // появления поля, его не шлют — по ним экспозиция просто не считается.
-      const deliveredIds: string[] = Array.isArray(data?.deliveredQuestionIds)
-        ? data.deliveredQuestionIds.filter((id: unknown): id is string => typeof id === "string")
-        : [];
       if (pkg.testId && deliveredIds.length > 0) {
         try {
           await storage.recordDeliveries(deliveredIds, pkg.testId, new Date());

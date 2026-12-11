@@ -46,6 +46,8 @@ export interface SliceCompareProps {
   onSlotsChange?: (slots: Array<string | null>) => void;
   /** Что стоит между слотами и таблицами — переключатель метрик вкладки (эскиз). */
   between?: ReactNode;
+  /** Measurement test: the conditions panel disables the best attempt. */
+  measurement?: boolean;
 }
 
 /** Сколько условий видно в подписи столбца до свёртки в «ещё N» (FR-07f). */
@@ -157,7 +159,7 @@ function ColumnHead(props: { name: string; conditions: Array<{ id: string; label
 }
 
 export function SliceCompare({
-  testId, from, to, adhoc, adhocName, slots: outerSlots, onSlotsChange, between,
+  testId, from, to, adhoc, adhocName, slots: outerSlots, onSlotsChange, between, measurement,
 }: SliceCompareProps) {
   const [available, setAvailable] = useState<SliceRow[]>([]);
   /** Слоты сравнения: по одному на срез, пустой слот — «не выбран» (эскиз, состояние compare). */
@@ -262,6 +264,7 @@ export function SliceCompare({
         conditionsOf={conditionsOf}
         countLabel={slice => `${slice.completed} завершённых`}
         onConditionsSaved={() => setReloads(value => value + 1)}
+        measurement={measurement}
       />
       {between}
 

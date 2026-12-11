@@ -96,6 +96,6 @@ describe("BankQuestionAnalyticsPage", () => {
     renderAt("/author/analytics/questions/q1");
 
     fireEvent.click(await screen.findByText("Сертификация руководителей"));
-    await waitFor(() => expect(memory.history?.at(-1)).toBe("/author/analytics/tests/t1/questions/q1"));
+    await waitFor(() => expect(memory.history?.at(-1)).toBe("/author/analytics/tests/t1/questions/q1?attempts=first"));
   });
 });

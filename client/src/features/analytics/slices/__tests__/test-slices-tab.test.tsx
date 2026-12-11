@@ -111,6 +111,21 @@ describe("TestSlicesTab", () => {
     expect(new URLSearchParams(url.split("?")[1]).get("from")).toMatch(/^\d{4}-\d{2}-15$/);
   });
 
+  it("правило попытки среза правится там же, где остальные условия, и уходит в срез", async () => {
+    render(<TestSlicesTab testId="t1" measurement onOpenPassages={vi.fn()} />);
+    await screen.findByText("Розница, первый поток");
+
+    await userEvent.click(screen.getAllByRole("button", { name: /Действия/ })[0]);
+    await userEvent.click(await screen.findByRole("menuitem", { name: "Изменить условия" }));
+    expect(await screen.findByLabelText(/^Только лучшая/)).toBeDisabled();
+    await userEvent.click(screen.getByLabelText("Только последняя"));
+    await userEvent.click(screen.getByRole("button", { name: "Применить" }));
+
+    await waitFor(() => expect(fetchMock.mock.calls.some(([, init]) => init?.method === "PUT")).toBe(true));
+    const put = fetchMock.mock.calls.find(([, init]) => init?.method === "PUT")!;
+    expect(JSON.parse(String(put[1]!.body)).conditions).toMatchObject({ attempts: "last" });
+  });
+
   it("отбор из фильтра теста не теряется при переключении на «Качество вопросов»", async () => {
     render(<TestSlicesTab testId="t1" adhoc={{ sources: ["web"] }} onOpenPassages={vi.fn()} />);
     expect(await screen.findByText("Сравнение срезов")).toBeTruthy();

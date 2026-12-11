@@ -234,6 +234,7 @@ export function QuestionsTab(props: QuestionsTabProps) {
                   measurement={measurement}
                   minObservations={minObservations}
                   attempts={quality?.attempts}
+                  repeated={quality?.repeated}
                   testId={testId}
                   psychometrics={psychometrics}
                   flags={quality?.items ? flags : undefined}

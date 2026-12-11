@@ -454,7 +454,7 @@ describe("GET /api/analytics/slices/topics — разворот строки (FR
 
     expect(res.status).toBe(200);
     expect(res.body.topics).toEqual([
-      { topicId: "tp-1", topicName: "Бюджет", correctShare: 100, inSample: 1 },
+      { topicId: "tp-1", topicName: "Бюджет", correctShare: 100, inSample: 1, answeredIn: 1 },
     ]);
   });
 

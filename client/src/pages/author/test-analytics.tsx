@@ -98,7 +98,7 @@ import {
     describeConditions,
     filterToSearch,
     EMPTY_FILTER,
-    ORG_CONDITIONS,
+    withoutCondition,
     conditionsToFilter,
     type RegistryFilter,
 } from "@/features/analytics/registry/filter-state";
@@ -128,7 +128,6 @@ import {
     exportAttemptWorkbook,
     type CombinedAttempt,
 } from "@/features/analytics/attempt/attempt-details-dialog";
-import { ATTEMPT_PICK_CHIP_LABEL, DEFAULT_ATTEMPT_PICK, type AttemptPick } from "@shared/analytics/attempt-pick";
 import { percent } from "@/features/analytics/format";
 import { useRegistryDictionaries, useTestDictionary } from "@/features/analytics/registry/use-dictionaries";
 import { useRegistryFilter } from "@/features/analytics/registry/use-registry-filter";
@@ -287,14 +286,6 @@ interface DeliveryAnalytics {
  * nothing, so its average result and pass rate are `null` — «неприменимо», not «ноль».
  * The dash is the same answer `formatDuration` has always given for a missing duration.
  */
-/**
- * Ключ чипа правила попыток («Только первая / лучшая / последняя попытка») в строке фильтра
- * (PRD-66 FR-51).
- *
- * Без двоеточия намеренно: ключи условий фильтра имеют вид «вид:значение», и этот с ними не
- * совпадёт ни при каком значении.
- */
-const ATTEMPTS_CHIP = "attempts-pick";
 
 /** Процент на плитке обзора — целым, как в эскизе: «79 %». */
 const tilePercent = (value: number | null): string => percent(value);
@@ -422,15 +413,6 @@ export default function TestAnalyticsPage() {
         setActiveTab("slices");
     };
     /**
-     * PRD-66 FR-51: психометрика по умолчанию считает только первую попытку каждого участника —
-     * повторные попытки того же человека не независимы. Читатель может выбрать иное правило — все,
-     * лучшую, последнюю (дельта 2026-10-07). Условие живёт здесь, а не в общем фильтре PRD-56: там
-     * оно действовало бы и на «Обзор», где считаются все попытки.
-     */
-    const [attempts, setAttempts] = useState<AttemptPick>(DEFAULT_ATTEMPT_PICK);
-    /** Чип правила попыток — только там, где он что-то значит: у психометрики. */
-    const showsAttemptChip = attempts !== "all" && activeTab === "questions";
-    /**
      * Адрес ручки психометрики с условиями экрана (PRD-66 FR-04a, FR-54b).
      *
      * Выборку «Качества вопросов» задаёт тот же фильтр, что у «Обзора»: без условий в адресе
@@ -443,8 +425,6 @@ export default function TestAnalyticsPage() {
      */
     const psychometricsUrl = (path: string, extra: Record<string, string> = {}): string => {
         const params = new URLSearchParams(filterSearch.replace(/^\?/, ""));
-        // Умолчание сервера — первая попытка; параметр нужен только для иного правила.
-        if (attempts !== DEFAULT_ATTEMPT_PICK) params.set("attempts", attempts);
         for (const [name, value] of Object.entries(extra)) params.set(name, value);
         const search = params.toString();
         return search ? `${path}?${search}` : path;
@@ -572,7 +552,7 @@ export default function TestAnalyticsPage() {
      * и подзаголовок расходился бы с «Исходами».
      */
     const { data: simulationStats } = useQuery<SimulationStatsView>({
-        queryKey: [`/api/analytics/tests/${testId}/questions/${routeQuestionId}/simulation${psychometricsUrl("", { attempts })}`],
+        queryKey: [`/api/analytics/tests/${testId}/questions/${routeQuestionId}/simulation${filterSearch}`],
         enabled: !!testId && !!routeQuestionId && questionCard?.questionType === "simulation",
     });
     /**
@@ -792,7 +772,7 @@ export default function TestAnalyticsPage() {
             qualityLoading={qualityLoading}
             heuristics={reviewHeuristics}
             excluded={excludedFromDelivery}
-            onRestoreFirstAttempt={() => setAttempts("first")}
+            onRestoreFirstAttempt={() => setFilter({ ...filter, attempts: "first" })}
             // FR-22: измерительным тест считается по ФАКТУ — прохождения есть, а оценённых
             // среди них нет ни одного. Объявленный проходной балл признаком не годится:
             // опросник нередко несёт его по умолчанию, ничего при этом не оценивая, и тест
@@ -917,15 +897,8 @@ export default function TestAnalyticsPage() {
      */
     const filterBar = (
         <FilterBar
-            count={countConditions({ ...filter, testIds: [] }) + (showsAttemptChip ? 1 : 0)}
-            applied={[
-                ...describeConditions(
-                  { ...filter, testIds: [] },
-                  { ...dictionaries, ...testDictionary },
-                ),
-                // FR-51: снимается крестиком; путь назад — кнопка в предупреждении вкладки.
-                ...(showsAttemptChip ? [{ id: ATTEMPTS_CHIP, label: ATTEMPT_PICK_CHIP_LABEL[attempts] }] : []),
-            ]}
+            count={countConditions({ ...filter, testIds: [] })}
+            applied={describeConditions({ ...filter, testIds: [] }, { ...dictionaries, ...testDictionary })}
             savedSets={testLevelFilters(savedFilters.filters).map(item => ({ id: item.id, name: item.name }))}
             {...savedSetState(testLevelFilters(savedFilters.filters).map(item => ({ ...item, conditions: withoutTests(conditionsOf(item)) })), appliedSetId, withoutTests(filter))}
             onApplySet={(id: string) => {
@@ -974,34 +947,8 @@ export default function TestAnalyticsPage() {
             filterButtonRef={filterButtonRef}
             filterOpen={filterOpen}
             onOpenFilter={() => setFilterOpen(value => !value)}
-            onRemove={(id: string) => {
-                const [kind, value] = [id.slice(0, id.indexOf(":")), id.slice(id.indexOf(":") + 1)];
-                if (id === ATTEMPTS_CHIP) {
-                    setAttempts("all");
-                } else if (kind === "group") {
-                    setFilter({ ...filter, groupIds: filter.groupIds.filter(x => x !== value) });
-                } else if (kind === "source") {
-                    setFilter({ ...filter, sources: filter.sources.filter(x => x !== value) });
-                } else if (kind === "outcome") {
-                    setFilter({ ...filter, outcomes: filter.outcomes.filter(x => x !== value) });
-                } else if (kind === "form") {
-                    setFilter({ ...filter, formIds: filter.formIds.filter(x => x !== value) });
-                } else if (kind === "snapshot") {
-                    setFilter({ ...filter, snapshotIds: filter.snapshotIds.filter(x => x !== value) });
-                } else if (kind === "wrongQuestion") {
-                    // Э3.1: условие «Прохождения с ошибкой» теперь живёт и на уровне теста.
-                    setFilter({ ...filter, wrongQuestionIds: (filter.wrongQuestionIds ?? []).filter(x => x !== value) });
-                } else if (ORG_CONDITIONS.some(condition => condition.param === kind)) {
-                    const { key } = ORG_CONDITIONS.find(condition => condition.param === kind)!;
-                    setFilter({ ...filter, [key]: filter[key].filter(x => x !== value) });
-                } else if (id === "period") {
-                    setFilter({ ...filter, from: undefined, to: undefined });
-                }
-            }}
-            // «Сбросить фильтры» снимает ВСЕ условия, и правило попыток тоже (замечание
-            // владельца 2026-10-04: чип оставался после сброса). Умолчание при открытии
-            // страницы — первая попытка (PRD-66 FR-51); вернуть условие можно в окне фильтра.
-            onReset={() => { setFilter(EMPTY_FILTER); setAttempts("all"); }}
+            onRemove={(id: string) => setFilter(withoutCondition(filter, id))}
+            onReset={() => setFilter(EMPTY_FILTER)}
             resetLabel="Сбросить фильтры"
         />
     );
@@ -1076,16 +1023,13 @@ export default function TestAnalyticsPage() {
             ? [questionRow.topicName, `${questionRow.totalAnswers} ${pluralize(questionRow.totalAnswers, "ответ", "ответа", "ответов")}`].join(" · ")
             : undefined;
         /**
-         * Условия страницы для ответов задания — те же, что у разбора над ними (`psychometricsUrl`),
-         * с режимом попыток, названным явно: без него ручка ответов отдаёт все попытки.
+         * Условия страницы для ответов задания — те же, что у разбора над ними.
          */
-        const answersSearch = psychometricsUrl("", { attempts });
+        const answersSearch = filterSearch;
         // Э5.2: окно выгрузки ответов называет условия страницы теми же словами, что полоса фильтра.
-        const answersConditions = [
-            ...describeConditions({ ...filter, testIds: [] }, { ...dictionaries, ...testDictionary })
-                .map(condition => String(condition.label)),
-            ...(attempts !== "all" ? [ATTEMPT_PICK_CHIP_LABEL[attempts]] : []),
-        ];
+        const answersConditions = describeConditions(
+            { ...filter, testIds: [] }, { ...dictionaries, ...testDictionary },
+        ).map(condition => String(condition.label));
         const distribution = (
             <>
                 {units ? <UnitsCard units={units} /> : null}
@@ -1335,16 +1279,7 @@ export default function TestAnalyticsPage() {
                 filter={filter}
                 hideTest
                 scopeTestId={testId ?? null}
-                // FR-51: условие психометрики — там, где его чип: на вкладке «Вопросы».
-                // «Только лучшая» у измерительного теста недоступна: общего балла нет, сравнивать
-                // попытки не по чему.
-                attempts={activeTab === "questions"
-                    ? {
-                        value: attempts,
-                        onApply: setAttempts,
-                        bestUnavailable: summary.completedAttempts > 0 && summary.gradedAttempts === 0,
-                    }
-                    : undefined}
+                bestAttemptUnavailable={summary.completedAttempts > 0 && summary.gradedAttempts === 0}
                 onApply={setFilter}
                 onClose={() => setFilterOpen(false)}
             />
@@ -1382,7 +1317,6 @@ export default function TestAnalyticsPage() {
                                 testId={testId!}
                                 adhoc={compareAdhoc?.conditions ?? null}
                                 adhocName={compareAdhoc?.name ?? null}
-                                attempts={attempts}
                                 // FR-07k: тот же признак, что у подзаголовка «измерительный тест».
                                 measurement={summary.completedAttempts > 0 && summary.gradedAttempts === 0}
                                 onOpenPassages={openPassages}

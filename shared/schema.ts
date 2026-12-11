@@ -2681,11 +2681,14 @@ export const scormAttempts = pgTable("scorm_attempts", {
    */
   formsJson: jsonb("forms_json").$type<Record<string, string>>(),
   /**
+   * Delivered set of the passage. Telemetry writes it when the package starts (since 2026-12-11;
+   * exposure of live passages is counted separately and never from here).
+   *
    * PRD-55 FR-08/FR-09: выданный состав ИМПОРТИРОВАННОГО прохождения — задания, блок которых в
    * выгрузке непуст хотя бы в одной подколонке (PRD-66 FR-10a). Ответы для этого не годятся:
    * выданное, но не отвеченное оцениваемое задание наблюдением не становится и в `scorm_answers`
    * не попадает, а показано оно было. Из этого поля экспозиция импорта и пересчитывается.
-   * NULL — строка загружена до появления поля: её выдачи не известны и не считаются.
+   * NULL — строка загружена до появления поля либо пакет состава не прислал: он неизвестен.
    */
   deliveredQuestionIds: jsonb("delivered_question_ids").$type<string[]>(),
 

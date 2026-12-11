@@ -14,7 +14,8 @@ import { storage } from "../../storage";
 
 import type { Observation } from "./observations";
 import { loadTestAnswerFacts } from "./test-answer-facts";
-import { summariseTopics, type TopicStatsRow } from "./topic-stats";
+import { loadTopicResults, type PassageTopics } from "./topic-results";
+import { summariseTopics } from "./topic-stats";
 
 /** Тема среза в том виде, в каком её показывают экраны срезов. */
 export interface SliceTopicRow {
@@ -22,8 +23,10 @@ export interface SliceTopicRow {
   topicName: string;
   /** Доля верных ОТВЕТОВ темы; `null` — оценивать было нечего. */
   correctShare: number | null;
-  /** Сколько прохождений среза вообще содержали вопросы темы. */
+  /** Сколько прохождений среза имеют результат темы — то же число, что на «Обзоре» теста. */
   inSample: number;
+  /** Сколько прохождений среза ответили на вопросы темы — вес доли верных. */
+  answeredIn: number;
 }
 
 /** Готовый сбор: темы любого подмножества прохождений считаются без новых запросов. */
@@ -47,7 +50,7 @@ export function weakestTopic(
   minObservations: number,
 ): SliceTopicRow | null {
   const eligible = topics.filter(
-    topic => topic.correctShare !== null && topic.inSample >= minObservations,
+    topic => topic.correctShare !== null && topic.answeredIn >= minObservations,
   );
   if (eligible.length === 0) return null;
   return eligible.reduce((worst, topic) =>
@@ -72,34 +75,35 @@ export async function readSliceTopics(
     ? (await storage.getAttemptsByTests([testId])).filter(attempt => webIds.has(attempt.id))
     : [];
 
-  const { facts, questionById, topicNameById, topicRules } =
-    await loadTestAnswerFacts(testId, attempts);
+  const data = await loadTestAnswerFacts(testId, attempts);
+  const { facts, questionById, topicNameById, topicRules } = data;
+  const resultsOf = await loadTopicResults(
+    observations,
+    new Map(attempts.map(attempt => [attempt.id, attempt])),
+    new Map([[testId, { data, facts }]]),
+  );
 
   return {
     topicsOf(observationIds: ReadonlySet<string>): SliceTopicRow[] {
-      const rows: TopicStatsRow[] = summariseTopics(
-        facts.filter(fact => observationIds.has(fact.attemptId)).flatMap(fact => {
+      return summariseTopics({
+        facts: facts.filter(fact => observationIds.has(fact.attemptId)).flatMap(fact => {
           const question = questionById.get(fact.questionId);
           if (!question) return [];
           return [{
             attemptId: fact.attemptId,
             topicId: question.topicId,
-            topicName: topicNameById.get(question.topicId) ?? "Без темы",
             subtopics: question.tags ?? [],
             result: fact.result,
-            earnedPoints: fact.earnedPoints,
-            possiblePoints: fact.possiblePoints,
           }];
         }),
-        topicRules,
-      );
-
-      return rows.map(row => ({
-        topicId: row.topicId,
-        topicName: row.topicName,
-        correctShare: row.correctShare,
-        inSample: row.inSample,
-      }));
+        results: observations
+          .filter(o => observationIds.has(o.id))
+          .map(resultsOf)
+          .filter((topics): topics is PassageTopics => topics !== null),
+        rules: topicRules,
+        topicNameOf: topicId => topicNameById.get(topicId),
+      }).map(({ topicId, topicName, correctShare, inSample, answeredIn }) =>
+        ({ topicId, topicName, correctShare, inSample, answeredIn }));
     },
   };
 }

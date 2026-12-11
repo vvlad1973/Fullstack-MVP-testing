@@ -130,8 +130,9 @@ function exposureOf(
 /**
  * Посчитать качество вопросов теста.
  *
- * Выборка психометрики — та, что у «Качества вопросов» без условий: весь тест, только первая
- * попытка участника (FR-51), и тем же кэшем (FR-02). Эвристики — по всем завершённым
+ * Выборка психометрики — весь тест, только первая попытка участника: фильтра здесь нет, а
+ * предупредить о повторных попытках негде (решение владельца 2026-12-11). Тот же расчёт экран теста
+ * показывает с условием «Только первая попытка», и кэш у них общий (FR-02). Эвристики — по всем завершённым
  * прохождениям, как у таблицы теста без условий.
  *
  * @param testId тест
@@ -142,7 +143,7 @@ export async function evaluateTestQuality(testId: string): Promise<TestQuality |
   if (!test) return null;
 
   const [{ psychometrics }, heuristics, pool] = await Promise.all([
-    testPsychometrics(test, { testIds: [testId] }, "first"),
+    testPsychometrics(test, { testIds: [testId], attempts: "first" }),
     reviewHeuristicsOfTest(testId),
     loadDeliveryPool(testId),
   ]);

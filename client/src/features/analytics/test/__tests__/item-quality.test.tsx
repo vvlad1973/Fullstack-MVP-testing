@@ -173,9 +173,18 @@ describe("ItemQualityPanel", () => {
     expect(screen.queryByText(termOrText("только первая попытка"))).toBeNull();
   });
 
-  it("по всем попыткам предупреждает тегом «все попытки»", () => {
-    render(<ItemQualityPanel view={view({ attempts: "all" })} />);
-    expect(screen.getAllByText(termOrText("все попытки")).length).toBeGreaterThan(0);
+  it("повторные попытки: баннер с числами выборки; без повторных — ничего", () => {
+    const { rerender } = render(<ItemQualityPanel view={view({
+      attempts: "all", repeated: { participants: 64, passages: 142, total: 486 },
+    })} onRestoreFirstAttempt={() => {}} />);
+
+    expect(screen.getByText("64 участника прошли тест больше одного раза")).toBeTruthy();
+    expect(screen.getByText(/^Учтены все 142 их прохождения из 486\./)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Оставить только первую попытку" })).toBeTruthy();
+
+    rerender(<ItemQualityPanel view={view({ attempts: "all", repeated: null })} onRestoreFirstAttempt={() => {}} />);
+    expect(screen.queryByText(/больше одного раза/)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Оставить только первую попытку" })).toBeNull();
   });
 
   // План сверки 5.4: единица строки — прохождения, как в эскизе и в подписи надёжности.

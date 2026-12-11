@@ -97,7 +97,7 @@ router.get(
       // Варианты и версии подчиняются фильтру страницы, как остальные вкладки. Профиль банка —
       // нет: счётчики выдач (PRD-55) агрегированы по тесту и месяцу, и делить их на отобранные
       // прохождения значило бы сравнивать две разные совокупности.
-      const { filter } = readTestFilterQuery(req, testId, "all");
+      const filter = readTestFilterQuery(req, testId);
       const scope = { all: true, ids: new Set([testId]) };
       const [{ rows: selected }, { rows: observations }, sections, snapshots, topics] = await Promise.all([
         // Область видимости уже проверена `requireTestScope`, поэтому здесь она открыта —

@@ -470,7 +470,7 @@ export function skippableOf(
  * Прохождение, версии не сообщившее, в карту не попадает — его наблюдения идут в серию «версия
  * неизвестна» (FR-09c), а пропуски по нему не достраиваются (PA-12f).
  */
-async function snapshotFacts(
+export async function snapshotFacts(
   observations: readonly Observation[],
 ): Promise<Map<string, SnapshotFacts>> {
   const ids = [...new Set(

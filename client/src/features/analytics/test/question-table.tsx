@@ -14,7 +14,7 @@
  */
 import { useMemo, useState } from "react";
 
-import { Ban } from "lucide-react";
+import { Ban, TriangleAlert } from "lucide-react";
 import { useLocation } from "wouter";
 
 import {
@@ -34,6 +34,8 @@ import { COEFFICIENT_MIN, num } from "./psychometrics-format";
 import { QuestionRowMenu } from "./question-row-menu";
 import { TermHint } from "./term-hint";
 import { DEFAULT_ATTEMPT_PICK, type AttemptPick } from "@shared/analytics/attempt-pick";
+import { FloatingHint } from "./floating-hint";
+import { repeatedHint, type RepeatedAttemptsView } from "./repeated-attempts";
 
 /** Какие попытки взяты в расчёт трудности — словами для подписи под таблицей (FR-51). */
 const ATTEMPTS_PHRASE: Record<AttemptPick, string> = {
@@ -110,6 +112,8 @@ export interface QuestionTableProps {
   minObservations?: number;
   /** По какой попытке участника посчитана психометрика (FR-51): её называет подпись под таблицей. */
   attempts?: AttemptPick;
+  /** People counted several times (FR-51, delta 2026-12-11): a warning at «Дискриминативность». */
+  repeated?: RepeatedAttemptsView | null;
   /** Уйти в реестр к прохождениям, где на этом задании ошиблись (FR-17). */
   onOpenRegistry?: (questionId: string) => void;
   /** Переключить состояние «исключён из выдачи» (FR-17a). Без него действие не предлагается. */
@@ -268,7 +272,7 @@ function notGradedReason(row: QuestionRow): string | undefined {
 }
 
 export function QuestionTable({
-  questions, onOpenRegistry, onDeliveryChange, testId, measurement, minObservations = 10, attempts = DEFAULT_ATTEMPT_PICK,
+  questions, onOpenRegistry, onDeliveryChange, testId, measurement, minObservations = 10, attempts = DEFAULT_ATTEMPT_PICK, repeated,
   psychometrics, onOpenQuality, passages, initialView = "all", columnSet = "full", bare = false, flags,
 }: QuestionTableProps) {
   const [view, setView] = useState<View>(initialView);
@@ -430,7 +434,19 @@ export function QuestionTable({
         key: "itemRest",
         ...share("9%"),
         // Мягкий перенос: в колонке 9 % термин не помещается одной строкой (эскиз Э4а).
-        header: <TermHint entry="itemRest" term={"Дискрими\u00adнативность"} />,
+        header: (
+          <>
+            <TermHint entry="itemRest" term={"Дискрими\u00adнативность"} />
+            {repeated ? (
+              <>
+                {" "}
+                <FloatingHint content={repeatedHint(repeated)} className="tb-term-hint">
+                  <TriangleAlert size={14} aria-hidden="true" className="tb-term-hint__warning" />
+                </FloatingHint>
+              </>
+            ) : null}
+          </>
+        ),
         numeric: true,
         align: "center" as const,
         sortable: true,

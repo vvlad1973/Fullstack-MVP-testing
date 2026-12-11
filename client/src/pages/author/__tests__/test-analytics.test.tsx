@@ -351,7 +351,7 @@ describe("<TestAnalyticsPage />", () => {
       }],
       reliability: "too-few-items", sem: null, cutBand: null,
       sample: { respondents: 40, responses: 40, bySource: { web: 40 }, unknownVersionShare: 0 },
-      attempts: "first",
+      attempts: "all",
     };
     await renderLoaded();
     fireEvent.click(screen.getByRole("tab", { name: "Вопросы" }));
@@ -473,7 +473,7 @@ describe("<TestAnalyticsPage />", () => {
         }],
         reliability: "too-few-items", sem: null, cutBand: null,
         sample: { respondents: 40, responses: 40, bySource: { import: 40 }, unknownVersionShare: 0 },
-        attempts: "first",
+        attempts: "all",
       };
       // Ответы — по пути БЕЗ условий: сами условия проверяет каждый тест.
       fetchMock.mockImplementation(async (input: string) => {
@@ -527,7 +527,13 @@ describe("<TestAnalyticsPage />", () => {
       }],
       reliability: "too-few-items", sem: null, cutBand: null,
       sample: { respondents: 40, responses: 40, bySource: { web: 40 }, unknownVersionShare: 0 },
-      attempts: new URLSearchParams(url.split("?")[1] ?? "").get("attempts") ?? "first",
+      ...(() => {
+        const attempts = new URLSearchParams(url.split("?")[1] ?? "").get("attempts") ?? "all";
+        return {
+          attempts,
+          repeated: attempts === "all" ? { participants: 4, passages: 9, total: 40 } : null,
+        };
+      })(),
     });
 
     beforeEach(() => {
@@ -544,110 +550,92 @@ describe("<TestAnalyticsPage />", () => {
     const removeChip = (label: string) =>
       screen.getByText(label).closest(".ou-chip")!.querySelector("button[aria-label]") as HTMLElement;
 
-    it("по умолчанию включено и стоит чипом в строке фильтра «Качества вопросов»", async () => {
-      await renderLoaded();
-      await openPsychometrics();
+    // The rule lives in the address, and the next test must not open with it.
+    afterEach(() => window.history.replaceState(null, "", "/"));
 
-      expect(await screen.findByText("Только первая попытка")).toBeInTheDocument();
-      expect(fetchMock).toHaveBeenCalledWith("/api/analytics/psychometrics/t1", expect.anything());
-    });
-
-    it("на «Обзоре» чипа нет: там считаются все попытки", async () => {
-      await renderLoaded();
-      expect(screen.queryByText("Только первая попытка")).toBeNull();
-    });
-
-    it("снятие чипа пересчитывает по всем попыткам и предупреждает о зависимости наблюдений", async () => {
-      await renderLoaded();
-      await openPsychometrics();
-      await screen.findByText("Только первая попытка");
-
-      fireEvent.click(removeChip("Только первая попытка"));
-
-      await waitFor(() => expect(fetchMock).toHaveBeenCalledWith(
-        "/api/analytics/psychometrics/t1?attempts=all", expect.anything(),
-      ));
-      expect(await screen.findByText("Посчитано по всем попыткам")).toBeInTheDocument();
-      expect(screen.queryByText("Только первая попытка")).toBeNull();
-    });
-
-    it("кнопка в предупреждении возвращает первую попытку", async () => {
-      await renderLoaded();
-      await openPsychometrics();
-      await screen.findByText("Только первая попытка");
-      fireEvent.click(removeChip("Только первая попытка"));
-
-      fireEvent.click(await screen.findByRole("button", { name: "Вернуть: только первая попытка" }));
-
-      expect(await screen.findByText("Только первая попытка")).toBeInTheDocument();
-      await waitFor(() => expect(screen.queryByText("Посчитано по всем попыткам")).toBeNull());
-    });
-
-    it("«Сбросить фильтры» снимает и «Только первая попытка» (замечание владельца 2026-10-04)", async () => {
-      await renderLoaded();
-      await openPsychometrics();
-      await screen.findByText("Только первая попытка");
-
-      fireEvent.click(screen.getByRole("button", { name: "Сбросить фильтры" }));
-
-      await waitFor(() => expect(screen.queryByText("Только первая попытка")).toBeNull());
-    });
-
-    it("снятое условие возвращается в окне «Условия отбора»", async () => {
-      await renderLoaded();
-      await openPsychometrics();
-      await screen.findByText("Только первая попытка");
-      fireEvent.click(removeChip("Только первая попытка"));
-      await waitFor(() => expect(screen.queryByText("Только первая попытка")).toBeNull());
-
-      fireEvent.click(screen.getByRole("button", { name: /^Фильтр/ }));
-      fireEvent.click(await screen.findByLabelText("Только первая"));
+    /** Choose a rule in the filter panel and apply it. */
+    const applyPick = async (label: string) => {
+      // A new selection reloads the page level, so the bar may come back a moment later.
+      fireEvent.click(await screen.findByRole("button", { name: /^Фильтр/ }));
+      fireEvent.click(await screen.findByLabelText(label));
       fireEvent.click(screen.getByRole("button", { name: "Применить" }));
+    };
 
-      expect(await screen.findByText("Только первая попытка")).toBeInTheDocument();
-    });
-
-    it("«Попытки» — одно правило из четырёх, а не флажок (дельта 2026-10-07)", async () => {
+    it("по умолчанию — «Все»: чипа нет, параметра в адресе нет, группа есть на «Обзоре»", async () => {
       await renderLoaded();
-      await openPsychometrics();
-      fireEvent.click(screen.getByRole("button", { name: /^Фильтр/ }));
+      expect(screen.queryByText(/^Только .* попытка$/)).toBeNull();
 
-      const radios = await screen.findAllByRole("radio");
+      fireEvent.click(screen.getByRole("button", { name: /^Фильтр/ }));
+      const radios = await screen.findAllByRole("radio", { name: /^(Все|Только)/ });
       expect(radios.map(radio => radio.closest("label")?.textContent))
         .toEqual(["Все", "Только первая", "Только лучшая", "Только последняя"]);
-      expect(screen.getByLabelText("Только первая")).toBeChecked();
+      expect(screen.getByLabelText("Все")).toBeChecked();
     });
 
-    it("«Только лучшая» пересчитывает по лучшей попытке и предупреждает о смещении", async () => {
+    it("правило с «Обзора» действует на «Обзоре» и на «Вопросах»", async () => {
       await renderLoaded();
-      await openPsychometrics();
-      fireEvent.click(screen.getByRole("button", { name: /^Фильтр/ }));
-      fireEvent.click(await screen.findByLabelText("Только лучшая"));
-      fireEvent.click(screen.getByRole("button", { name: "Применить" }));
+      await applyPick("Только последняя");
 
       await waitFor(() => expect(fetchMock).toHaveBeenCalledWith(
-        "/api/analytics/psychometrics/t1?attempts=best", expect.anything(),
+        "/api/analytics/tests/t1?attempts=last", expect.anything(),
       ));
-      expect(await screen.findByText("Только лучшая попытка")).toBeInTheDocument();
-      expect(await screen.findByText("Посчитано по лучшей попытке")).toBeInTheDocument();
+      expect(await screen.findByText("Только последняя попытка")).toBeInTheDocument();
+      expect(window.location.search).toContain("attempts=last");
 
-      fireEvent.click(screen.getByRole("button", { name: "Вернуть: только первая попытка" }));
-      expect(await screen.findByText("Только первая попытка")).toBeInTheDocument();
-      await waitFor(() => expect(screen.queryByText("Посчитано по лучшей попытке")).toBeNull());
-    });
-
-    it("«Только последняя» стоит чипом и предупреждения не даёт", async () => {
-      await renderLoaded();
       await openPsychometrics();
-      fireEvent.click(screen.getByRole("button", { name: /^Фильтр/ }));
-      fireEvent.click(await screen.findByLabelText("Только последняя"));
-      fireEvent.click(screen.getByRole("button", { name: "Применить" }));
-
       await waitFor(() => expect(fetchMock).toHaveBeenCalledWith(
         "/api/analytics/psychometrics/t1?attempts=last", expect.anything(),
       ));
-      expect(await screen.findByText("Только последняя попытка")).toBeInTheDocument();
-      expect(screen.queryByText(/^Посчитано по/)).toBeNull();
+      expect(screen.getByText("Только последняя попытка")).toBeInTheDocument();
+      expect(screen.queryByText(/прош(ёл|ли) тест больше одного раза/)).toBeNull();
+    });
+
+    it("снятие чипа и «Сбросить фильтры» возвращают «Все»", async () => {
+      await renderLoaded();
+      await applyPick("Только последняя");
+      await screen.findByText("Только последняя попытка");
+      fireEvent.click(removeChip("Только последняя попытка"));
+      await waitFor(() => expect(screen.queryByText("Только последняя попытка")).toBeNull());
+      expect(window.location.search).not.toContain("attempts");
+
+      await applyPick("Только первая");
+      await screen.findByText("Только первая попытка");
+      fireEvent.click(screen.getByRole("button", { name: "Сбросить фильтры" }));
+      await waitFor(() => expect(screen.queryByText("Только первая попытка")).toBeNull());
+    });
+
+    it("«Сохранить как срез» доступно по одному правилу попытки", async () => {
+      await renderLoaded();
+      await applyPick("Только первая");
+      await screen.findByText("Только первая попытка");
+
+      expect(screen.getByRole("button", { name: "Сохранить как срез" })).toBeEnabled();
+    });
+
+    it("повторные попытки: кнопка предупреждения ставит первую попытку на всю страницу", async () => {
+      await renderLoaded();
+      await openPsychometrics();
+
+      expect(await screen.findByText("4 участника прошли тест больше одного раза")).toBeInTheDocument();
+      expect(screen.getByText(/^Учтены все 9 их прохождений из 40\./)).toBeInTheDocument();
+      fireEvent.click(screen.getByRole("button", { name: "Оставить только первую попытку" }));
+
+      expect(await screen.findByText("Только первая попытка")).toBeInTheDocument();
+      await waitFor(() => expect(screen.queryByText(/прошли тест больше одного раза/)).toBeNull());
+      await waitFor(() => expect(fetchMock).toHaveBeenCalledWith(
+        "/api/analytics/tests/t1?attempts=first", expect.anything(),
+      ));
+    });
+
+    it("«Только лучшая» предупреждает о смещении и даёт ту же кнопку", async () => {
+      await renderLoaded();
+      await openPsychometrics();
+      await applyPick("Только лучшая");
+
+      expect(await screen.findByText("Посчитано по лучшей попытке")).toBeInTheDocument();
+      fireEvent.click(screen.getByRole("button", { name: "Оставить только первую попытку" }));
+      expect(await screen.findByText("Только первая попытка")).toBeInTheDocument();
+      await waitFor(() => expect(screen.queryByText("Посчитано по лучшей попытке")).toBeNull());
     });
   });
 
@@ -673,7 +661,7 @@ describe("<TestAnalyticsPage />", () => {
           : path === "/api/analytics/psychometrics/t1" ? {
             items: [], reliability: "too-few-items", sem: null, cutBand: null,
             sample: { respondents: 40, responses: 40, bySource: { web: 40 }, unknownVersionShare: 0 },
-            attempts: "first",
+            attempts: "all",
           }
             : path === "/api/analytics/tests/t1" ? state.analyticsBody : [];
         return { ok: true, status: 200, json: async () => body, text: async () => JSON.stringify(body) };
@@ -736,7 +724,7 @@ describe("<TestAnalyticsPage />", () => {
               dead: false, againstScale: false, alphaIfMirrored: null,
             }],
           }],
-          attempts: "first",
+          attempts: "all",
         }
           : path === "/api/analytics/psychometrics/t1" ? {
             items: [{
@@ -748,7 +736,7 @@ describe("<TestAnalyticsPage />", () => {
             }],
             reliability: "too-few-items", sem: null, cutBand: null,
             sample: { respondents: 312, responses: 312, bySource: { web: 312 }, unknownVersionShare: 0 },
-            attempts: "first",
+            attempts: "all",
             measurementOnly: true,
           }
             : path === "/api/analytics/tests/t1" ? state.analyticsBody : [];

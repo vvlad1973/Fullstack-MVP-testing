@@ -12,8 +12,8 @@ import { weakestTopic, type SliceTopicRow } from "../slice-topics";
 const topic = (
   topicId: string,
   correctShare: number | null,
-  inSample: number,
-): SliceTopicRow => ({ topicId, topicName: `Тема ${topicId}`, correctShare, inSample });
+  answeredIn: number,
+): SliceTopicRow => ({ topicId, topicName: `Тема ${topicId}`, correctShare, inSample: answeredIn, answeredIn });
 
 describe("weakestTopic", () => {
   it("называет тему с наименьшей долей верных", () => {
@@ -34,6 +34,10 @@ describe("weakestTopic", () => {
     );
 
     expect(weakest?.topicId).toBe("настоящая");
+  });
+
+  it("судит об объёме по прохождениям с ответами: у адаптивного теста результата темы нет", () => {
+    expect(weakestTopic([{ ...topic("a", 30, 40), inSample: 0 }], 10)?.topicId).toBe("a");
   });
 
   it("молчит, когда ни одна тема не набрала порога", () => {

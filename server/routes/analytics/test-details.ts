@@ -14,6 +14,7 @@ import { scoreBuckets } from "../../services/analytics/score-buckets";
 import { loadObservations } from "../../services/analytics/observations";
 import { passTrendByMonth } from "../../services/analytics/pass-trend";
 import { reviewOf } from "../../services/analytics/review-inputs";
+import { loadTopicResults, type PassageTopics } from "../../services/analytics/topic-results";
 import { summariseTopics } from "../../services/analytics/topic-stats";
 import { summariseObservations } from "../../services/analytics/test-summary";
 import { declaresPassThreshold, thresholdPercentOfTest } from "./helpers";
@@ -38,11 +39,10 @@ router.get("/:testId", requirePermission("analytics.read"), requireTestScope("an
      * PRD-56 FR-13: экран считается по отобранному — по ВСЕМ условиям фильтра страницы.
      *
      * Разбор адреса общий с остальными вкладками: собственный знал не все условия, и чип исхода,
-     * версии или варианта висел, а числа считались по всему тесту. Правило попыток сюда не
-     * идёт: «Обзор» считает все попытки (PRD-66 FR-51). Отсутствие условий значит «все
-     * прохождения», а не «никакие».
+     * версии или варианта висел, а числа считались по всему тесту. Правило попыток — одно из
+     * этих условий (PRD-66 FR-51). Отсутствие условий значит «все прохождения», а не «никакие».
      */
-    const { filter } = readTestFilterQuery(req, testId, "all");
+    const filter = readTestFilterQuery(req, testId);
 
     // PRD-70 FR-01: the test by query, not the whole table filtered in memory.
     const testAttempts = await storage.getAttemptsByTests([testId]);
@@ -112,9 +112,10 @@ router.get("/:testId", requirePermission("analytics.read"), requireTestScope("an
     /** Завершённые веб-попытки ВЫБОРКИ: всё, что считается по попыткам, считается по ним. */
     const selectedAttempts = completedAttempts.filter(attempt => selects(attempt.id));
 
+    const answerData = await loadTestAnswerFacts(testId, selectedAttempts);
     const {
       facts: allFacts, questionById, topicNameById, topicRules, difficultyOf, pointsOf,
-    } = await loadTestAnswerFacts(testId, selectedAttempts);
+    } = answerData;
     // Ответы прохождений из LMS дочитываются по тесту целиком, поэтому отбор применяется и к
     // ним: иначе фильтр по группе резал бы веб, а телеметрию оставлял бы нетронутой (FR-25).
     const facts = allFacts.filter(fact => selects(fact.attemptId));
@@ -238,29 +239,35 @@ router.get("/:testId", requirePermission("analytics.read"), requireTestScope("an
     /**
      * PRD-56 FR-14, FR-14a: разрезы по темам и подтемам — из тех же ответов.
      *
-     * Пороги тем приехали вместе с фактами (`topicRules`): их разрешает правило теста, а исход
-     * считает движок PRD-50 — своего правила аналитика не заводит, иначе исход в отчёте
+     * Исход темы у прохождения берётся готовым из `topic-results` — того же источника, что у
+     * срезов и книги выгрузки: своего правила страница не заводит, иначе исход в отчёте
      * участника и исход на этом экране однажды разойдутся.
      */
+    const topicResultsOf = await loadTopicResults(
+      observations.rows,
+      new Map(selectedAttempts.map(attempt => [attempt.id, attempt])),
+      new Map([[testId, { data: answerData, facts }]]),
+    );
 
-    const topicStats = summariseTopics(
-      facts.flatMap(fact => {
+    const topicStats = summariseTopics({
+      facts: facts.flatMap(fact => {
         const question = questionMap.get(fact.questionId);
         if (!question) return [];
         return [{
           attemptId: fact.attemptId,
           topicId: question.topicId,
-          topicName: topicMap.get(question.topicId) || "Без темы",
           // Подтема — тег вопроса (PRD-11): ответ может попасть в несколько, и это правда
           // о данных, а не ошибка счёта.
           subtopics: question.tags ?? [],
           result: fact.result,
-          earnedPoints: fact.earnedPoints,
-          possiblePoints: fact.possiblePoints,
         }];
       }),
-      topicRules,
-    );
+      results: observations.rows
+        .map(topicResultsOf)
+        .filter((topics): topics is PassageTopics => topics !== null),
+      rules: topicRules,
+      topicNameOf: topicId => topicMap.get(topicId),
+    });
 
     // Знаменатель доли — попытки теста за окно, считая БРОШЕННЫЕ: счётчик выдач пополняется на
     // старте попытки (FR-02), потому что брошенная попытка показала задание так же, как

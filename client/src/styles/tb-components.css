@@ -3302,6 +3302,8 @@
    - Пузырёк выводится поверх страницы (`FloatingHint`, ниже): внутри таблицы его
      обрезала рамка, а скрытый он раздувал прокрутку. */
 .tb-term-hint__tail { white-space: nowrap; }
+/* Предупреждение у термина (PRD-66 FR-51): тот же размер, что у значка подсказки, тон — предупреждения. */
+.tb-term-hint__warning { display: inline-block; vertical-align: -0.15em; color: var(--ou-warning-on-soft); }
 .tb-term-hint__icon {
   display: inline-block;
   vertical-align: -0.15em;
@@ -3312,7 +3314,8 @@
 .ou-grid__th .tb-term-hint { display: inline; }
 /* The grid's `.ou-grid__th svg` rule sizes and dims the SORT glyph; the hint icon
    keeps the size given to the lucide component, in the header as on a tile. */
-.ou-grid__th .tb-term-hint__icon { width: 14px; height: 14px; opacity: 1; }
+.ou-grid__th .tb-term-hint__icon,
+.ou-grid__th .tb-term-hint__warning { width: 14px; height: 14px; opacity: 1; }
 .ou-grid__th > svg { flex-shrink: 0; }
 
 /* ─── PRD-66: подсказка поверх страницы (`FloatingHint`) ─────────────────────

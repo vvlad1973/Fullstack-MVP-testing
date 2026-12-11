@@ -21,6 +21,7 @@ const { storageMock } = vi.hoisted(() => ({
     selectObservations: vi.fn(),
     // PRD-56 FR-25: ответы прохождений из LMS — часть выборки страницы теста.
     selectAnswersForTest: vi.fn().mockResolvedValue([]),
+    selectDeliveredQuestionIds: vi.fn().mockResolvedValue(new Map()),
     getTestSections: vi.fn().mockResolvedValue([]),
     getTopics: vi.fn().mockResolvedValue([{ id: "t1", name: "Финансы" }]),
     getQuestionsByIds: vi.fn(),

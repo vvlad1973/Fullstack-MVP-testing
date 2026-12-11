@@ -5,22 +5,23 @@
  * признаков и оси банка вопросов (`question-quality`). Вынесено из маршрута, чтобы сервисы не
  * зависели от модуля маршрута; там остались разбор адреса и ответы ручек.
  */
+import { repeatedAttempts, type RepeatedAttempts } from "@shared/analytics/attempt-pick";
+
 import { config } from "../../config";
 import { storage } from "../../storage";
 import { loadTestScoringContext } from "../effective-scoring";
 import { loadDeliveryPool } from "../delivery-pool";
 import { outcomeFor } from "./answer-outcome";
+import { candidateOf } from "./attempt-selection";
 import type { ObservationFilter } from "./observations";
 import { computePsychometrics, type QuestionInfo } from "./psychometrics";
-import type { AttemptPick } from "@shared/analytics/attempt-pick";
-import { loadPickedMatrix } from "./attempt-selection";
-import type { loadResponseMatrix } from "./response-matrix";
+import { loadResponseMatrix } from "./response-matrix";
 
 /**
  * Кэш расчёта (FR-57).
  *
  * Ключ включает ВСЁ, что меняет числа: тест, версию его содержания, состав учитываемых партий
- * импорта, условия отбора и режим попыток. Партии в ключе не для полноты: снятие партии с
+ * импорта и условия отбора вместе с правилом попыток. Партии в ключе не для полноты: снятие партии с
  * учёта меняет выборку, не трогая ни теста, ни его содержания, — без них экран показывал бы
  * прежние числа после переключения и выглядел сломанным.
  *
@@ -146,10 +147,15 @@ export type TestRow = NonNullable<Awaited<ReturnType<typeof storage.getTest>>>;
 /** Результат ядра расчёта: метрики, наблюдения выборки, разделы и партии импорта теста. */
 export interface TestPsychometrics {
   psychometrics: ReturnType<typeof computePsychometrics>;
+  /**
+   * People whose several passages entered the calculation (PRD-66 FR-51, delta 2026-12-11), with
+   * the number of all its passages; `null` — nobody is counted twice.
+   */
+  repeated: (RepeatedAttempts & { total: number }) | null;
   observations: Awaited<ReturnType<typeof loadResponseMatrix>>["observations"];
   sections: Awaited<ReturnType<typeof storage.getTestSections>>;
   batches: Awaited<ReturnType<typeof storage.getLmsImportBatches>>;
-  /** Ответы выборки (с учётом «только первой попытки») — из них строится разбор вопроса. */
+  /** Ответы выборки — из них строится разбор вопроса. */
   responses: Awaited<ReturnType<typeof loadResponseMatrix>>["responses"];
   /** Вопросы теста, как их видит расчёт. */
   questionById: Map<string, QuestionInfo>;
@@ -161,21 +167,18 @@ export interface TestPsychometrics {
  * @param test тест
  * @param batches партии импорта теста: загрузка и откат меняют выборку, не трогая ни теста, ни
  *   его содержания
- * @param filter отбор наблюдений
- * @param attempts какая попытка участника берётся (FR-51)
+ * @param filter отбор наблюдений вместе с правилом попыток (FR-51)
  */
 export function coreKey(
   test: TestRow,
   batches: TestPsychometrics["batches"],
   filter: ObservationFilter,
-  attempts: AttemptPick,
 ): string {
   return JSON.stringify({
     testId: test.id,
     version: test.version ?? 1,
     batchIds: batches.map(b => b.id).sort().join(","),
     filter: { ...filter, from: filter.from?.toISOString(), to: filter.to?.toISOString() },
-    attempts,
   });
 }
 
@@ -189,19 +192,17 @@ export function coreKey(
  * годится всем читателям теста.
  *
  * @param test тест
- * @param filter отбор наблюдений; `testIds` — ровно `[test.id]`
- * @param attempts какая попытка участника берётся (FR-51)
+ * @param filter отбор наблюдений вместе с правилом попыток (FR-51); `testIds` — ровно `[test.id]`
  */
 export async function testPsychometrics(
   test: TestRow,
   filter: ObservationFilter,
-  attempts: AttemptPick,
 ): Promise<TestPsychometrics> {
   const batches = await storage.getLmsImportBatches(test.id);
-  return cached(coreKey(test, batches, filter, attempts), async () => {
+  return cached(coreKey(test, batches, filter), async () => {
     const { grade, questionById } = await buildGrader(test.id);
-    const { observations, responses } = await loadPickedMatrix(
-      filter, { all: true, ids: new Set<string>() }, grade, attempts,
+    const { observations, responses } = await loadResponseMatrix(
+      filter, { all: true, ids: new Set<string>() }, grade,
     );
     const sections = await storage.getTestSections(test.id);
     const psychometrics = computePsychometrics(responses, {
@@ -214,7 +215,14 @@ export async function testPsychometrics(
       // Определение пула — то же, что у профиля экспозиции и проверки публикации.
       poolQuestionIds: (await loadDeliveryPool(test.id)).questionIds,
     });
-    return { psychometrics, observations, sections, batches, responses, questionById };
+    // Only the passages the numbers stand on: an unfinished one without a graded answer shifts
+    // nothing, and the warning would name a figure the reader cannot find on the screen.
+    const counted = new Set(responses.filter(r => r.scoreRatio !== null).map(r => r.observationId));
+    const repeated = repeatedAttempts(observations.filter(o => counted.has(o.id)).map(candidateOf));
+    return {
+      repeated: repeated && { ...repeated, total: counted.size },
+      psychometrics, observations, sections, batches, responses, questionById,
+    };
   });
 }
 

@@ -16,7 +16,9 @@ import { hasPronouncedVerdict, nothingToGrade } from "@shared/scoring/pass-rule"
 import { ORG_FIELDS, normalizeOrgValue, orgValueKey, type OrgField } from "@shared/org-fields";
 
 import { storage } from "../../storage";
-import type { ObservationSort } from "../../storage/analytics-repository";
+import type { AttemptPick } from "@shared/analytics/attempt-pick";
+import type { ObservationQuery, ObservationSort } from "../../storage/analytics-repository";
+import { pickedIdsOf } from "./attempt-selection";
 import { attemptParticipant, attemptTestId } from "./attempt-row";
 import { loadTestAnswerFacts } from "./test-answer-facts";
 
@@ -372,6 +374,14 @@ export interface ObservationFilter {
    * считается — у него нет верного варианта.
    */
   wrongQuestionIds?: string[];
+  /**
+   * PRD-66 FR-51: which attempt of a participant is kept; absent means every attempt.
+   *
+   * The choice is made inside a test, after the conditions that name WHICH passages are looked
+   * at and before the conditions on the result (outcome, «ошиблись на вопросе») — see
+   * `attempt-selection`.
+   */
+  attempts?: AttemptPick;
   /** Период по дате НАЧАЛА прохождения. */
   from?: Date;
   to?: Date;
@@ -425,22 +435,29 @@ export async function loadObservations(
     ? await attemptsWrongOn(allowed ?? [], filter.wrongQuestionIds)
     : undefined;
 
-  const { web, lms, order, total } = await storage.selectObservations({
+  /** Conditions that name WHICH passages are looked at — the attempt is chosen among them. */
+  const pool: ObservationQuery = {
     testIds: allowed,
     groupIds: filter.groupIds,
     sources: filter.sources,
-    outcomes: filter.outcomes,
     formIds: filter.formIds,
     snapshotIds: filter.snapshotIds,
     ...(orgValues ? { orgValues } : {}),
-    ...(attemptIds ? { attemptIds } : {}),
     from: filter.from,
     to: filter.to,
+    impossible: !scope.all && (allowed?.length ?? 0) === 0,
+  };
+  const picked = await pickedIds(pool, filter.attempts ?? "all");
+  const named = intersect(attemptIds, picked);
+
+  const { web, lms, order, total } = await storage.selectObservations({
+    ...pool,
+    outcomes: filter.outcomes,
+    ...(named ? { attemptIds: named } : {}),
     limit: filter.limit,
     offset: filter.offset,
     sort: filter.sort,
     dir: filter.dir,
-    impossible: !scope.all && (allowed?.length ?? 0) === 0,
   });
 
   const rows = await normalise(web, lms);
@@ -449,6 +466,35 @@ export async function loadObservations(
     rows: order.map(k => byId.get(k.id)).filter((o): o is Observation => !!o),
     total,
   };
+}
+
+/**
+ * Passages the attempt rule keeps among those of the pool.
+ *
+ * Participants' profiles are not read: the choice needs the date, the percent and the key of the
+ * participant only, while the pool may be the whole registry.
+ *
+ * @param pool conditions without the result, the paging and the sorting
+ * @param attempts the rule
+ * @returns identifiers of both sources, or `undefined` when every attempt is kept
+ */
+async function pickedIds(pool: ObservationQuery, attempts: AttemptPick): Promise<string[] | undefined> {
+  if (attempts === "all") return undefined;
+  const { web, lms } = await storage.selectObservations(pool);
+  const kept = pickedIdsOf(await normalise(web, lms, { profiles: false }), attempts);
+  return kept ? [...kept] : undefined;
+}
+
+/**
+ * Two lists of names joined by «and»; an absent list is no condition at all.
+ *
+ * @param a first list
+ * @param b second list
+ */
+function intersect(a: string[] | undefined, b: string[] | undefined): string[] | undefined {
+  if (!a || !b) return a ?? b;
+  const kept = new Set(b);
+  return a.filter(id => kept.has(id));
 }
 
 /**
@@ -514,10 +560,18 @@ async function orgSpellingsOf(
   return out;
 }
 
-/** Привести выбранные строки к наблюдениям, дочитав справочники теста и участников. */
+/**
+ * Привести выбранные строки к наблюдениям, дочитав справочники теста и участников.
+ *
+ * @param web rows of web attempts
+ * @param lms rows of LMS passages
+ * @param options.profiles read the participants' profiles; without them the passages carry no
+ *   names and no profile org values — enough to choose an attempt
+ */
 async function normalise(
   web: Array<Parameters<typeof toObservation.web>[0] & { testId: string }>,
   lms: Array<Parameters<typeof toObservation.lms>[0]>,
+  { profiles = true }: { profiles?: boolean } = {},
 ): Promise<Observation[]> {
   if (web.length === 0 && lms.length === 0) return [];
 
@@ -538,7 +592,7 @@ async function normalise(
     ...web.map(r => r.userId),
     ...lms.map(r => r.userId).filter((id): id is string => !!id),
   ]);
-  const userRows = await Promise.all([...userIds].map(id => storage.getUser(id)));
+  const userRows = profiles ? await Promise.all([...userIds].map(id => storage.getUser(id))) : [];
   // Профиль несёт и оргполя: у веба они единственный источник, у LMS — запасной (OQ-04).
   const users = new Map<string, ObservationUser>(
     userRows.filter((u): u is NonNullable<typeof u> => !!u).map(u => [u.id, {

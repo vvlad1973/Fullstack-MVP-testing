@@ -29,6 +29,7 @@ import { questionInTopicHref } from "@/features/content/question-link";
 import { QuestionTypeIcon } from "@/features/tests/editor/sections/question-type-icon";
 import type { QuestionType } from "@shared/questions/question-type";
 import type { AttemptPick } from "@shared/analytics/attempt-pick";
+import { repeatedDescription, repeatedTitle, type RepeatedAttemptsView } from "./repeated-attempts";
 import { pluralize } from "@/lib/i18n";
 
 import { DeliveryExclusionDialog, type ExclusionTarget } from "./delivery-exclusion-dialog";
@@ -144,6 +145,8 @@ export interface ItemQualityView {
   };
   /** Какая попытка участника взята в расчёт (FR-51, дельта 2026-10-07). */
   attempts: AttemptPick;
+  /** People counted several times (FR-51, delta 2026-12-11); `null` or absent — there are none. */
+  repeated?: RepeatedAttemptsView | null;
   /**
    * FR-11: сколько взаимодействий импорта не нашли своего задания — видимая потеря выборки.
    * Может отсутствовать у ответов ручки до этого требования.
@@ -201,8 +204,8 @@ export interface ItemQualityPanelProps {
    */
   excluded?: Record<string, boolean>;
   /**
-   * PRD-66 FR-51: вернуть расчёт по первой попытке. Кнопка стоит в предупреждении «Посчитано по
-   * всем попыткам» — это и есть путь назад после снятия чипа в строке фильтра.
+   * PRD-66 FR-51 (delta 2026-12-11): keep only the first attempt. The button stands in the warning
+   * about the attempts and sets the condition of the COMMON filter, so every tab changes.
    */
   onRestoreFirstAttempt?: () => void;
   /**
@@ -402,22 +405,26 @@ function compareRows(
 }
 
 /**
- * Предупреждения над числами у смещённых правил попыток (FR-51).
+ * The warning over the numbers about the attempts of the calculation (FR-51, delta 2026-12-11).
  *
- * «Все» учитывает одного человека несколько раз; «лучшая» отобрана по результату самого теста
- * (дельта 2026-10-07). «Первая» — умолчание, «последняя» сужает выборку, но не по результату:
- * им предупреждение не нужно, условие называет чип в строке фильтра.
+ * The best attempt is chosen by the result of the test itself and always biases the statistics;
+ * «Все» does so only when somebody really passed the test more than once. The first and the last
+ * attempt need no warning: the chip of the filter names the condition.
+ *
+ * @param view the calculation
+ * @returns title and text, or `null` when there is nothing to warn about
  */
-const ATTEMPTS_WARNING: Record<"all" | "best", { title: string; description: string }> = {
-  all: {
-    title: "Посчитано по всем попыткам",
-    description: "Повторные попытки одного участника не независимы: он учтён несколько раз, коэффициенты смещаются, а пороги достоверности достигаются раньше, чем на самом деле. Для отбора вопросов считайте по первой попытке.",
-  },
-  best: {
-    title: "Посчитано по лучшей попытке",
-    description: "Лучшая попытка выбрана по результату самого теста, поэтому статистика смещена: вопросы выглядят легче, разброс баллов уже, различающая способность и надёжность искажены. Для отбора вопросов считайте по первой попытке.",
-  },
-};
+function attemptsWarning(view: ItemQualityView): { title: string; description: string } | null {
+  if (view.attempts === "best") {
+    return {
+      title: "Посчитано по лучшей попытке",
+      description: "Лучшая попытка выбрана по результату самого теста, поэтому статистика смещена: вопросы выглядят легче, разброс баллов уже, различающая способность и надёжность искажены. Для отбора вопросов считайте по первой попытке.",
+    };
+  }
+  return view.repeated
+    ? { title: repeatedTitle(view.repeated), description: repeatedDescription(view.repeated) }
+    : null;
+}
 
 /** Вкладка «Качество вопросов». */
 export function ItemQualityPanel({
@@ -654,6 +661,7 @@ export function ItemQualityPanel({
   // что тест измерительный, говорит подзаголовок страницы.
   if (view.measurementOnly) return null;
 
+  const warning = attemptsWarning(view);
   const grid = (
       <DataGrid
         className="tb-psy-grid"
@@ -677,19 +685,18 @@ export function ItemQualityPanel({
     <Stack gap={4}>
       {section !== "table" && (<>
       {/*
-        FR-51: по всем попыткам и по лучшей считать можно, но осознанно. Повторная попытка того же
-        человека — не второй участник, а лучшая отобрана по результату; предупреждение стоит
-        первым, над числами, которые оно касается.
+        FR-51: повторная попытка того же человека — не второй участник, а лучшая отобрана по
+        результату; предупреждение стоит первым, над числами, которых оно касается.
       */}
-      {view.attempts === "all" || view.attempts === "best" ? (
+      {warning ? (
         <Banner
           variant="subtle"
           tone="warning"
-          {...ATTEMPTS_WARNING[view.attempts]}
+          {...warning}
           actions={onRestoreFirstAttempt
             // Вне режима `stacked` действие баннера рисуется голым текстом и не читается как
             // кнопка; эскиз ставит сюда вторичную кнопку — её классы и передаются.
-            ? [{ label: "Вернуть: только первая попытка", onClick: onRestoreFirstAttempt, className: "ou-btn ou-btn--secondary ou-btn--s" }]
+            ? [{ label: "Оставить только первую попытку", onClick: onRestoreFirstAttempt, className: "ou-btn ou-btn--secondary ou-btn--s" }]
             : undefined}
         />
       ) : null}
@@ -837,9 +844,6 @@ export function ItemQualityPanel({
             {view.unmatched ? (
               <Tag tone="warning" size="s">не сопоставлено — {view.unmatched}</Tag>
             ) : null}
-            {/* «Только первая попытка» — умолчание, и оно уже стоит чипом в строке фильтра; тег
-                нужен только в обратном случае, как предупреждение (эскиз, дельта FR-51). */}
-            {view.attempts === "all" ? <Tag tone="warning" size="s">все попытки</Tag> : null}
           </Stack>
         </CardBody>
       </Card>

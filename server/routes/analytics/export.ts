@@ -22,6 +22,7 @@ import { requirePermission } from "../../middleware/auth";
 import { loadObservations, type Observation } from "../../services/analytics/observations";
 import { summariseObservations } from "../../services/analytics/test-summary";
 import { summariseAnswers, type AnswerFact } from "../../services/analytics/answers";
+import { loadTopicResults } from "../../services/analytics/topic-results";
 import { loadTestAnswerFacts, type TestAnswerFacts } from "../../services/analytics/test-answer-facts";
 import {
   analyticsScope,
@@ -42,6 +43,11 @@ import {
   type MeasureDefinitions,
 } from "./helpers";
 import { buildObservationFilter, conditionsFromBody } from "./observation-query";
+import {
+  ATTEMPT_PICK_CHIP_LABEL,
+  ATTEMPT_PICK_OPTION_LABEL,
+  DEFAULT_ATTEMPT_PICK,
+} from "@shared/analytics/attempt-pick";
 import { isMeasurementOnly } from "@shared/questions/question-type";
 import { loadScoringConfig } from "../../services/scoring-config";
 import {
@@ -51,12 +57,7 @@ import {
   type QuestionType,
 } from "@shared/scales/engine";
 import { plainPromptOf } from "@shared/questions/prompt-format";
-import type { Question } from "@shared/schema";
-import {
-  lmsAttemptTopics,
-  webAttemptTopics,
-  type AttemptTopicResult,
-} from "../../services/analytics/attempt-topics";
+import type { AttemptTopicResult } from "../../services/analytics/attempt-topics";
 
 /** Scale key -> label, for the per-answer contribution cell. */
 const scaleLabelsOf = (measures: MeasureCatalogue) =>
@@ -245,77 +246,6 @@ function jsonArray<T>(value: unknown): T[] {
   return [];
 }
 
-/**
- * Build the per-run topic results of a selection.
- *
- * A web attempt reads its stored `topicResults`; an LMS run (telemetry or import) is rebuilt from
- * its answers with the test's question prices and topic thresholds — the threshold of the
- * variant it was DELIVERED (PRD-24), and the delivered set of an import adding the possible points
- * of questions left unanswered. Unfinished and adaptive runs have no topic results here.
- *
- * @param observed the selected runs
- * @param webById raw web attempts of the selection
- * @param answersByTest answer facts and test references per test
- * @returns a lookup: run -> topic id -> result, or `null` when the run has none
- */
-async function buildTopicResolver(
-  observed: readonly Observation[],
-  webById: ReadonlyMap<string, WebAttemptRaw>,
-  answersByTest: ReadonlyMap<string, { data: TestAnswerFacts; facts: AnswerFact[] }>,
-): Promise<(o: Observation) => Map<string, AttemptTopicResult> | null> {
-  const judged = (o: Observation) => o.outcome !== "incomplete" && !o.adaptive && !!o.testId;
-  const lmsRuns = observed.filter(o => judged(o) && o.source !== "web");
-
-  const factsByAttempt = new Map<string, AnswerFact[]>();
-  for (const { facts } of answersByTest.values()) {
-    for (const fact of facts) {
-      const list = factsByAttempt.get(fact.attemptId) ?? [];
-      list.push(fact);
-      factsByAttempt.set(fact.attemptId, list);
-    }
-  }
-
-  // Delivered sets exist for imports only. A question delivered but never answered is not among
-  // the answer references yet — the missing ones are read in one query.
-  const delivered = lmsRuns.length
-    ? await storage.selectDeliveredQuestionIds(lmsRuns.map(o => o.id))
-    : new Map<string, string[]>();
-  const known = (id: string) => [...answersByTest.values()].some(({ data }) => data.questionById.has(id));
-  const missing = [...new Set([...delivered.values()].flat())].filter(id => !known(id));
-  const extra = new Map<string, Question>(
-    missing.length ? (await storage.getQuestionsByIds(missing)).map(q => [q.id, q] as const) : [],
-  );
-
-  const cache = new Map<string, Map<string, AttemptTopicResult> | null>();
-  return (o: Observation) => {
-    const cached = cache.get(o.id);
-    if (cached !== undefined) return cached;
-    let result: Map<string, AttemptTopicResult> | null = null;
-    if (judged(o)) {
-      if (o.source === "web") {
-        result = webAttemptTopics(webById.get(o.id)?.resultJson ?? null);
-      } else {
-        const data = answersByTest.get(o.testId!)?.data;
-        if (data) {
-          const questionOf = (id: string) => data.questionById.get(id) ?? extra.get(id);
-          result = lmsAttemptTopics({
-            facts: factsByAttempt.get(o.id) ?? [],
-            delivered: delivered.get(o.id) ?? null,
-            topicOf: id => questionOf(id)?.topicId ?? null,
-            priceOf: id => {
-              const question = questionOf(id);
-              return question ? data.pointsOf(question) : null;
-            },
-            ruleOf: topicId => data.topicRuleOf(topicId, o.forms?.[topicId] ?? null),
-          });
-        }
-      }
-    }
-    cache.set(o.id, result);
-    return result;
-  };
-}
-
 // POST /api/export/excel - книга по выборке реестра
 //
 // PRD-56 FR-04: книга выгружает ТО, ЧТО ОТФИЛЬТРОВАНО. Окно выгрузки называет число прохождений
@@ -330,7 +260,11 @@ router.post("/export/excel", requirePermission("analytics.export"), async (req: 
     const userIds = Array.isArray(body.userIds)
       ? body.userIds.filter((id): id is string => typeof id === "string" && id !== "")
       : [];
-    const bestAttemptOnly = !!body.bestAttemptOnly;
+    const filter = buildObservationFilter(conditions);
+    const attempts = filter.attempts ?? DEFAULT_ATTEMPT_PICK;
+    // The rule of the filter is stronger: the checkbox exists only while every attempt is kept
+    // (owner's decision 2026-12-11), and a second choice over a chosen attempt would mean nothing.
+    const bestAttemptOnly = attempts === "all" && !!body.bestAttemptOnly;
     const bestAttemptCriteria: BestAttemptCriteria =
       body.bestAttemptCriteria === "level_sum" || body.bestAttemptCriteria === "level_count"
         ? body.bestAttemptCriteria
@@ -356,7 +290,7 @@ router.post("/export/excel", requirePermission("analytics.export"), async (req: 
       (testId ? testById.get(testId)?.title : undefined) ?? "Удалённый тест";
 
     // Отбор — слово в слово как у реестра: те же условия, та же область видимости, без порции.
-    let observed = (await loadObservations(buildObservationFilter(conditions), scope)).rows;
+    let observed = (await loadObservations(filter, scope)).rows;
     if (userIds.length > 0) {
       const wanted = new Set(userIds);
       observed = observed.filter(o =>
@@ -440,7 +374,7 @@ router.post("/export/excel", requirePermission("analytics.export"), async (req: 
     }
 
     const topicResultsOf = topicsWanted
-      ? await buildTopicResolver(observed, webById, answersByTest)
+      ? await loadTopicResults(observed, webById, answersByTest)
       : () => null;
 
     const wb = new ExcelJS.Workbook();
@@ -457,7 +391,9 @@ router.post("/export/excel", requirePermission("analytics.export"), async (req: 
         ["Завершённых", total.completedAttempts],
         ["Участников", total.uniqueParticipants],
         ["Источники", `${SOURCE_TITLE.web}: ${bySource("web")}; ${SOURCE_TITLE.telemetry}: ${bySource("telemetry")}; ${SOURCE_TITLE.import}: ${bySource("import")}`],
-        ["Только лучшая попытка участника", bestAttemptOnly ? "Да" : "Нет"],
+        ["Попытки", attempts !== "all"
+          ? ATTEMPT_PICK_CHIP_LABEL[attempts]
+          : bestAttemptOnly ? ATTEMPT_PICK_CHIP_LABEL.best : ATTEMPT_PICK_OPTION_LABEL.all],
         ["Период", `${conditions.from || "—"} .. ${conditions.to || "—"}`],
         // PRD-29 §6.7: average and pass rate only over the runs those numbers apply to. A
         // questionnaire prints the dash, not «0.0%» beside «100.0%».
@@ -570,7 +506,7 @@ router.post("/export/excel", requirePermission("analytics.export"), async (req: 
             titleOf(o.testId),
             o.id,
             o.participant,
-            data.topicNameById.get(topicId) ?? "—",
+            data.topicNameById.get(topicId) ?? result.topicName ?? "—",
             round1(result.earned),
             round1(result.possible),
             round1(result.percent),

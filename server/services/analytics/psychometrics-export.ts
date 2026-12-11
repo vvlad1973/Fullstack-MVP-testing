@@ -59,7 +59,7 @@ export function sampleHeader(ctx: ExportContext, sample: TestPsychometrics["samp
     [`Тест: ${ctx.testTitle}`],
     [`Условия отбора: ${ctx.conditions || "без условий"}`],
     [`Попытки: ${ATTEMPTS_HEADER[ctx.attempts]}`],
-    [`Выборка: респондентов ${sample.respondents}, наблюдений ${sample.responses}`],
+    [`Выборка: прохождений ${sample.respondents}, ответов ${sample.responses}`],
     [`Источники: ${bySource || "нет наблюдений"}`],
     [`Редакция неизвестна: ${(sample.unknownVersionShare * 100).toFixed(1)} % наблюдений`],
     [`Выгружено: ${stamp(ctx.generatedAt)}`],
@@ -133,7 +133,7 @@ export function testSheet(ctx: ExportContext, psychometrics: TestPsychometrics):
     // выгрузки, а не как «посчитать было не на чем».
     const reason: Record<string, string> = {
       "too-few-items": "в наборе меньше двух вопросов",
-      "too-few-respondents": "меньше двух респондентов с полным набором вопросов",
+      "too-few-respondents": "меньше двух прохождений с полным набором вопросов",
       "no-variance": "все участники набрали поровну — сравнивать разбросы не с чем",
       "random-delivery": "неприменимо к случайной выдаче: у участников разные наборы, и пар вопросов с достаточным пересечением слишком мало (FR-20)",
     };
@@ -148,7 +148,7 @@ export function testSheet(ctx: ExportContext, psychometrics: TestPsychometrics):
     rows.push(["Надёжность (оценка по связям вопросов)", num(reliability.alpha),
       `средняя корреляция по ${reliability.pairs ?? 0} парам вопросов, пересчитанная по Спирмену-Брауну на вариант из ${reliability.items} вопросов`]);
     rows.push(["Вопросов в варианте", reliability.items, ""]);
-    rows.push(["Респондентов в расчёте", reliability.respondents, "все участники выборки: каждая пара — по тем, кому досталось и то и другое"]);
+    rows.push(["Прохождений в расчёте", reliability.respondents, "все прохождения выборки: каждая пара — по тем, кому досталось и то и другое"]);
   } else {
     rows.push([
       reliability.method === "core" ? "Надёжность (альфа по общему ядру)" : "Надёжность (альфа)",
@@ -157,7 +157,7 @@ export function testSheet(ctx: ExportContext, psychometrics: TestPsychometrics):
     ]);
     rows.push(["Вопросов в расчёте", reliability.items, ""]);
     rows.push([
-      "Респондентов в расчёте",
+      "Прохождений в расчёте",
       reliability.respondents,
       "только полные наборы: разброс суммы и разбросы пунктов считаются на одной выборке",
     ]);
@@ -205,6 +205,9 @@ export function testSheet(ctx: ExportContext, psychometrics: TestPsychometrics):
  * второе — ноль. Свести их к пустой ячейке значило бы воспроизвести ровно тот дефект разбора,
  * который трек и чинил: задание, которого человек не видел, считалось бы проваленным.
  *
+ * A row is a PASSAGE: with every attempt in the selection a person has several rows under the same
+ * key, oldest first. Keyed by the person, a later attempt would overwrite the earlier answers.
+ *
  * Строка подписана псевдонимным ключом респондента, а не ФИО, независимо от настройки
  * обезличивания импорта (FR-54c): выгрузка уходит из системы, и имя в ней — это персональные
  * данные, уехавшие вместе с файлом.
@@ -222,21 +225,25 @@ export function matrixSheet(
   rows.push([]);
 
   const questionIds = [...new Set(responses.map(r => r.questionId))].sort();
-  const byRespondent = new Map<string, Map<string, ResponseFact>>();
+  const passages = new Map<string, { label: string; at: number; answers: Map<string, ResponseFact> }>();
   for (const response of responses) {
-    if (!response.respondentId) continue;
-    let row = byRespondent.get(response.respondentId);
+    let row = passages.get(response.observationId);
     if (!row) {
-      row = new Map<string, ResponseFact>();
-      byRespondent.set(response.respondentId, row);
+      row = {
+        label: response.respondentId ?? "Не опознан",
+        at: response.occurredAt.getTime(),
+        answers: new Map<string, ResponseFact>(),
+      };
+      passages.set(response.observationId, row);
     }
-    row.set(response.questionId, response);
+    row.answers.set(response.questionId, response);
   }
 
   rows.push(["Респондент", ...questionIds]);
-  for (const [respondentId, answers] of [...byRespondent].sort(([a], [b]) => a.localeCompare(b))) {
+  const ordered = [...passages.values()].sort((a, b) => a.label.localeCompare(b.label) || a.at - b.at);
+  for (const { label, answers } of ordered) {
     rows.push([
-      respondentId,
+      label,
       ...questionIds.map(questionId => {
         const fact = answers.get(questionId);
         if (!fact) return MATRIX_NOT_DELIVERED;

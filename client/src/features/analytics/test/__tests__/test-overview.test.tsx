@@ -109,6 +109,14 @@ describe("TopicBreakdown", () => {
     // Ноль здесь означал бы «никто не справился», а справляться было не с чем.
     expect(within(row).getAllByText("—").length).toBeGreaterThanOrEqual(2);
   });
+
+  it("тема без единого результата печатает прочерк, а не ноль прохождений", () => {
+    // Адаптивный тест: доля верных посчитана по ответам, а результата темы не бывает.
+    render(<TopicBreakdown topics={[{ ...TOPICS[0], subtopics: [], passedShare: null, inSample: 0 }]} />);
+
+    const cells = within(screen.getByText("Право и комплаенс").closest("tr")!).getAllByRole("cell");
+    expect(cells.at(-1)!.textContent).toBe("—");
+  });
 });
 
 describe("PassTrend", () => {

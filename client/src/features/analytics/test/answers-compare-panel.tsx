@@ -32,6 +32,8 @@ export interface AnswersCompareBodyProps {
   onSlotsChange: (slots: Array<string | null>) => void;
   /** Что стоит между слотами и таблицами — переключатель видов вкладки. */
   between?: ReactNode;
+  /** Measurement test: the conditions panel disables the best attempt. */
+  measurement?: boolean;
 }
 
 /** Ответ `GET /api/analytics/tests/:testId/answer-slices`. */
@@ -48,7 +50,7 @@ interface AnswerSlicesResponse {
  * @returns слоты, переключатель и таблицы сравнения
  */
 export function AnswersCompareBody({
-  testId, from, to, adhoc = null, adhocName = null, slots, onSlotsChange, between,
+  testId, from, to, adhoc = null, adhocName = null, slots, onSlotsChange, between, measurement,
 }: AnswersCompareBodyProps) {
   const [data, setData] = useState<AnswerSlicesResponse | null>(null);
   const [failed, setFailed] = useState(false);
@@ -119,6 +121,7 @@ export function AnswersCompareBody({
         conditionsOf={conditionsOf}
         countLabel={slice => passagesLabel(slice.respondents)}
         onConditionsSaved={() => setReloads(value => value + 1)}
+        measurement={measurement}
         minSlots={2}
       />
       {between}

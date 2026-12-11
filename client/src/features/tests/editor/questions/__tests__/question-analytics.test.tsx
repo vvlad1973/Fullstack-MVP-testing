@@ -135,7 +135,7 @@ function renderSection() {
   client.setQueryData(["/api/questions"], QUESTIONS);
   client.setQueryData(testContextQuestionsKey("test-1"), { questions: [], readOnlyTopicIds: [] });
   client.setQueryData(["tests", "test-1", "review-comments"], []);
-  client.setQueryData(["/api/analytics/psychometrics/test-1"], {
+  client.setQueryData(["/api/analytics/psychometrics/test-1?attempts=first"], {
     items: [
       item({
         itemRest: -0.18,
@@ -195,7 +195,7 @@ describe("<TestQuestionsSection /> with analytics", () => {
     renderSection();
     fireEvent.click(screen.getByTestId("test-questions-analytics-q1"));
     expect(open).toHaveBeenCalledWith(
-      "/author/analytics/tests/test-1/questions/q1",
+      "/author/analytics/tests/test-1/questions/q1?attempts=first",
       "_blank",
       "noopener",
     );

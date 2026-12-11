@@ -72,6 +72,17 @@ describe("QuestionsTab", () => {
     expect(screen.getByText("Сильные ошибаются чаще")).toBeTruthy();
   });
 
+  it("значок у «Дискриминативности» в «Основном» — только при повторных попытках", () => {
+    const repeated = { participants: 64, passages: 142, total: 486 };
+    const hint = "64 участника прошли тест больше одного раза: 142 прохождения из 486. Повторные прохождения одного человека смещают коэффициент.";
+    const { unmount } = renderTab(<QuestionsTab {...base} quality={{ ...QUALITY, repeated } as never} />);
+    expect(within(screen.getByRole("columnheader", { name: /Дискрими/ })).getByText(hint)).toBeInTheDocument();
+    unmount();
+
+    renderTab(<QuestionsTab {...base} quality={{ ...QUALITY, repeated: null } as never} />);
+    expect(screen.queryByText(/больше одного раза/)).toBeNull();
+  });
+
   it("«Показы и пропуски» — пропуски, экспозиция, другие тесты", () => {
     renderTab(<QuestionsTab {...base} initialSet="delivery" />);
     expect(screen.getByText(termOrText("Экспозиция"))).toBeTruthy();

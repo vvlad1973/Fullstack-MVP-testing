@@ -1,7 +1,7 @@
 /**
  * @module server/services/analytics/attempt-selection
- * @description PRD-66 FR-51, FR-54b: the order in which the page conditions and the attempt rule
- * are applied.
+ * @description PRD-66 FR-51, FR-54b: the order in which the filter conditions and the attempt
+ * rule are applied.
  *
  * Owner's decision of 2026-12-11 (Р3): first the conditions that name WHICH passages are looked
  * at (period, source, group, organisation, version, variant), then the choice of one attempt per
@@ -11,64 +11,50 @@
  * The order is not a detail. Applied before the choice, «Не сдал» together with «первая попытка»
  * would pick the first attempt among the FAILED ones and show the second attempt of a person who
  * had passed at once.
+ *
+ * `loadObservations` follows this order for every screen and file; the pieces live here so that a
+ * reader who has to split the passages BEFORE the choice (a breakdown by an axis) keeps the same
+ * order instead of inventing one. The module is pure.
  */
-import type { AttemptPick } from "@shared/analytics/attempt-pick";
+import { pickAttemptIds, type AttemptCandidate, type AttemptPick } from "@shared/analytics/attempt-pick";
 
-import { loadObservations, type ObservationFilter, type ObservationScope } from "./observations";
-import { pickMatrixResponses } from "./psychometrics";
-import { loadResponseMatrix, type ResponseMatrix } from "./response-matrix";
+import type { Observation, ObservationFilter } from "./observations";
 
 /**
- * The filter without the conditions on the result — the passages an attempt is chosen from.
+ * A passage as the attempt rule sees it.
  *
- * @param filter conditions of the page
- * @returns the same filter without the outcome and «ошиблись на вопросе»
+ * @param observation passage of any source
  */
-export function withoutResultConditions(filter: ObservationFilter): ObservationFilter {
-  const { outcomes: _outcomes, wrongQuestionIds: _wrongQuestionIds, ...rest } = filter;
-  return rest;
-}
-
-/**
- * Do the conditions on the result have to wait for the choice of the attempt?
- *
- * With every attempt kept the order changes nothing, and one query is enough.
- *
- * @param filter conditions of the page
- * @param attempts which attempt of a participant is kept
- */
-export function resultConditionsWait(filter: ObservationFilter, attempts: AttemptPick): boolean {
-  return attempts !== "all" && !!(filter.outcomes?.length || filter.wrongQuestionIds?.length);
-}
-
-/**
- * The response matrix of the selection with the attempt already chosen.
- *
- * @param filter conditions of the page
- * @param scope tests the reader may see
- * @param grade grading of a web answer
- * @param attempts which attempt of a participant is kept
- * @returns passages that satisfy every condition of the page, and the answers of those the
- *   attempt rule kept
- */
-export async function loadPickedMatrix(
-  filter: ObservationFilter,
-  scope: ObservationScope,
-  grade: Parameters<typeof loadResponseMatrix>[2],
-  attempts: AttemptPick,
-): Promise<ResponseMatrix> {
-  if (!resultConditionsWait(filter, attempts)) {
-    const matrix = await loadResponseMatrix(filter, scope, grade);
-    return { observations: matrix.observations, responses: pickMatrixResponses(matrix, attempts) };
-  }
-
-  const [pool, { rows }] = await Promise.all([
-    loadResponseMatrix(withoutResultConditions(filter), scope, grade),
-    loadObservations({ ...filter, limit: undefined, offset: undefined }, scope),
-  ]);
-  const matching = new Set(rows.map(row => row.id));
+export function candidateOf(observation: Observation): AttemptCandidate {
   return {
-    observations: pool.observations.filter(observation => matching.has(observation.id)),
-    responses: pickMatrixResponses(pool, attempts).filter(response => matching.has(response.observationId)),
+    id: observation.id,
+    testId: observation.testId,
+    participantId: observation.participantId,
+    at: observation.startedAt.getTime(),
+    percent: observation.percent,
+    reportedAttempt: observation.reportedAttempt ?? null,
   };
+}
+
+/**
+ * Passages the rule keeps, by identifiers.
+ *
+ * @param observations passages the attempt is chosen from — every one, unfinished and without
+ *   answers included
+ * @param attempts the rule
+ * @returns the kept identifiers, or `null` when every attempt is kept
+ */
+export function pickedIdsOf(observations: readonly Observation[], attempts: AttemptPick): Set<string> | null {
+  return pickAttemptIds(observations.map(candidateOf), attempts);
+}
+
+/**
+ * The filter that names the passages an attempt is chosen from: without the rule itself and
+ * without the conditions on the result.
+ *
+ * @param filter conditions of the page
+ */
+export function poolFilterOf(filter: ObservationFilter): ObservationFilter {
+  const { attempts: _attempts, outcomes: _outcomes, wrongQuestionIds: _wrongQuestionIds, ...rest } = filter;
+  return rest;
 }

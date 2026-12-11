@@ -12,8 +12,6 @@ import {
   computeItemBreakdown,
   computePsychometrics,
   defaultVersionOf,
-  pickAttemptResponses,
-  pickMatrixResponses,
   type QuestionInfo,
 } from "../psychometrics";
 import type { ResponseFact } from "../response-matrix";
@@ -370,11 +368,23 @@ describe("computePsychometrics", () => {
     expect(q1.difficulty).toBe(0.75);
   });
 
-  it("наблюдение без опознанного респондента в расчёт не идёт", () => {
-    // Без ключа человека нельзя ни построить способность, ни отличить его вторую попытку от
-    // чужой первой.
-    const anonymous = [...RESPONSES, fact({ respondentId: null as never, questionId: "q1" })];
-    expect(computePsychometrics(anonymous, CTX).sample.respondents).toBe(4);
+  it("a passage is the unit: repeated attempts of one person do not overwrite each other", () => {
+    // The same four rows of answers, only now they are four attempts of ONE person. With «every
+    // attempt» the passages are pooled, and every number must stay what it was for four people.
+    const oneperson = RESPONSES.map(response => ({ ...response, respondentId: "A" }));
+
+    expect(computePsychometrics(oneperson, CTX)).toEqual(computePsychometrics(RESPONSES, CTX));
+  });
+
+  it("a passage of an unidentified participant is counted (FR-51b: it is in the selection of «all»)", () => {
+    const anonymous = [
+      ...RESPONSES,
+      fact({ respondentId: null as never, observationId: "anon", questionId: "q1", scoreRatio: 0 }),
+    ];
+    const result = computePsychometrics(anonymous, CTX);
+
+    expect(result.sample.respondents).toBe(5);
+    expect(result.items.find(i => i.questionId === "q1")!.difficulty).toBe(0.6);
   });
 
   it("на пустой выборке возвращает пустоту, а не нули и NaN", () => {
@@ -383,74 +393,6 @@ describe("computePsychometrics", () => {
     expect(empty.reliability).toBe("too-few-items");
     expect(empty.sem).toBeNull();
     expect(empty.sample.unknownVersionShare).toBe(0);
-  });
-});
-
-describe("pickAttemptResponses — «первая»", () => {
-  it("оставляет ПЕРВУЮ попытку каждого респондента", () => {
-    // Повторная попытка не независима: человек помнит задания, и она говорит о памяти не
-    // меньше, чем о способности.
-    const responses: ResponseFact[] = [
-      fact({ respondentId: "A", questionId: "q1", observationId: "first", occurredAt: new Date("2026-09-01T10:00:00Z") }),
-      fact({ respondentId: "A", questionId: "q1", observationId: "second", occurredAt: new Date("2026-09-05T10:00:00Z") }),
-      fact({ respondentId: "B", questionId: "q1", observationId: "b-only", occurredAt: new Date("2026-09-03T10:00:00Z") }),
-    ];
-
-    const kept = pickAttemptResponses(responses, "first", new Map());
-
-    expect(kept.map(r => r.observationId)).toEqual(["first", "b-only"]);
-  });
-
-  it("ранняя строка выгрузки с номером попытки больше 1 — первой у участника нет (PRD-54, решение 13)", () => {
-    // Из регистрации в LMS ушла третья попытка: первые две в отчёт не попали, и подставлять
-    // повторную на место первой нельзя. У B номер 1 — он остаётся.
-    const responses: ResponseFact[] = [
-      fact({ respondentId: "A", questionId: "q1", observationId: "a-third", source: "import", reportedAttempt: 3, occurredAt: new Date("2026-09-01T10:00:00Z") }),
-      fact({ respondentId: "A", questionId: "q1", observationId: "a-later", occurredAt: new Date("2026-09-05T10:00:00Z") }),
-      fact({ respondentId: "B", questionId: "q1", observationId: "b-first", source: "import", reportedAttempt: 1 }),
-    ];
-
-    expect(pickAttemptResponses(responses, "first", new Map()).map(r => r.observationId)).toEqual(["b-first"]);
-  });
-
-  it("наблюдения без респондента отбрасывает — их попытки не сосчитать", () => {
-    expect(pickAttemptResponses([fact({ respondentId: null as never, questionId: "q1" })], "first", new Map())).toEqual([]);
-  });
-});
-
-describe("pickMatrixResponses", () => {
-  // Три попытки A и одна B; у второй попытки A лучший результат, у третьей — самая поздняя.
-  const responses: ResponseFact[] = [
-    fact({ respondentId: "A", questionId: "q1", observationId: "a1", occurredAt: new Date("2026-09-01T10:00:00Z") }),
-    fact({ respondentId: "A", questionId: "q2", observationId: "a1", occurredAt: new Date("2026-09-01T10:00:00Z") }),
-    fact({ respondentId: "A", questionId: "q1", observationId: "a2", occurredAt: new Date("2026-09-02T10:00:00Z") }),
-    fact({ respondentId: "A", questionId: "q1", observationId: "a3", occurredAt: new Date("2026-09-03T10:00:00Z") }),
-    fact({ respondentId: "B", questionId: "q1", observationId: "b1", occurredAt: new Date("2026-09-02T10:00:00Z") }),
-  ];
-  const observations = [
-    { id: "a1", percent: 40 },
-    { id: "a2", percent: 90 },
-    { id: "a3", percent: 60 },
-    { id: "b1", percent: 75 },
-  ];
-  const kept = (pick: "all" | "first" | "best" | "last") =>
-    [...new Set(pickMatrixResponses({ observations, responses }, pick).map(r => r.observationId))];
-
-  it("«все» оставляет каждую попытку", () => {
-    expect(kept("all")).toEqual(["a1", "a2", "a3", "b1"]);
-  });
-
-  it("«первая» сохраняет все ответы выбранной попытки", () => {
-    expect(kept("first")).toEqual(["a1", "b1"]);
-    expect(pickMatrixResponses({ observations, responses }, "first")).toHaveLength(3);
-  });
-
-  it("«лучшая» берёт попытку с наибольшим процентом результата", () => {
-    expect(kept("best")).toEqual(["a2", "b1"]);
-  });
-
-  it("«последняя» берёт самую позднюю попытку", () => {
-    expect(kept("last")).toEqual(["a3", "b1"]);
   });
 });
 

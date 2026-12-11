@@ -229,9 +229,16 @@ export class AnalyticsRepository {
       select 1 from ${userGroups} where ${userGroups.userId} = ${userIdColumn}
     )`;
 
-    /** Поимённый отбор: пустой список — ни одной строки, а не снятое условие. */
+    /**
+     * Поимённый отбор: пустой список — ни одной строки, а не снятое условие.
+     *
+     * The list travels as ONE parameter: the attempt rule names a passage per participant, and a
+     * registry of tens of thousands of them would exceed the limit of 65535 query parameters.
+     */
     const inAttemptIds = (column: typeof attempts.id | typeof scormAttempts.id) =>
-      (attemptIds!.length ? inArray(column, attemptIds!) : NOTHING);
+      (attemptIds!.length
+        ? sql`${column} in (select jsonb_array_elements_text(${JSON.stringify(attemptIds)}::jsonb))`
+        : NOTHING);
 
     /**
      * Прохождение выдано одним из отобранных вариантов.

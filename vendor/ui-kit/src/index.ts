@@ -4,6 +4,7 @@ import {
 } from './components/AppShell';
 import { Avatar } from './components/Avatar';
 import { Banner } from './components/Banner';
+import { BoxPlot, BoxPlotAxis, BoxPlotLegend } from './components/BoxPlot';
 import { BarChart, Chart, ChartLegendList, LineChart, ProgressRing, DonutChart } from './components/Charts';
 import { Box, Cluster, Grid, Stack } from './components/Layout';
 import { Breadcrumbs } from './components/Breadcrumbs';
@@ -103,7 +104,7 @@ export {
   SkeletonStack, Slider, Spinner, SpinnerDots, SpinnerOverlay, Stepper, Switch, Table,
   TableChip, Tab, TabList, TabPanel, Tabs, RichTextEditor, Tag, TagInput, Heading, Textarea,
   TimePicker, Timer, useCountdown, Toast, ToastProvider, useToast, Tooltip, TransferList, Tree,
-  WizardSteps,
+  WizardSteps, BoxPlot, BoxPlotAxis, BoxPlotLegend,
 };
 
 export type {
@@ -124,6 +125,9 @@ export type {
 export type {
   CardProps, CardSize, CardVariant, CardMediaProps, CardHeaderProps, CardKpiProps,
 } from './components/Card';
+export type {
+  BoxPlotProps, BoxPlotSeries, BoxPlotSpread, BoxPlotAxisProps, BoxPlotLegendProps,
+} from './components/BoxPlot';
 export type {
   ChartProps, ChartLegendItem, ChartSwatchTone,
   LineChartProps, LineSeries,

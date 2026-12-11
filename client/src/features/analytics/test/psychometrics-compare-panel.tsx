@@ -18,7 +18,6 @@
  * темами» (управляемые снаружи): переключение метрик не сбрасывает выбор — в том числе
  * временный отбор кнопки «Сравнить со срезом», который ручка считает как срез `adhoc`.
  */
-import { DEFAULT_ATTEMPT_PICK, type AttemptPick } from "@shared/analytics/attempt-pick";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 
 import { Stack, Text } from "@skillum/ui-kit";
@@ -34,8 +33,6 @@ export interface PsychometricsCompareBodyProps {
   from?: string;
   /** Конец периода рамки (`ГГГГ-ММ-ДД`), включительно; пусто — без ограничения. */
   to?: string;
-  /** Режим попыток: он меняет числа сильнее любого фильтра и едет в запрос как есть. */
-  attempts?: AttemptPick;
   /**
    * Отбор, присланный кнопкой «Сравнить со срезом», — временный срез `adhoc`. Без него
    * переключение на эту метрику оставляло первый слот пустым.
@@ -48,17 +45,19 @@ export interface PsychometricsCompareBodyProps {
   onSlotsChange: (slots: Array<string | null>) => void;
   /** Что стоит между слотами и таблицами — переключатель метрик вкладки. */
   between?: ReactNode;
+  /** Measurement test: the conditions panel disables the best attempt. */
+  measurement?: boolean;
 }
 
 /**
  * Слоты и таблицы сравнения по качеству вопросов.
  *
- * @param props - тест, период рамки, режим попыток, временный отбор, выбранные срезы и то, что
+ * @param props - тест, период рамки, временный отбор, выбранные срезы и то, что
  *   встаёт между слотами и таблицами
  * @returns слоты, переключатель метрик вкладки и таблицы сравнения
  */
 export function PsychometricsCompareBody({
-  testId, from, to, attempts = DEFAULT_ATTEMPT_PICK, adhoc = null, adhocName = null, slots, onSlotsChange, between,
+  testId, from, to, adhoc = null, adhocName = null, slots, onSlotsChange, between, measurement,
 }: PsychometricsCompareBodyProps) {
   const [available, setAvailable] = useState<PsychometricsSlice[]>([]);
   const [failed, setFailed] = useState(false);
@@ -70,7 +69,6 @@ export function PsychometricsCompareBody({
   useEffect(() => {
     let alive = true;
     const query = new URLSearchParams({ withWhole: "1" });
-    if (attempts !== DEFAULT_ATTEMPT_PICK) query.set("attempts", attempts);
     // Период рамки — тот же, что у «Результата и тем»: иначе две метрики одного сравнения
     // считались бы по разным прохождениям.
     if (from) query.set("from", from);
@@ -96,7 +94,7 @@ export function PsychometricsCompareBody({
     })();
 
     return () => { alive = false; };
-  }, [testId, from, to, attempts, adhoc, adhocName, reloads]);
+  }, [testId, from, to, adhoc, adhocName, reloads]);
 
   const selected = useMemo(
     () => slots
@@ -125,6 +123,7 @@ export function PsychometricsCompareBody({
         conditionsOf={conditionsOf}
         countLabel={slice => passagesLabel(slice.respondents)}
         onConditionsSaved={() => setReloads(value => value + 1)}
+        measurement={measurement}
         minSlots={2}
       />
       {between}

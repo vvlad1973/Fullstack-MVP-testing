@@ -60,6 +60,8 @@ export interface TestAnswerFacts {
    * `null` — порога нет либо темы нет среди разделов теста.
    */
   topicRuleOf: (topicId: string, formId?: string | null) => ResolvedRule | null;
+  /** PRD-50 FR-53: проваленная подтема роняет тему — настройка «учитывать подтемы» этого теста. */
+  subtopicGate: boolean;
   /** Темы разделов теста в порядке автора, без повторов — порядок колонок книги. */
   sectionTopicIds: string[];
   /** Эффективная трудность задания: та же цепочка, что и у стоимости (PRD-15 блок D). */
@@ -137,6 +139,7 @@ export async function loadTestAnswerFacts(
     topicRuleOf: (topicId, formId) => ruleJsonByTopic.has(topicId)
       ? resolveTopicRule(ruleJsonByTopic.get(topicId), overallRule, { formId: formId ?? null })
       : null,
+    subtopicGate: test?.breakdownGateEnabled === true,
     sectionTopicIds: [...new Set(sections.map(section => section.topicId))],
     difficultyOf: question => scoring.difficultyOf(question),
     pointsOf: question => (isMeasurementOnly(question) ? null : scoring.resolve(question).points),

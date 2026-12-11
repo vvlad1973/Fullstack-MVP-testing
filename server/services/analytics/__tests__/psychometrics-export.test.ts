@@ -73,7 +73,7 @@ describe("sampleHeader", () => {
     expect(lines.some(l => l.includes("Сертификация"))).toBe(true);
     expect(lines.some(l => l.includes("группа: Розница"))).toBe(true);
     expect(lines.some(l => l.includes("только первая"))).toBe(true);
-    expect(lines.some(l => l.includes("респондентов 4"))).toBe(true);
+    expect(lines.some(l => l.includes("прохождений 4"))).toBe(true);
   });
 
   it("называет долю наблюдений с неизвестной редакцией", () => {
@@ -133,7 +133,7 @@ describe("testSheet", () => {
     const names = rows.map(row => String(row[0] ?? ""));
 
     expect(names).toContain("Надёжность (альфа)");
-    expect(names).toContain("Респондентов в расчёте");
+    expect(names).toContain("Прохождений в расчёте");
     expect(names).toContain("Ошибка измерения (SEM)");
   });
 
@@ -188,6 +188,21 @@ describe("matrixSheet", () => {
     const names = rows.map(row => String(row[0] ?? ""));
     expect(names).toContain("A");
     expect(names.some(n => n.includes("Иванов"))).toBe(false);
+  });
+
+  it("gives every passage a row of its own: a repeated attempt does not overwrite the first", () => {
+    const repeated = [
+      ...RESPONSES,
+      fact({
+        respondentId: "A", observationId: "a-second", questionId: "q1", scoreRatio: 0,
+        occurredAt: new Date("2026-09-25T10:00:00Z"),
+      }),
+      fact({ respondentId: null as never, observationId: "anon", questionId: "q1", scoreRatio: 1 }),
+    ];
+    const rows = matrixSheet(CTX, repeated, PSYCHOMETRICS.sample);
+
+    expect(rows.filter(row => row[0] === "A")).toEqual([["A", 1, 1], ["A", 0, MATRIX_NOT_DELIVERED]]);
+    expect(rows.filter(row => row[0] === "Не опознан")).toHaveLength(1);
   });
 
   it("несёт легенду обозначений", () => {

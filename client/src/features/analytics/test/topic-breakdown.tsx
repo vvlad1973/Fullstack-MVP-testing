@@ -20,6 +20,7 @@ export interface TopicSliceView {
   passedShare: number | null;
   correctShare: number | null;
   thresholdPercent: number | null;
+  /** Прохождения с результатом темы; 0 — результата нет ни у одного. */
   inSample: number;
 }
 
@@ -104,7 +105,9 @@ export function TopicBreakdown({ topics }: TopicBreakdownProps) {
       header: "В выборке, прохождений",
       align: "center" as const,
       numeric: true,
-      render: (row: Row) => row.inSample,
+      // Ноль рядом с посчитанной долей верных читался бы как ошибка: у адаптивного и измерительного
+      // теста ответы есть, а результата темы не бывает.
+      render: (row: Row) => row.inSample || "—",
     },
   ];
 

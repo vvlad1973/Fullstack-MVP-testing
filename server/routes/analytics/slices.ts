@@ -28,10 +28,11 @@ import {
 import {
   NONE,
   registryConditions,
-  splitByAxis,
   type AxisContext,
   type SliceAxis,
 } from "../../services/analytics/slice-axis";
+import { loadAxisBuckets } from "../../services/analytics/axis-selection";
+import { isAttemptPick } from "@shared/analytics/attempt-pick";
 import { readAssigned } from "../../services/analytics/assigned-count";
 import { summariseSlice } from "../../services/analytics/slice-stats";
 import { readSliceTopics, weakestTopic } from "../../services/analytics/slice-topics";
@@ -138,6 +139,8 @@ export function conditionsOf(raw: unknown): ObservationFilter {
     ...(list(source.units).length ? { units: list(source.units) } : {}),
     ...(list(source.positions).length ? { positions: list(source.positions) } : {}),
     ...(list(source.wrongQuestionIds).length ? { wrongQuestionIds: list(source.wrongQuestionIds) } : {}),
+    // PRD-66 FR-51: the attempt rule; a slice saved before it existed keeps every attempt.
+    ...(isAttemptPick(source.attempts) && source.attempts !== "all" ? { attempts: source.attempts } : {}),
     ...(from ? { from } : {}),
     ...(to ? { to } : {}),
   };
@@ -326,11 +329,14 @@ router.get("/slices", requirePermission("analytics.read"), async (req: Request, 
     if (axis) {
       // Э3.2: разбивка стоит на «Обзоре» теста и подчиняется его фильтру — условия уровня теста
       // приходят параметром `conditions` и сужают выборку, которую режет ось.
-      const { rows } = await loadObservations(
+      const buckets = await loadAxisBuckets(
         withinFrame(conditionsOf(conditionsParam(req.query.conditions) ?? {}), testId, from, to),
         scope,
+        axis as SliceAxis,
+        await axisContext(testId),
       );
-      const buckets = splitByAxis(rows, axis as SliceAxis, await axisContext(testId));
+      /** Passages of every row, each once: a person of two groups is in two rows. */
+      const rows = [...new Map(buckets.flatMap(b => b.observations).map(o => [o.id, o])).values()];
       // Слабейшая тема названа в FR-06 наравне с объёмами, поэтому считается для ВСЕХ строк
       // сразу. Платы за это столько же, сколько за один разворот: ответы теста собираются
       // единожды, а срез — подмножество тех же фактов.
@@ -496,8 +502,7 @@ router.get("/slices/topics", requirePermission("analytics.read"), async (req: Re
     /** Прохождения ЭТОГО среза: разбиением по оси либо условиями сохранённого среза. */
     let observations;
     if (axis) {
-      const { rows } = await loadObservations(frame, scope);
-      const buckets = splitByAxis(rows, axis as SliceAxis, await axisContext(testId));
+      const buckets = await loadAxisBuckets(frame, scope, axis as SliceAxis, await axisContext(testId));
       observations = buckets.find(bucket => bucket.key === key)?.observations ?? [];
     } else {
       // «Тест целиком» — срез без условий (FR-07a), отдельной сущности для него не заводится.

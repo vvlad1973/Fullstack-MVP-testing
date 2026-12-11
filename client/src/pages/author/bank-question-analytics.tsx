@@ -159,7 +159,8 @@ export default function BankQuestionAnalyticsPage() {
   const pathCrumbs = arrivedBy ?? [{ label: "Аналитика", href: ANALYTICS_ROUTE }];
   /** Перейти на вопрос в тесте, унося путь: его крошки вернут сюда. */
   const openInTest = (testId: string) => {
-    const target = questionHref(testId, question.id);
+    // The rows of the bank are counted by the first attempt, so the test opens the same way.
+    const target = questionHref(testId, question.id, { attempts: "first" });
     navigate(target, {
       // Шаг называется ролью, а не текстом: текст вопроса стоит последней крошкой вопроса в тесте.
       state: stateForDive(arrivedBy, { label: "Вопрос банка", href: currentHref(), state: window.history.state }, target),

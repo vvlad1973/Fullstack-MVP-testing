@@ -124,11 +124,10 @@ beforeEach(() => {
   storageMock.getAttemptsByIds.mockResolvedValue(ATTEMPTS);
   storageMock.selectAnswersForAttempts.mockResolvedValue([]);
   storageMock.selectGroupsOfUsers.mockResolvedValue(new Map());
-  storageMock.selectObservations.mockResolvedValue({
-    web: ATTEMPTS,
-    lms: [],
-    order: ATTEMPTS.map(a => ({ id: a.id, source: "web" })),
-    total: ATTEMPTS.length,
+  // Как у настоящего хранилища: поимённый отбор (правило попыток) сужает выборку.
+  storageMock.selectObservations.mockImplementation(async (query: { attemptIds?: string[] } = {}) => {
+    const rows = ATTEMPTS.filter(a => !query.attemptIds || query.attemptIds.includes(a.id));
+    return { web: rows, lms: [], order: rows.map(a => ({ id: a.id, source: "web" })), total: rows.length };
   });
 });
 
@@ -277,10 +276,24 @@ describe("GET /analytics/psychometrics/:testId", () => {
     }
   });
 
-  it("по умолчанию берёт ТОЛЬКО первую попытку участника", async () => {
+  it("по умолчанию берёт все попытки (решение Р2, 2026-12-11)", async () => {
+    const res = await ask();
+
+    expect(res.body.attempts).toBe("all");
+    expect(res.body.items[0].difficulty).toBe(0.5);
+    expect(res.body.sample.respondents).toBe(2);
+  });
+
+  it("называет повторные попытки выборки — и молчит, когда их нет", async () => {
+    // The ground of the warning beside discrimination: how many people are counted several times.
+    expect((await ask()).body.repeated).toEqual({ participants: 1, passages: 2, total: 2 });
+    expect((await ask("?attempts=first")).body.repeated).toBeNull();
+  });
+
+  it("«только первая» оставляет первую попытку участника", async () => {
     // Повторная попытка не независима: человек помнит задания. Первая — верная, значит
     // трудность равна единице; учти ручка обе, вышло бы 0,5.
-    const res = await ask();
+    const res = await ask("?attempts=first");
 
     expect(res.body.attempts).toBe("first");
     expect(res.body.items[0].difficulty).toBe(1);
@@ -322,9 +335,10 @@ describe("GET /analytics/psychometrics/:testId", () => {
 
   describe("условие исхода", () => {
     /** Выборка с отбором по исходу — как у настоящего хранилища; первая попытка сдана, вторая нет. */
-    const byOutcome = () => storageMock.selectObservations.mockImplementation(async (query: { outcomes?: string[] }) => {
-      const rows = ATTEMPTS.filter((_, index) => !query.outcomes?.length
-        || query.outcomes.includes(index === 0 ? "passed" : "failed"));
+    const byOutcome = () => storageMock.selectObservations.mockImplementation(async (query: { outcomes?: string[]; attemptIds?: string[] }) => {
+      const rows = ATTEMPTS.filter((a, index) => (!query.outcomes?.length
+        || query.outcomes.includes(index === 0 ? "passed" : "failed"))
+        && (!query.attemptIds || query.attemptIds.includes(a.id)));
       return { web: rows, lms: [], order: rows.map(a => ({ id: a.id, source: "web" })), total: rows.length };
     });
 
@@ -351,7 +365,7 @@ describe("GET /analytics/psychometrics/:testId", () => {
 
   it("называет состав выборки по источникам", async () => {
     const res = await ask();
-    expect(res.body.sample.bySource).toEqual({ web: 1 });
+    expect(res.body.sample.bySource).toEqual({ web: 2 });
   });
 
   it("на пустой выборке отвечает пустотой, а не ошибкой", async () => {
@@ -521,18 +535,18 @@ describe("GET /analytics/psychometrics/:testId", () => {
   });
 
   it("фоновый расчёт теста берёт расчёт экрана из общего кэша (PRD-70 FR-02)", async () => {
-    await ask();
+    await ask("?attempts=first");
     const callsAfterScreen = storageMock.selectObservations.mock.calls.length;
-    const core = await testPsychometrics(TEST as never, { testIds: ["test1"] }, "first");
+    const core = await testPsychometrics(TEST as never, { testIds: ["test1"], attempts: "first" });
 
     expect(core.psychometrics.items).toHaveLength(1);
     expect(storageMock.selectObservations.mock.calls.length).toBe(callsAfterScreen);
   });
 
   it("экран после фонового расчёта тест заново не считает (PRD-70 FR-02)", async () => {
-    await testPsychometrics(TEST as never, { testIds: ["test1"] }, "first");
+    await testPsychometrics(TEST as never, { testIds: ["test1"], attempts: "first" });
     const callsAfterCount = storageMock.selectObservations.mock.calls.length;
-    const res = await ask();
+    const res = await ask("?attempts=first");
 
     expect(res.status).toBe(200);
     expect(storageMock.selectObservations.mock.calls.length).toBe(callsAfterCount);

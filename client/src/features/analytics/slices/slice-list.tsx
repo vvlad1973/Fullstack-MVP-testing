@@ -48,7 +48,7 @@ import { percent } from "../format";
 import { ExportDialog } from "../registry/export-dialog";
 import { RegistryFilterPanel } from "../registry/filter-panel";
 import {
-  conditionsToFilter, describeConditions, EMPTY_FILTER, type RegistryFilter,
+  conditionsToFilter, describeConditions, EMPTY_FILTER, sliceConditionsOf, type RegistryFilter,
 } from "../registry/filter-state";
 import { useRegistryDictionaries, useTestDictionary } from "../registry/use-dictionaries";
 
@@ -98,6 +98,8 @@ export interface SliceListProps {
   conditions?: Record<string, unknown>;
   /** Сколько строк пришло — для подзаголовка карточки, которую рисует вкладка. */
   onLoaded?: (count: number) => void;
+  /** Measurement test: there is no total score, so the best attempt cannot be chosen. */
+  measurement?: boolean;
   /** Заголовок первой колонки: у разбивки — имя оси («Группа»), у сохранённых — «Срез». */
   nameHeader?: string;
   /** Перейти в реестр с условиями среза (FR-08). */
@@ -233,7 +235,7 @@ type TopicsState = Record<string, SliceTopic[] | null>;
 
 export function SliceList({
   testId, from, to, axis, conditions, onOpenRegistry, onOpenTestAnalytics, onCompare, onLoaded,
-  nameHeader = "Срез", fill = false,
+  nameHeader = "Срез", fill = false, measurement = false,
 }: SliceListProps) {
   /** Ключ условий: новый объект с теми же условиями не должен пересчитывать список. */
   const conditionsKey = axis && conditions && Object.keys(conditions).length > 0 ? JSON.stringify(conditions) : "";
@@ -347,18 +349,12 @@ export function SliceList({
     const periodFrom = laterOf(own.from, from);
     const periodTo = earlierOf(own.to, to);
     return {
+      // Every condition of the slice, not a list of chosen ones: a forgotten one would make the
+      // book wider than the row it was asked from.
+      ...own,
       testIds: [testId],
-      groupIds: own.groupIds,
-      sources: own.sources,
-      outcomes: own.outcomes,
-      formIds: own.formIds,
-      snapshotIds: own.snapshotIds,
-      // Оргусловия среза (FR-06b): без них книга по «Отделу продаж» собрала бы весь тест.
-      organizations: own.organizations,
-      units: own.units,
-      positions: own.positions,
-      ...(periodFrom ? { from: periodFrom } : {}),
-      ...(periodTo ? { to: periodTo } : {}),
+      from: periodFrom,
+      to: periodTo,
     };
   };
 
@@ -410,19 +406,7 @@ export function SliceList({
       credentials: "include",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        conditions: {
-          ...(testIds.length > 0 ? { testIds } : {}),
-          groupIds: next.groupIds,
-          sources: next.sources,
-          outcomes: next.outcomes,
-          formIds: next.formIds,
-          snapshotIds: next.snapshotIds,
-          organizations: next.organizations,
-          units: next.units,
-          positions: next.positions,
-          ...(next.from ? { from: next.from } : {}),
-          ...(next.to ? { to: next.to } : {}),
-        },
+        conditions: sliceConditionsOf(next, testIds),
       }),
     }).catch(() => undefined);
     // Срез хранит УСЛОВИЯ и пересчитывается при открытии (FR-07d): после правки числа другие,
@@ -601,7 +585,7 @@ export function SliceList({
                   header: "В выборке, прохождений",
                   align: "center" as const,
                   numeric: true,
-                  render: (topic: SliceTopic) => topic.inSample,
+                  render: (topic: SliceTopic) => topic.inSample || "—",
                 },
               ]}
               rows={rows}
@@ -620,6 +604,7 @@ export function SliceList({
         filter={conditionsToFilter(editing?.conditions ?? {})}
         hideTest
         scopeTestId={testId}
+        bestAttemptUnavailable={measurement}
         onClose={() => setEditing(null)}
         onApply={next => { void applyEdit(next); }}
       />

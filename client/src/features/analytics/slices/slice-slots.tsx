@@ -19,7 +19,7 @@ import {
 } from "@skillum/ui-kit";
 
 import { RegistryFilterPanel } from "../registry/filter-panel";
-import { conditionsToFilter } from "../registry/filter-state";
+import { conditionsToFilter, sliceConditionsOf } from "../registry/filter-state";
 
 /** Срез в слоте: то, что про него знает любой из экранов сравнения. */
 export interface SlotSlice {
@@ -45,6 +45,8 @@ export interface SliceSlotsProps<T extends SlotSlice> {
    * умолчанию больше одного, снятие последнего оставляет пустой слот, а не ноль слотов.
    */
   minSlots?: number;
+  /** Measurement test: there is no total score, so the best attempt cannot be chosen. */
+  measurement?: boolean;
 }
 
 /**
@@ -57,7 +59,7 @@ export const MAX_SLICES = 4;
 
 /** Слоты сравниваемых срезов с правкой условий. */
 export function SliceSlots<T extends SlotSlice>({
-  slots, onSlotsChange, available, conditionsOf, countLabel, onConditionsSaved, minSlots = 1,
+  slots, onSlotsChange, available, conditionsOf, countLabel, onConditionsSaved, minSlots = 1, measurement = false,
 }: SliceSlotsProps<T>) {
   /** Срез, у которого открыта правка условий (FR-07b). */
   const [editing, setEditing] = useState<T | null>(null);
@@ -175,6 +177,7 @@ export function SliceSlots<T extends SlotSlice>({
         anchorRef={editAnchorRef}
         filter={conditionsToFilter(editing?.conditions ?? {})}
         hideTest
+        bestAttemptUnavailable={measurement}
         onClose={() => setEditing(null)}
         onApply={async next => {
           const target = editing;
@@ -188,19 +191,7 @@ export function SliceSlots<T extends SlotSlice>({
             credentials: "include",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
-              conditions: {
-                ...(testIds.length > 0 ? { testIds } : {}),
-                groupIds: next.groupIds,
-                sources: next.sources,
-                outcomes: next.outcomes,
-                formIds: next.formIds,
-                snapshotIds: next.snapshotIds,
-                organizations: next.organizations,
-                units: next.units,
-                positions: next.positions,
-                ...(next.from ? { from: next.from } : {}),
-                ...(next.to ? { to: next.to } : {}),
-              },
+              conditions: sliceConditionsOf(next, testIds),
             }),
           });
           // Срез хранит УСЛОВИЯ и пересчитывается при открытии (FR-07d): после правки числа

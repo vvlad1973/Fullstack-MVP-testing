@@ -22,7 +22,6 @@
  * Разбивка по полю участника («Разбить по») сюда не входит: это не срез, и она живёт на «Обзоре»
  * («Результаты по группам», {@link module:features/analytics/slices/results-by-axis}).
  */
-import { DEFAULT_ATTEMPT_PICK, type AttemptPick } from "@shared/analytics/attempt-pick";
 import { useEffect, useState } from "react";
 
 import {
@@ -51,8 +50,6 @@ export interface TestSlicesTabProps {
   adhoc?: Record<string, unknown> | null;
   /** Имя присланного отбора — у строки разбивки оно есть («Розница»), у фильтра нет. */
   adhocName?: string | null;
-  /** Режим попыток психометрики — тот же, что у «Качества вопросов». */
-  attempts?: AttemptPick;
   /**
    * Тест без эталона (измерительный): сравнение открывается на «Ответах и шкалах» — сдавших и
    * доли верных у него нет, и два других вида пусты (FR-07k).
@@ -76,11 +73,11 @@ function isoOf(value: DatePickerValue): string | undefined {
 /**
  * Вкладка «Срезы» теста.
  *
- * @param props - тест, присланный отбор, режим попыток и переход к прохождениям среза
+ * @param props - тест, присланный отбор и переход к прохождениям среза
  * @returns рамка «период» и карточка «Сохранённые срезы» / «Сравнение срезов»
  */
 export function TestSlicesTab({
-  testId, adhoc = null, adhocName = null, attempts = DEFAULT_ATTEMPT_PICK, measurement = false, onOpenPassages,
+  testId, adhoc = null, adhocName = null, measurement = false, onOpenPassages,
 }: TestSlicesTabProps) {
   /** Вид, с которого открывается сравнение. */
   const firstMetric: Metric = measurement ? "answers" : "result";
@@ -157,6 +154,7 @@ export function TestSlicesTab({
             <SliceList
               fill
               testId={testId}
+              measurement={measurement}
               from={fromIso}
               to={toIso}
               onLoaded={setSavedCount}
@@ -176,6 +174,7 @@ export function TestSlicesTab({
           ) : metric === "result" ? (
             <SliceCompare
               testId={testId}
+              measurement={measurement}
               from={fromIso}
               to={toIso}
               adhoc={compareSlice?.conditions ?? adhoc}
@@ -187,6 +186,7 @@ export function TestSlicesTab({
           ) : metric === "answers" ? (
             <AnswersCompareBody
               testId={testId}
+              measurement={measurement}
               from={fromIso}
               to={toIso}
               adhoc={compareSlice?.conditions ?? adhoc}
@@ -198,9 +198,9 @@ export function TestSlicesTab({
           ) : (
             <PsychometricsCompareBody
               testId={testId}
+              measurement={measurement}
               from={fromIso}
               to={toIso}
-              attempts={attempts}
               adhoc={compareSlice?.conditions ?? adhoc}
               adhocName={compareSlice?.name ?? adhocName}
               slots={slots}
