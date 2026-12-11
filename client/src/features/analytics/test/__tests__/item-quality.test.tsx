@@ -133,7 +133,7 @@ describe("ItemQualityPanel", () => {
 
     expect(screen.getByText(termOrText("Сильные ошибаются чаще"))).toBeTruthy();
     // Числа под заголовком — основание признака: сам он причины не называет.
-    expect(screen.getByText(termOrText(/вероятна ошибка в ключе: r = .?0,21, D = .?0,14/))).toBeTruthy();
+    expect(screen.getByText(termOrText(/вероятна ошибка в ключе: r = .?0,21 по теме, D = .?0,14 по всему тесту/))).toBeTruthy();
   });
 
   it("у задания с малой выборкой трудность видна, а коэффициент — нет", () => {
@@ -741,7 +741,7 @@ describe("ItemQualityPanel — отрицательная дискриминат
 
     expect(screen.getByText(termOrText("Сильные ошибаются чаще"))).toBeTruthy();
     // Формулировка — дословно из спеки: причина-догадка и числа, на которых она стоит.
-    expect(screen.getByText(termOrText(/^вероятна ошибка в ключе: r = .?0,21, D = .?0,14$/))).toBeTruthy();
+    expect(screen.getByText(termOrText(/^вероятна ошибка в ключе: r = .?0,21 по теме, D = .?0,14 по всему тесту$/))).toBeTruthy();
   });
 });
 
@@ -762,7 +762,7 @@ describe("ItemQualityPanel — «Сильные и слабые отвечают
     })} />);
 
     expect(screen.getByText(termOrText("Сильные и слабые отвечают одинаково"))).toBeTruthy();
-    expect(screen.getByText(termOrText("r = 0,11, D = 0,08"))).toBeTruthy();
+    expect(screen.getByText(termOrText("r = 0,11 по теме, D = 0,08 по всему тесту"))).toBeTruthy();
   });
 
   it("без индекса крайних групп подпись называет только r, без прочерка", () => {
@@ -770,7 +770,7 @@ describe("ItemQualityPanel — «Сильные и слабые отвечают
       items: [row({ questionId: "q1", itemRest: 0.11, discrimination: null, flags: WEAK })],
     })} />);
 
-    expect(screen.getByText(termOrText("r = 0,11"))).toBeTruthy();
+    expect(screen.getByText(termOrText("r = 0,11 по теме"))).toBeTruthy();
   });
 
   it("порядок FR-48: дефекты, эвристика, слабая дискриминативность, время и трудность", () => {
@@ -827,7 +827,7 @@ describe("ItemQualityPanel — «Сильные и слабые отвечают
       row({ questionId: "q1", observations: 44, coefficientConfidence: "tentative", itemRest: 0.11, discrimination: 0.08, flags: WEAK }),
     ] })} />);
 
-    expect(screen.getByText(termOrText(/r = 0,11, D = 0,08 · ориентировочно, 44 наблюдения/))).toBeTruthy();
+    expect(screen.getByText(termOrText(/r = 0,11 по теме, D = 0,08 по всему тесту · ориентировочно, 44 наблюдения/))).toBeTruthy();
   });
 });
 

@@ -185,7 +185,24 @@ describe("GET /api/analytics/tests/:testId — блоки экрана", () => {
     const buckets = res.body.scoreDistribution as Array<{ tone: string; holdsThreshold: boolean }>;
     expect(buckets.every(b => b.tone === "neutral")).toBe(true);
     expect(buckets.some(b => b.holdsThreshold)).toBe(false);
+    // The line is absent, the pass mark is not: the caption must name it.
+    expect(res.body).toMatchObject({ thresholdPercent: null, passMark: { kind: "points", value: 14 } });
   });
+
+  it.each(["required_topics_only", "all_topics_passed"])(
+    "draws no pass mark of the test when the topics alone decide the verdict: %s",
+    async passDecisionPolicy => {
+      storageMock.getTest.mockResolvedValue({
+        ...TEST, overallPassRuleJson: { type: "percent", value: 75 }, passDecisionPolicy,
+      });
+
+      const res = await request(makeApp()).get("/api/analytics/tests/test1").set("x-test-user", "a1");
+
+      expect(res.body).toMatchObject({ thresholdPercent: null, passMark: { kind: "topics" } });
+      // Green and red would split the passages by a mark nobody is judged by.
+      expect(res.body.scoreDistribution.every((b: { tone: string }) => b.tone === "neutral")).toBe(true);
+    },
+  );
 
   it("строит динамику по всем источникам", async () => {
     const res = await request(makeApp()).get("/api/analytics/tests/test1").set("x-test-user", "a1");

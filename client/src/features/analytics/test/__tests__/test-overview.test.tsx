@@ -42,6 +42,22 @@ describe("ScoreDistribution", () => {
     expect(screen.getByText(/проходного балла нет/i)).toBeTruthy();
   });
 
+  it.each([
+    [{ kind: "points", value: 14 } as const, "10 завершённых прохождений · проходной балл 14 баллов"],
+    [{ kind: "points", value: 12.5 } as const, "10 завершённых прохождений · проходной балл 12,5 балла"],
+    [{ kind: "topics" } as const, "10 завершённых прохождений · сдачу решают темы, а не общий результат"],
+  ])("names a pass mark that has no place on the percent scale: %o", (passMark, caption) => {
+    // «Проходного балла нет: тест не выносит вердикта» used to stand here, although the test judged.
+    render(
+      <ScoreDistribution
+        buckets={BUCKETS} completed={10} thresholdPercent={null} passMark={passMark} selection={FULL}
+      />,
+    );
+
+    expect(screen.getByText(caption)).toBeTruthy();
+    expect(screen.queryByText(/не выносит вердикта/)).toBeNull();
+  });
+
   it("объясняет пустую сетку там, где результата в процентах нет", () => {
     // Адаптивный тест судят достигнутые уровни: процента у прохождения может не быть вовсе.
     // Пустые столбики под подписью «10 завершённых прохождений» читаются как поломка.

@@ -37,9 +37,9 @@ import { readAssigned } from "../../services/analytics/assigned-count";
 import { summariseSlice } from "../../services/analytics/slice-stats";
 import { compareSlice, comparisonRows } from "../../services/analytics/slice-compare";
 import { readSliceTopics, weakestTopic } from "../../services/analytics/slice-topics";
-import { analyticsScope, declaresPassThreshold, thresholdPercentOfTest } from "./helpers";
+import { analyticsScope, declaresPassThreshold } from "./helpers";
 import { listOf } from "./observation-query";
-import { resolvePassDecisionPolicy } from "@shared/scoring/pass-rule";
+import { drawnThreshold, passMarkOf } from "@shared/analytics/pass-mark";
 import { isUniqueViolation } from "../../utils/pg-error";
 import { canReadTestAnalytics } from "../../services/test-access";
 
@@ -463,19 +463,6 @@ router.get("/slices", requirePermission("analytics.read"), async (req: Request, 
 const MAX_COMPARED = 4;
 
 /**
- * Порог итога для графика сравнения.
- *
- * При решающем правиле «только обязательные темы» и «все темы с порогом» проходной балл теста ни
- * на что не влияет, и линия показала бы границу, по которой никого не судят.
- */
-function drawnThresholdOf(test: { overallPassRuleJson?: unknown; passDecisionPolicy?: unknown }): number | null {
-  const policy = resolvePassDecisionPolicy(test.passDecisionPolicy);
-  return policy === "required_topics_only" || policy === "all_topics_passed"
-    ? null
-    : thresholdPercentOfTest(test);
-}
-
-/**
  * GET /api/analytics/slices/compare — сравнение выбранных срезов, «Результат и темы» (FR-07).
  *
  * Срезы называет параметр `sliceId` (повтором или через запятую) в том порядке, в каком их выбрали:
@@ -528,7 +515,7 @@ router.get("/slices/compare", requirePermission("analytics.read"), async (req: R
       // Критерий есть, если он объявлен у теста или по прохождениям вынесен вердикт: его могут
       // решать одни темы.
       passCriterion: declaresPassThreshold(test) !== false || passages.some(row => row.passed !== null),
-      threshold: drawnThresholdOf(test),
+      threshold: drawnThreshold(passMarkOf(test)),
       rows: comparisonRows(topics, order),
       slices: sources.map((source, index) => ({
         id: source.id,

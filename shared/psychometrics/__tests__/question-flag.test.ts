@@ -22,13 +22,13 @@ const flags = (over: Partial<FlagSource["flags"]>) => ({ ...row().flags, ...over
 describe("questionFlag", () => {
   it("испорченный ключ — первым, с числами", () => {
     const flag = questionFlag(row({ itemRest: -0.21, discrimination: -0.14, flags: flags({ negativeDiscrimination: true, tooEasy: true }) }));
-    expect(flag).toEqual({ tone: "error", title: "Сильные ошибаются чаще", detail: "вероятна ошибка в ключе: r = −0,21, D = −0,14" });
+    expect(flag).toEqual({ tone: "error", title: "Сильные ошибаются чаще", detail: "вероятна ошибка в ключе: r = −0,21 по теме, D = −0,14 по всему тесту" });
   });
 
   it("a coefficient that does not exist is not quoted: only D caused the flag", () => {
     // Block 4: a topic that delivers two questions has no r at all, while D is over the whole test.
     const flag = questionFlag(row({ itemRest: null, discrimination: -0.14, flags: flags({ negativeDiscrimination: true }) }));
-    expect(flag!.detail).toBe("вероятна ошибка в ключе: D = −0,14");
+    expect(flag!.detail).toBe("вероятна ошибка в ключе: D = −0,14 по всему тесту");
   });
 
   it("эвристика ревизии стоит за прямыми дефектами и перед слабой дискриминативностью", () => {

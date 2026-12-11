@@ -110,15 +110,17 @@ export function heuristicFlag(heuristic: ReviewHeuristic | undefined): QuestionF
 }
 
 /**
- * Числа дискриминативности подписью: `r = 0,11, D = 0,08`.
+ * Числа дискриминативности подписью: `r = 0,11 по теме, D = 0,08 по всему тесту`.
  *
+ * Each number names its basis: the two are computed over different sets of questions, and side by side
+ * they read as one measurement.
  * A number that does not exist is left out: `r` is inside the topic and `D` is over the whole test,
  * so either of them may be missing on its own.
  */
 function discriminationDetail(row: FlagSource): string {
   return [
-    row.itemRest === null ? null : `r = ${num(row.itemRest)}`,
-    row.discrimination === null ? null : `D = ${num(row.discrimination)}`,
+    row.itemRest === null ? null : `r = ${num(row.itemRest)} по теме`,
+    row.discrimination === null ? null : `D = ${num(row.discrimination)} по всему тесту`,
   ].filter(Boolean).join(", ");
 }
 

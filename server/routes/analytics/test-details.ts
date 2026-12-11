@@ -19,7 +19,8 @@ import { reviewOf } from "../../services/analytics/review-inputs";
 import { loadTopicResults, type PassageTopics } from "../../services/analytics/topic-results";
 import { summariseTopics } from "../../services/analytics/topic-stats";
 import { summariseObservations } from "../../services/analytics/test-summary";
-import { declaresPassThreshold, thresholdPercentOfTest } from "./helpers";
+import { declaresPassThreshold } from "./helpers";
+import { drawnThreshold, passMarkOf } from "@shared/analytics/pass-mark";
 import { narrowsSelection, readTestFilterQuery } from "./observation-query";
 import { plainPromptOf } from "@shared/questions/prompt-format";
 import { questionLabel } from "@shared/questions/question-label";
@@ -496,10 +497,9 @@ router.get("/:testId", requirePermission("analytics.read"), requireTestScope("an
       .filter(observation => !observation.adaptive)
       .map(observation => observation.percent)
       .filter((percent): percent is number => percent !== null);
-    const scoreDistribution = scoreBuckets(
-      percents,
-      thresholdPercentOfTest(test),
-    );
+    const passMark = passMarkOf(test);
+    const thresholdPercent = drawnThreshold(passMark);
+    const scoreDistribution = scoreBuckets(percents, thresholdPercent);
 
     /**
      * PRD-56 FR-13: динамика сдаваемости ПО МЕСЯЦАМ.
@@ -540,9 +540,11 @@ router.get("/:testId", requirePermission("analytics.read"), requireTestScope("an
        *
        * Выводить его на клиенте из раскраски столбиков можно только при пороге, кратном их
        * ширине: при 75 % такой вывод давал «порог 70 %» и ставил вертикаль на границу,
-       * а не на её место. `null` — тест не оценивает либо порог задан в баллах.
+       * а не на её место. `null` — рисовать нечего, а почему — говорит `passMark`.
        */
-      thresholdPercent: thresholdPercentOfTest(test),
+      thresholdPercent,
+      // Names the pass mark where no line can be drawn: in points, or decided by the topics alone.
+      passMark,
       summary,
       topicStats,
       questionStats,

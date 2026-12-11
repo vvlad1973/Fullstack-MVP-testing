@@ -113,6 +113,7 @@ import {
     type QuestionCardView,
 } from "@/features/analytics/test/question-card";
 import { DeliveryExclusionDialog, type ExclusionTarget } from "@/features/analytics/test/delivery-exclusion-dialog";
+import type { PassMark } from "@shared/analytics/pass-mark";
 import { renderBlanksText } from "@shared/questions/blanks-render";
 import type { SpreadView, UnitsView } from "@/features/analytics/test/answer-distribution";
 import {
@@ -183,8 +184,10 @@ interface TestAnalytics {
     topicStats: TopicView[];
     /** PRD-55 (FR-31): попытки за окно наблюдения, считая брошенные, — знаменатель доли выдачи. */
     exposureAttempts?: number;
-    /** PRD-56 FR-13a: проходной балл в процентах; `null` — тест не оценивает или порог в баллах. */
+    /** PRD-56 FR-13a: проходной балл в процентах; `null` — рисовать нечего, причину называет `passMark`. */
     thresholdPercent: number | null;
+    /** What decides the verdict of the test. */
+    passMark?: PassMark;
     /** Finished passages whose delivered set was not kept: «Предъявлений» is then a lower bound. */
     unknownDelivery: number;
     /** Length of the exposure window of the instance, in months. */
@@ -617,6 +620,7 @@ export default function TestAnalyticsPage() {
      * ставил вертикаль на границу столбиков вместо её настоящего места.
      */
     const thresholdPercent = analytics.thresholdPercent ?? null;
+    const passMark = analytics.passMark;
 
     const overviewPanel = (
         <Stack gap={5}>
@@ -632,6 +636,7 @@ export default function TestAnalyticsPage() {
                 buckets={scoreDistribution}
                 completed={summary.completedAttempts}
                 thresholdPercent={thresholdPercent}
+                passMark={passMark}
                 adaptive={adaptive}
                 measurement={measurementTest}
                 selection={selection}

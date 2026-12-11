@@ -10,6 +10,7 @@
 import { BarChart, Card, CardBody, CardHeader, Text } from "@skillum/ui-kit";
 
 import { pluralize } from "@/lib/i18n";
+import type { PassMark } from "@shared/analytics/pass-mark";
 
 import { percent } from "../format";
 import { emptySelectionText, type SelectionSize } from "./empty-selection";
@@ -29,8 +30,10 @@ export interface ScoreDistributionProps {
   buckets: ScoreBucketView[];
   /** Сколько завершённых прохождений попало в гистограмму. */
   completed: number;
-  /** Проходной балл в процентах; `null` — тест не оценивает либо порог задан в баллах. */
+  /** Проходной балл в процентах; `null` — рисовать вертикалью нечего. */
   thresholdPercent: number | null;
+  /** What decides the verdict: names the pass mark that has no place on the percent scale. */
+  passMark?: PassMark;
   /** The result of an adaptive test is the level reached, not a percent. */
   adaptive?: boolean;
   /** The test grades no answers: there is nothing to distribute. */
@@ -47,6 +50,25 @@ function absenceOf({ buckets, completed, adaptive, measurement, selection }: Sco
   return buckets.every(bucket => bucket.count === 0)
     ? "У прохождений этого теста нет результата в процентах: распределять нечего."
     : null;
+}
+
+/**
+ * Names what the passages were judged by.
+ *
+ * @param thresholdPercent the pass mark drawn on the chart, if there is one
+ * @param passMark what decides the verdict of the test
+ * @returns the second half of the card caption
+ */
+function passMarkText(thresholdPercent: number | null, passMark?: PassMark): string {
+  if (thresholdPercent !== null) return `проходной балл ${percent(thresholdPercent)}`;
+  if (passMark?.kind === "topics") return "сдачу решают темы, а не общий результат";
+  if (passMark?.kind === "points") {
+    const { value } = passMark;
+    // A fraction always takes the genitive singular: «12,5 балла».
+    const unit = Number.isInteger(value) ? pluralize(value, "балл", "балла", "баллов") : "балла";
+    return `проходной балл ${value.toLocaleString("ru-RU")} ${unit}`;
+  }
+  return "проходного балла нет: тест не выносит вердикта";
 }
 
 /** Цвет корзины — токеном дизайн-системы: тон задан расчётом, а не порядком столбика. */
@@ -87,13 +109,11 @@ export function shareAxis(top: number): { max: number; ticks: number[] } {
  * @returns карточка с диаграммой либо с причиной, почему её нет
  */
 export function ScoreDistribution(props: ScoreDistributionProps) {
-  const { buckets, completed, thresholdPercent } = props;
+  const { buckets, completed, thresholdPercent, passMark } = props;
   const absence = absenceOf(props);
   const subtitle = [
     `${completed} ${pluralize(completed, "завершённое прохождение", "завершённых прохождения", "завершённых прохождений")}`,
-    thresholdPercent === null
-      ? "проходного балла нет: тест не выносит вердикта"
-      : `проходной балл ${percent(thresholdPercent)}`,
+    passMarkText(thresholdPercent, passMark),
   ].join(" · ");
 
   const axis = shareAxis(Math.max(0, ...buckets.map(bucket => Math.round(bucket.share))));
