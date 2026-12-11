@@ -40,6 +40,7 @@ import { TestAttention } from "@/features/analytics/test/test-attention";
 import {
     BreakdownTitle,
     breakdownSubtitle,
+    presentationCaption,
     ItemBreakdownPanel,
     versionLabel,
     type ItemBreakdownView,
@@ -112,7 +113,7 @@ import {
 } from "@/features/analytics/test/question-card";
 import { DeliveryExclusionDialog, type ExclusionTarget } from "@/features/analytics/test/delivery-exclusion-dialog";
 import { renderBlanksText } from "@shared/questions/blanks-render";
-import type { UnitsView } from "@/features/analytics/test/answer-distribution";
+import type { SpreadView, UnitsView } from "@/features/analytics/test/answer-distribution";
 import {
     NotGradedTiles,
     QuestionAnswersCard,
@@ -183,6 +184,10 @@ interface TestAnalytics {
     exposureAttempts?: number;
     /** PRD-56 FR-13a: проходной балл в процентах; `null` — тест не оценивает или порог в баллах. */
     thresholdPercent: number | null;
+    /** Finished passages whose delivered set was not kept: «Предъявлений» is then a lower bound. */
+    unknownDelivery: number;
+    /** Length of the exposure window of the instance, in months. */
+    exposureWindowMonths: number;
     questionStats: Array<{
         questionId: string;
         questionPrompt: string;
@@ -190,22 +195,22 @@ interface TestAnalytics {
         topicId: string;
         topicName: string;
         difficulty: number | null;
+        /** Finished passages the question was delivered in. */
+        presentations: number;
         totalAnswers: number;
         correctAnswers: number;
         /** `null` — оценивать было нечего: у измерительного вопроса эталона нет. */
         correctPercent: number | null;
         /** Сколько ответов оценивалось: знаменатель доли верных. */
         gradedAnswers: number;
-        /** PRD-56 FR-15: доля пропусков; `null` — состав выдачи по попытке неизвестен. */
+        /** PRD-56 FR-15: доля предъявлений без ответа; `null` — состав выдачи неизвестен у всех. */
         skipShare: number | null;
-        deliveredWeb?: number;
-        skippedWeb?: number;
         /** PRD-56 FR-16: признаки, по которым задание попало в вид «требуют ревизии». */
         reviewFlags: Array<{ kind: string; reason: string }>;
         /** PRD-56 FR-17a: задание исключено из выдачи этого теста. */
         excludedFromDelivery?: boolean;
         /** PRD-56 FR-22: разброс ответов измерительного задания вместо доли верных. */
-        spread?: { options: Array<{ label: string; share: number; correct?: boolean }>; answered: number } | null;
+        spread?: SpreadView | null;
         /** PRD-57 FR-32: сводка свободного текста — объём и длина вместо частот. */
         volume?: { answered: number; medianLength: number; minLength: number; maxLength: number } | null;
         /** Э4а: разбор сопоставления, ранжирования и пропусков по единицам. */
@@ -730,6 +735,8 @@ export default function TestAnalyticsPage() {
             questions={questionStats}
             testId={testId ?? undefined}
             passages={summary.completedAttempts}
+            unknownDelivery={analytics.unknownDelivery}
+            exposureWindowMonths={analytics.exposureWindowMonths}
             quality={itemQuality}
             qualityLoading={qualityLoading}
             heuristics={reviewHeuristics}
@@ -974,7 +981,11 @@ export default function TestAnalyticsPage() {
          */
         const notGraded = questionRow?.correctPercent === null;
         const answeredCaption = questionRow
-            ? [questionRow.topicName, `${questionRow.totalAnswers} ${pluralize(questionRow.totalAnswers, "ответ", "ответа", "ответов")}`].join(" · ")
+            ? [questionRow.topicName, presentationCaption({
+                presentations: questionRow.presentations,
+                answers: questionRow.totalAnswers,
+                unknownPassages: analytics.unknownDelivery,
+            })].join(" · ")
             : undefined;
         /**
          * Условия страницы для ответов задания — те же, что у разбора над ними.
@@ -1133,8 +1144,8 @@ export default function TestAnalyticsPage() {
                             testId={testId!}
                             questionId={routeQuestionId}
                             search={answersSearch}
-                            itemRest={breakdown?.item?.itemRest ?? null}
-                            observations={breakdown?.item?.observations ?? 0}
+                            itemRest={breakdown?.item ?? null}
+                            topicName={breakdown?.topicName}
                         />
                     )
                     : notGraded

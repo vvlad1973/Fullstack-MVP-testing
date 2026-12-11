@@ -31,6 +31,11 @@ export interface SpreadOption {
   /** Подпись варианта: градация шкалы либо утверждение распределения. */
   label: string;
   /**
+   * How many: people who chose or wrote it, simulation runs, or — for an allocation — the points
+   * given to the statement. Printed next to the share, so the share is never read without its size.
+   */
+  count: number;
+  /**
    * Доля в процентах: у шкалы и выбора — доля людей, у распределения — доля розданных баллов.
    * У множественного выбора доли в сумме больше ста: человек отмечает несколько вариантов.
    */
@@ -96,6 +101,22 @@ function optionIndexOf(value: unknown, count: number): number | null {
   return typeof index === "number" && Number.isInteger(index) && index >= 0 && index < count ? index : null;
 }
 
+/**
+ * Options a raw answer to a choice question names, each once.
+ *
+ * The one reading of «what was chosen» for the table column and for the question page: a single
+ * answer is an index, a multiple one is a list, an LMS export sends either as strings.
+ *
+ * @param answer raw answer
+ * @param count how many options the question has
+ * @returns chosen indices; empty — the question was skipped
+ */
+export function chosenOptions(answer: unknown, count: number): number[] {
+  return [...new Set((Array.isArray(answer) ? answer : [answer])
+    .map(value => optionIndexOf(value, count))
+    .filter((index): index is number => index !== null))];
+}
+
 /** Разброс выбора: доля людей, выбравших каждый вариант (FR-28x для оцениваемых заданий). */
 function choiceSpread(input: AnswerSpreadInput): AnswerSpread | null {
   const { type, options, answers } = input;
@@ -104,13 +125,9 @@ function choiceSpread(input: AnswerSpreadInput): AnswerSpread | null {
   let counted = 0;
 
   for (const answer of answers) {
-    // Одиночный выбор приходит индексом, множественный — списком индексов; строкой индекс
-    // бывает у выгрузки LMS, как и у шкалы.
-    const picks = (Array.isArray(answer) ? answer : [answer])
-      .map((index) => optionIndexOf(index, options.length))
-      .filter((index): index is number => index !== null);
+    const picks = chosenOptions(answer, options.length);
     if (picks.length === 0) continue;
-    for (const index of new Set(picks)) chosen[index] += 1;
+    for (const index of picks) chosen[index] += 1;
     counted += 1;
   }
 
@@ -118,6 +135,7 @@ function choiceSpread(input: AnswerSpreadInput): AnswerSpread | null {
   return {
     options: options.map((label, index) => ({
       label,
+      count: chosen[index],
       share: Math.round((chosen[index] / counted) * 1000) / 10,
       correct: correct.has(index),
     })),
@@ -186,7 +204,7 @@ function textSpread(answers: readonly unknown[], rules?: AnswerRuleSet | null): 
           label = spelling;
         }
       }
-      const option: SpreadOption = { label, share: Math.round((group.total / counted) * 1000) / 10 };
+      const option: SpreadOption = { label, count: group.total, share: Math.round((group.total / counted) * 1000) / 10 };
       // Группа сведена по форме сравнения, поэтому проверяется её подпись — самое частое написание.
       if (hasCheck(rules)) option.correct = checkRuleSet(rules, label).passed;
       return option;
@@ -248,13 +266,14 @@ function numericSpread(answers: readonly unknown[], rules?: AnswerRuleSet | null
   if (counted === 0) return null;
 
   const share = (times: number) => Math.round((times / counted) * 1000) / 10;
-  const nan: SpreadOption[] = notNumbers > 0 ? [{ label: "не число", share: share(notNumbers) }] : [];
+  const nan: SpreadOption[] = notNumbers > 0 ? [{ label: "не число", count: notNumbers, share: share(notNumbers) }] : [];
   const ok: SpreadOption[] = [];
   if (accepted.length > 0) {
     const low = Math.min(...accepted);
     const high = Math.max(...accepted);
     ok.push({
       label: low === high ? formatValue(low) : `от ${formatValue(low)} до ${formatValue(high)}`,
+      count: accepted.length,
       share: share(accepted.length),
       correct: true,
     });
@@ -265,7 +284,7 @@ function numericSpread(answers: readonly unknown[], rules?: AnswerRuleSet | null
   const min = Math.min(...values);
   const max = Math.max(...values);
   if (min === max) {
-    return { options: mark([...ok, { label: formatValue(min), share: share(values.length) }, ...nan]), answered: counted };
+    return { options: mark([...ok, { label: formatValue(min), count: values.length, share: share(values.length) }, ...nan]), answered: counted };
   }
 
   let step = niceStep((max - min) / 10);
@@ -285,6 +304,7 @@ function numericSpread(answers: readonly unknown[], rules?: AnswerRuleSet | null
     .sort((a, b) => a[0] - b[0])
     .map(([index, times]) => ({
       label: `от ${formatValue(start + index * step)} до ${formatValue(start + (index + 1) * step)}`,
+      count: times,
       share: share(times),
     }));
 
@@ -397,6 +417,7 @@ export function answerSpread(input: AnswerSpreadInput): AnswerSpread | null {
   return {
     options: options.map((label, index) => ({
       label,
+      count: weight[index],
       share: (weight[index] / total) * 100,
     })),
     answered: counted,

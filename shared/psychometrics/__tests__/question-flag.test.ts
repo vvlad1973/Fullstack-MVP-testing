@@ -25,6 +25,12 @@ describe("questionFlag", () => {
     expect(flag).toEqual({ tone: "error", title: "Сильные ошибаются чаще", detail: "вероятна ошибка в ключе: r = −0,21, D = −0,14" });
   });
 
+  it("a coefficient that does not exist is not quoted: only D caused the flag", () => {
+    // Block 4: a topic that delivers two questions has no r at all, while D is over the whole test.
+    const flag = questionFlag(row({ itemRest: null, discrimination: -0.14, flags: flags({ negativeDiscrimination: true }) }));
+    expect(flag!.detail).toBe("вероятна ошибка в ключе: D = −0,14");
+  });
+
   it("эвристика ревизии стоит за прямыми дефектами и перед слабой дискриминативностью", () => {
     const heuristic = { kinds: ["fast-and-wrong"], exposurePercent: 60, correctPercent: 20, latencyMedianMs: 3_000 };
     expect(questionFlag(row({ flags: flags({ weakDiscrimination: true }) }), heuristic)?.title).toBe("Слишком быстрые ответы");
@@ -37,6 +43,13 @@ describe("questionFlag", () => {
     expect(isSuspicious(thin)).toBe(false);
     expect(isThin(thin)).toBe(true);
     expect(suspicionRank(thin)).toBe(THIN_RANK);
+  });
+
+  it("a question without grading is not «мало данных»: more passages will not give it a number", () => {
+    const essay = row({ observations: 0, difficulty: null, itemRest: null, discrimination: null, coefficientConfidence: "insufficient", notGraded: true });
+    expect(questionFlag(essay)).toBeNull();
+    expect(isThin(essay)).toBe(false);
+    expect(suspicionRank(essay)).toBe(THIN_RANK);
   });
 });
 

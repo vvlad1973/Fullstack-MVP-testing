@@ -88,6 +88,8 @@ export async function buildGrader(testId: string): Promise<{
       dataJson: q.dataJson,
       correctJson: q.correctJson,
       difficulty: q.difficulty ?? null,
+      topicId: q.topicId,
+      points: scoring.resolve(q).points,
     }]),
   );
 
@@ -157,6 +159,8 @@ export interface TestPsychometrics {
   batches: Awaited<ReturnType<typeof storage.getLmsImportBatches>>;
   /** Ответы выборки — из них строится разбор вопроса. */
   responses: Awaited<ReturnType<typeof loadResponseMatrix>>["responses"];
+  /** Delivered sets reported by telemetry. */
+  delivered: Awaited<ReturnType<typeof loadResponseMatrix>>["delivered"];
   /** Вопросы теста, как их видит расчёт. */
   questionById: Map<string, QuestionInfo>;
 }
@@ -201,7 +205,7 @@ export async function testPsychometrics(
   const batches = await storage.getLmsImportBatches(test.id);
   return cached(coreKey(test, batches, filter), async () => {
     const { grade, questionById } = await buildGrader(test.id);
-    const { observations, responses } = await loadResponseMatrix(
+    const { observations, responses, delivered } = await loadResponseMatrix(
       filter, { all: true, ids: new Set<string>() }, grade,
     );
     const sections = await storage.getTestSections(test.id);
@@ -221,7 +225,7 @@ export async function testPsychometrics(
     const repeated = repeatedAttempts(observations.filter(o => counted.has(o.id)).map(candidateOf));
     return {
       repeated: repeated && { ...repeated, total: counted.size },
-      psychometrics, observations, sections, batches, responses, questionById,
+      psychometrics, observations, sections, batches, responses, delivered, questionById,
     };
   });
 }

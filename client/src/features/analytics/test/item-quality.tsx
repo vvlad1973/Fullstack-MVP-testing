@@ -33,6 +33,8 @@ import { repeatedDescription, repeatedTitle, type RepeatedAttemptsView } from ".
 import { pluralize } from "@/lib/i18n";
 
 import { DeliveryExclusionDialog, type ExclusionTarget } from "./delivery-exclusion-dialog";
+import { ItemRestValue, sampleSize, type ItemRestView } from "./item-rest";
+import { NoValue } from "./no-value";
 import { COEFFICIENT_MIN, num } from "./psychometrics-format";
 import { QuestionRowMenu } from "./question-row-menu";
 import { TermHint } from "./term-hint";
@@ -62,8 +64,11 @@ export interface ItemQualityFlags {
   weakDiscrimination?: boolean;
 }
 
-/** Строка вкладки — задание с его психометрикой. */
-export interface ItemQualityRow {
+/**
+ * Строка вкладки — задание с его психометрикой. The coefficient inside the topic comes with its own
+ * sample (`ItemRestView`): N of the difficulty and N of the coefficient are different numbers.
+ */
+export interface ItemQualityRow extends ItemRestView {
   questionId: string;
   observations: number;
   /**
@@ -73,10 +78,12 @@ export interface ItemQualityRow {
   missingShare?: number;
   difficulty: number | null;
   correctedDifficulty: number | null;
-  itemRest: number | null;
+  /** Trust in the coefficient, by `itemRestPassages`. */
+  itemRestConfidence: Confidence;
   discrimination: number | null;
   declaredDifficulty: number | null;
   difficultyConfidence: Confidence;
+  /** Trust in the index D, by `observations`. */
   coefficientConfidence: Confidence;
   flags: ItemQualityFlags;
   timingFlags: { rushed: boolean; slow: boolean };
@@ -86,6 +93,8 @@ export interface ItemQualityRow {
    * данных», но не в «Под подозрением»; разбирать в нём нечего.
    */
   neverDelivered?: boolean;
+  /** Nothing to grade: difficulty and discrimination are «не применимо», not «мало данных». */
+  notGraded?: boolean;
   /** Подписи приходят с сервера: текст задания и тема живут там же, где задание. */
   prompt?: string;
   topicName?: string;
@@ -346,7 +355,7 @@ export type QualityView = "all" | "suspicious" | "thin";
 type View = QualityView;
 
 /** Колонки, по которым сортируется таблица заданий (FR-48a). */
-type SortColumn = "question" | "flag" | "difficulty" | "itemRest" | "observations";
+type SortColumn = "question" | "flag" | "difficulty" | "itemRest";
 
 /**
  * Числовое значение колонки для сортировки; `null` — показывать нечего («мало данных» или
@@ -355,8 +364,7 @@ type SortColumn = "question" | "flag" | "difficulty" | "itemRest" | "observation
  */
 function sortNumber(row: ItemQualityRow, column: SortColumn): number | null {
   if (column === "difficulty") return row.difficultyConfidence === "insufficient" ? null : row.difficulty;
-  if (column === "itemRest") return row.coefficientConfidence === "insufficient" ? null : row.itemRest;
-  if (column === "observations") return row.observations;
+  if (column === "itemRest") return row.itemRest;
   return null;
 }
 
@@ -442,7 +450,7 @@ export function ItemQualityPanel({
 
   const suspiciousCount = view.items.filter(r => suspicious(r, heuristics[r.questionId])).length;
   const thinCount = view.items.filter(isThin).length;
-  const reliableCount = view.items.filter(r => r.coefficientConfidence === "reliable").length;
+  const reliableCount = view.items.filter(r => r.itemRestConfidence === "reliable").length;
 
   const rows = view.items
     .filter(row => !only || only.has(row.questionId))
@@ -510,7 +518,7 @@ export function ItemQualityPanel({
       key: "question",
       // Ширины заданы долями НАМЕРЕННО: без них задание с абзацем текста растягивает первую
       // колонку и вытесняет за край остальные — вскрыто приёмкой на синтетических данных.
-      width: thin ? "34%" : "32%",
+      width: thin ? "36%" : "34%",
       header: "Вопрос",
       frozen: true,
       sortable: true,
@@ -531,7 +539,7 @@ export function ItemQualityPanel({
       key: "flag",
       align: "center" as const,
       sortable: true,
-      width: thin ? "27%" : "26%",
+      width: thin ? "28%" : "28%",
       // FR-46: пока данных мало, колонка говорит не о симптоме, а о том, сколько добрать.
       header: thin
         ? <TermHint entry="state" />
@@ -546,26 +554,18 @@ export function ItemQualityPanel({
           const needed = Math.max(0, COEFFICIENT_MIN - row.observations);
           return (
             <Text variant="body-xs" tone="muted">
-              {needed > 0
+              {needed > 0 && !row.notGraded
                 ? `Нужно ещё ${needed} ${pluralize(needed, "наблюдение", "наблюдения", "наблюдений")}`
                 : "—"}
             </Text>
           );
         }
-        // FR-38: коэффициент на 30–99 наблюдениях — ориентировочный. Без метки «0,26» на сорока
-        // наблюдениях и на четырёхстах выглядели бы одинаково.
+        // FR-38: коэффициент на 30–99 прохождениях — ориентировочный; метка стоит у самого числа, в
+        // колонке «Дискриминативность». Здесь оговорка — только у признака, который на нём держится.
         const tentative = row.coefficientConfidence === "tentative";
         const observed = `${row.observations} ${pluralize(row.observations, "наблюдение", "наблюдения", "наблюдений")}`;
         // Тег — по ширине текста, как в эскизе: растянутый на колонку, он читался как полоса.
-        if (!flag) {
-          if (!tentative) return <Text variant="body-xs" tone="muted">—</Text>;
-          return (
-            <Stack gap={1} align="start">
-              <Tag tone="info" size="s">Ориентировочно</Tag>
-              <Text variant="body-xs" tone="muted">{observed}</Text>
-            </Stack>
-          );
-        }
+        if (!flag) return <Text variant="body-xs" tone="muted">—</Text>;
         // Признак главнее оговорки, но оговорка не теряется — там, где признак стоит на
         // КОЭФФИЦИЕНТЕ. Трудность и признаки по ней правилу FR-38 не подчиняются (FR-38a).
         const coefficientFlag = row.flags.negativeDiscrimination || !!row.flags.weakDiscrimination;
@@ -582,17 +582,18 @@ export function ItemQualityPanel({
     {
       key: "difficulty",
       sortable: true,
-      width: thin ? "15%" : "13%",
+      width: thin ? "16%" : "14%",
       header: <TermHint entry="difficulty" />,
       numeric: true,
       align: "center" as const,
       // Трудность живёт при пороге наблюдений инстанса, а коэффициенты — при 30 и 100
       // (FR-38a). Поэтому у задания с дюжиной наблюдений она есть, а дискриминативности нет.
-      render: (row: ItemQualityRow) => (row.neverDelivered ? <NoObservations /> : (
+      render: (row: ItemQualityRow) => (row.neverDelivered ? <NoObservations /> : row.notGraded ? <NoValue kind="notApplicable" /> : (
         <Stack gap={1}>
           <Text variant="body-s" tone={row.difficultyConfidence === "insufficient" ? "muted" : undefined}>
             {row.difficultyConfidence === "insufficient" ? "мало данных" : num(row.difficulty)}
           </Text>
+          <Text variant="body-xs" tone="muted">{sampleSize(row.observations)}</Text>
           {/*
             FR-41: доля невыданных наблюдений — мера смещения трудности, поэтому стоит рядом
             с ней, а не в своей колонке. Печатается только когда есть о чём говорить: у
@@ -607,27 +608,13 @@ export function ItemQualityPanel({
     {
       key: "itemRest",
       sortable: true,
-      width: thin ? "18%" : "17%",
+      width: "20%",
       header: <TermHint entry="itemRest" />,
       numeric: true,
       align: "center" as const,
-      render: (row: ItemQualityRow) => (row.neverDelivered ? <NoObservations /> : (
-        <Text variant="body-s" tone={row.coefficientConfidence === "insufficient" ? "muted" : undefined}>
-          {row.coefficientConfidence === "insufficient" ? "мало данных" : num(row.itemRest)}
-        </Text>
+      render: (row: ItemQualityRow) => (row.neverDelivered ? <NoObservations /> : row.notGraded ? <NoValue kind="notApplicable" /> : (
+        <ItemRestValue view={row} />
       )),
-    },
-    {
-      key: "observations",
-      sortable: true,
-      // Доли колонок — из эскиза (colgroup): 32 / 26 / 13 / 17 / 8 / 4 %, а пока данных мало и
-      // меню нет — 34 / 27 / 15 / 18 / 6 %. При фиксированной раскладке (`tb-psy-grid`) они и
-      // есть ширины: «n» больше не уезжает за горизонтальную прокрутку.
-      width: thin ? "6%" : "8%",
-      header: <TermHint entry="observations" />,
-      numeric: true,
-      align: "center" as const,
-      render: (row: ItemQualityRow) => <Text variant="body-s">{row.observations}</Text>,
     },
     // Действия строки — меню «⋯», а не щелчок по строке (эскиз, состояние wf-quality): у вопроса
     // несколько действий, и щелчок по строке обещал бы одно. Пока данных мало, колонки нет —
@@ -705,7 +692,7 @@ export function ItemQualityPanel({
           variant="subtle"
           tone="info"
           title={`Данных пока мало: собрано ${view.sample.respondents} ${pluralize(view.sample.respondents, "прохождение", "прохождения", "прохождений")}`}
-          description={`Дискриминативность считается с ${COEFFICIENT_MIN} наблюдений на вопрос, надёжность теста — с ${COEFFICIENT_MIN} прохождений.${view.minObservations ? ` Трудность показывается с ${view.minObservations} наблюдений.` : ""}`}
+          description={`Дискриминативность считается с ${COEFFICIENT_MIN} прохождений на вопрос, надёжность теста — с ${COEFFICIENT_MIN} прохождений.${view.minObservations ? ` Трудность показывается с ${view.minObservations} наблюдений.` : ""}`}
         />
       ) : null}
       {/* FR-46: плитки с прочерками читались бы как поломка — пока данных мало, их нет. */}
@@ -774,7 +761,7 @@ export function ItemQualityPanel({
             <Stack gap={1} align="center">
               <Text variant="display-s" weight="bold">{reliableCount}</Text>
               <Text variant="body-s" tone="muted" align="center"><TermHint entry="reliable" /></Text>
-              <Text variant="body-xs" tone="subtle" align="center">n не меньше 100</Text>
+              <Text variant="body-xs" tone="subtle" align="center">N не меньше 100</Text>
             </Stack>
           </CardBody>
         </Card>
@@ -918,7 +905,7 @@ const GLOSSARY: Array<{ term: string; what: string; marks: string }> = [
   },
   {
     term: "Дискриминативность (r)",
-    what: "Корреляция балла за вопрос с баллом за остальные вопросы формы: отделяет ли вопрос сильных от слабых.",
+    what: "Корреляция балла за вопрос с баллом за остальные вопросы той же темы в том же прохождении. Прохождение входит в расчёт, если в нём выдано не меньше трёх оцениваемых вопросов темы.",
     marks: "Хорошо от 0,30, приемлемо от 0,20. Отрицательная — почти всегда ошибка в ключе или двусмысленность.",
   },
   {
@@ -928,14 +915,14 @@ const GLOSSARY: Array<{ term: string; what: string; marks: string }> = [
   },
   {
     term: "Сильные и слабые 27 %",
-    what: "Участники сортируются по доле балла на своей форме; берутся верхние 27 % и нижние 27 %.",
+    what: "Прохождения сортируются по доле балла за весь тест; берутся верхние 27 % и нижние 27 %.",
     marks: "При таком делении разница между группами самая устойчивая.",
   },
   // Три статьи эскиза (план сверки 5.7): разбор вопроса и шкалы опросника употребляют эти
   // термины в заголовках и признаках, а объяснить их было негде.
   {
-    term: "Корреляция с остатком",
-    what: "Корреляция выбора варианта с баллом за остальные вопросы.",
+    term: "Корреляция с баллом теста",
+    what: "Связь выбора варианта ответа с баллом за весь тест.",
     marks: "У верного ответа положительная, у работающего дистрактора отрицательная.",
   },
   {
@@ -964,9 +951,9 @@ const GLOSSARY: Array<{ term: string; what: string; marks: string }> = [
     marks: "Если проходной балл попадает внутрь интервала, решение «сдал / не сдал» определяется ошибкой, а не подготовкой.",
   },
   {
-    term: "Наблюдение и n",
-    what: "Одно наблюдение — ответ одного участника на один вопрос; по умолчанию берётся первая завершённая попытка.",
-    marks: "Коэффициенты считаются с 30 наблюдений, надёжными становятся со 100. Трудность показывается с 10.",
+    term: "Наблюдение и N",
+    what: "Одно наблюдение — вопрос, выданный в одном завершённом прохождении. Какие попытки участника считать, задаёт фильтр «Попытки». У дискриминативности N своё: только прохождения, где выдано не меньше трёх вопросов темы.",
+    marks: "Коэффициенты считаются с 30 прохождений, надёжными становятся со 100. Трудность показывается с 10 наблюдений.",
   },
   {
     term: "Редакция вопроса",

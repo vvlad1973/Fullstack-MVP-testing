@@ -64,6 +64,28 @@ const CTX: ExportContext = {
 
 const PSYCHOMETRICS = computePsychometrics(RESPONSES, { questionById: QUESTIONS, minObservations: 10 });
 
+describe("itemsSheet — discrimination inside the topic (block 4)", () => {
+  it("prints N next to the coefficient and the reason where there is none", () => {
+    const rows = itemsSheet(CTX, PSYCHOMETRICS, new Map());
+    const head = rows.find(row => row[0] === "Вопрос")!;
+    const q1 = rows.find(row => row[0] === "q1")!;
+    const cell = (title: string) => q1[head.indexOf(title)];
+
+    // Two questions in the whole test: no passage has three of them.
+    expect(cell("Дискриминативность (r)")).toBe("—");
+    expect(cell("Прохождений в расчёте r")).toBe(0);
+    expect(cell("Почему r не посчитана")).toBe("в теме выдают меньше 3 вопросов");
+  });
+
+  it("a question nobody grades is named so, instead of «мало данных»", () => {
+    const [first] = PSYCHOMETRICS.items;
+    const items = [{ ...first, itemRestGap: "fewPassages" as const, notGraded: true as const }];
+    const rows = itemsSheet(CTX, { ...PSYCHOMETRICS, items }, new Map());
+    const head = rows.find(row => row[0] === "Вопрос")!;
+    expect(rows.at(-1)![head.indexOf("Почему r не посчитана")]).toBe("вопрос не оценивается");
+  });
+});
+
 describe("sampleHeader", () => {
   it("печатает условия отбора и режим попыток", () => {
     // Выгрузку читают отдельно от экрана: лист без условий невозможно ни повторить, ни
@@ -105,9 +127,10 @@ describe("itemsSheet", () => {
     // совсем другое утверждение, чем «посчитать было не на чем».
     const rows = itemsSheet(CTX, PSYCHOMETRICS, new Map());
     const q1 = rows.find(row => row[0] === "q1")!;
-    expect(q1[7]).toBe(50);
+    const declared = rows.find(row => row[0] === "Вопрос")!.findIndex(title => String(title).startsWith("Заявленная"));
+    expect(q1[declared]).toBe(50);
     const q2 = rows.find(row => row[0] === "q2")!;
-    expect(q2[7]).toBe("—");
+    expect(q2[declared]).toBe("—");
   });
 
   it("слабую дискриминативность называет тем же симптомом, что и экран", () => {

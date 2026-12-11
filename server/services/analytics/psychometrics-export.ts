@@ -13,6 +13,7 @@
 import type { ResponseFact } from "./response-matrix";
 import type { TestPsychometrics } from "./psychometrics";
 import type { AttemptPick } from "@shared/analytics/attempt-pick";
+import { ITEM_REST_GAP_TEXT } from "@shared/psychometrics/item-rest-gap";
 
 /** Строка «Попытки» шапки листа: правило словами, как его прочтёт тот, кому переслали файл. */
 const ATTEMPTS_HEADER: Record<AttemptPick, string> = {
@@ -87,7 +88,7 @@ export function itemsSheet(
   const rows: Cell[][] = sampleHeader(ctx, psychometrics.sample);
   rows.push([
     "Вопрос", "Текст", "Наблюдений", "Трудность", "Трудность с поправкой",
-    "Дискриминативность (r)", "Индекс дискриминации (D)", "Заявленная сложность (0 — легко, 100 — сложно)",
+    "Дискриминативность (r)", "Прохождений в расчёте r", "Почему r не посчитана", "Индекс дискриминации (D)", "Заявленная сложность (0 — легко, 100 — сложно)",
     "Медиана времени, с", "Доверие к трудности", "Доверие к коэффициентам", "Признаки",
   ]);
 
@@ -112,6 +113,9 @@ export function itemsSheet(
       num(item.difficulty),
       num(item.correctedDifficulty),
       num(item.itemRest),
+      item.itemRestPassages,
+      item.notGraded ? "вопрос не оценивается"
+        : item.itemRestGap === null || item.neverDelivered ? "" : ITEM_REST_GAP_TEXT[item.itemRestGap],
       num(item.discrimination),
       item.declaredDifficulty === null ? "—" : item.declaredDifficulty,
       item.timing === null ? "—" : Number((item.timing.medianMs / 1000).toFixed(1)),

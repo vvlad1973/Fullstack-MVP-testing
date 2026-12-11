@@ -19,9 +19,10 @@ import { LoadingState } from "@/components/loading-state";
 import { pluralize } from "@/lib/i18n";
 
 import { percentOfShare } from "../format";
-import { Tile } from "./item-breakdown";
+import { ItemRestTile, Tile } from "./item-breakdown";
+import type { ItemRestView } from "./item-rest";
 import { Labelled, Scale } from "./question-distribution";
-import { COEFFICIENT_MIN, num } from "./psychometrics-format";
+import { num } from "./psychometrics-format";
 import { TermHint } from "./term-hint";
 
 type Outcome = "success" | "partial" | "fail" | "exited" | "timeout";
@@ -95,15 +96,18 @@ function runsWord(n: number): string {
   return `${n} ${pluralize(n, "прогон", "прогона", "прогонов")}`;
 }
 
+/** Разбора вопроса нет — ни одного прохождения в расчёте. */
+const NO_ITEM_REST: ItemRestView = { itemRest: null, itemRestPassages: 0, itemRestGap: "fewPassages", observations: 0 };
+
 /** Свойства панели. */
 export interface SimulationAnalyticsProps {
   testId: string;
   questionId: string;
   /** Условия страницы — те же, что у ответов задания. */
   search: string;
-  /** Дискриминативность из разбора вопроса и число наблюдений под ней. */
-  itemRest: number | null;
-  observations: number;
+  /** Дискриминативность из разбора вопроса; `null` — разбора нет. */
+  itemRest: ItemRestView | null;
+  topicName?: string;
 }
 
 /**
@@ -112,7 +116,7 @@ export interface SimulationAnalyticsProps {
  * @param props - тест, вопрос, условия страницы и коэффициент разбора
  * @returns плитки и четыре карточки эскиза
  */
-export function SimulationAnalytics({ testId, questionId, search, itemRest, observations }: SimulationAnalyticsProps) {
+export function SimulationAnalytics({ testId, questionId, search, itemRest, topicName }: SimulationAnalyticsProps) {
   const url = `/api/analytics/tests/${testId}/questions/${questionId}/simulation${search}`;
   const { data, isLoading } = useQuery<SimulationStatsView>({ queryKey: [url] });
   const [stateKey, setStateKey] = useState<string | null>(null);
@@ -128,7 +132,6 @@ export function SimulationAnalytics({ testId, questionId, search, itemRest, obse
 
   const count = (o: Outcome) => data.outcomes.find(x => x.outcome === o)?.runs ?? 0;
   const share = (n: number) => (data.runs > 0 ? n / data.runs : 0);
-  const fewForCoefficients = observations < COEFFICIENT_MIN;
   const noProtocol = data.withProtocol === 0;
   const protocolNote = data.withProtocol === data.runs
     ? runsWord(data.runs)
@@ -147,9 +150,7 @@ export function SimulationAnalytics({ testId, questionId, search, itemRest, obse
         {data.meanShare === null
           ? <Tile entry="simShare" value="нет данных" empty caption="баллов у прогонов нет" />
           : <Tile entry="simShare" value={num(data.meanShare)} caption="по штрафам этого теста" />}
-        {itemRest === null || fewForCoefficients
-          ? <Tile entry="simItemRest" value="мало данных" empty caption={`нужно ${COEFFICIENT_MIN} наблюдений · собрано ${observations}`} />
-          : <Tile entry="simItemRest" value={num(itemRest)} caption="корреляция вопрос-остаток · хорошо от 0,30" />}
+        <ItemRestTile entry="simItemRest" view={itemRest ?? NO_ITEM_REST} topicName={topicName} />
         {data.duration === null
           ? <Tile entry="simDuration" value="нет данных" empty caption="длительность не измерялась" />
           : (

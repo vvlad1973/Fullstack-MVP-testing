@@ -209,7 +209,7 @@ describe("GET /api/analytics/tests/:testId — блоки экрана", () => {
       resultJson: { overallPercent: 100, overallPassed: true, totalPossiblePoints: 20, totalEarnedPoints: 20 },
     }]);
     storageMock.selectAnswersForTest.mockResolvedValue([
-      { questionId: "q1", result: "incorrect", userAnswer: 1, latencyMs: 42_000, origin: "telemetry" },
+      { attemptId: "lms-1", questionId: "q1", result: "incorrect", userAnswer: 1, latencyMs: 42_000, origin: "telemetry" },
     ]);
 
     const res = await request(makeApp()).get("/api/analytics/tests/test1").set("x-test-user", "a1");
@@ -295,8 +295,30 @@ describe("GET /api/analytics/tests/:testId — блоки экрана", () => {
     const byId = Object.fromEntries(
       res.body.questionStats.map((q: { questionId: string }) => [q.questionId, q]),
     );
-    expect(byId.q1).toMatchObject({ deliveredWeb: 2, skippedWeb: 0, skipShare: 0 });
-    expect(byId.q2).toMatchObject({ deliveredWeb: 2, skippedWeb: 1, skipShare: 50 });
+    expect(byId.q1).toMatchObject({ presentations: 2, totalAnswers: 2, skipShare: 0 });
+    expect(byId.q2).toMatchObject({ presentations: 2, totalAnswers: 1, skipShare: 50 });
+  });
+
+  it("говорит, у скольких прохождений LMS не сохранился состав выдачи, и не считает их в пропусках", async () => {
+    storageMock.getQuestionsByIds.mockImplementation(async (ids: string[]) => ids.map(id => ({
+      id, prompt: id, type: "single", topicId: "t1", difficulty: 50, tags: [], correctJson: { correctIndex: 0 },
+    })));
+    storageMock.getAllAttempts.mockResolvedValue([{
+      id: "web-1", testId: "test1", userId: "u1", startedAt: recently(2), finishedAt: recently(2),
+      variantJson: { sections: [{ questionIds: ["q1", "q2"] }] }, answersJson: { q1: 0 },
+      resultJson: { overallPercent: 50, overallPassed: false, totalPossiblePoints: 2, totalEarnedPoints: 1 },
+    }]);
+    storageMock.selectAnswersForTest.mockResolvedValue([
+      { attemptId: "lms-1", questionId: "q1", result: "correct", userAnswer: 0, latencyMs: null, origin: "telemetry" },
+    ]);
+
+    const res = await request(makeApp()).get("/api/analytics/tests/test1").set("x-test-user", "a1");
+
+    expect(res.body.unknownDelivery).toBe(1);
+    const byId = Object.fromEntries(res.body.questionStats.map((q: { questionId: string }) => [q.questionId, q]));
+    expect(byId.q1).toMatchObject({ presentations: 2, totalAnswers: 2, skipShare: 0 });
+    // Shown once, skipped by everybody: the row is there and the graded skip is a zero.
+    expect(byId.q2).toMatchObject({ presentations: 1, totalAnswers: 0, skipShare: 100, correctPercent: 0 });
   });
 
   it("метит задание, у которого сошлись признаки ревизии", async () => {

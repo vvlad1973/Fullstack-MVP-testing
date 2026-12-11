@@ -436,7 +436,7 @@ export function buildSimulationStats(input: ScenarioInput, facts: readonly SimFa
  *
  * @returns разброс либо `null`, когда прогонов нет
  */
-export function simulationSpread(answers: readonly unknown[]): { options: Array<{ label: string; share: number; key: Outcome }>; answered: number } | null {
+export function simulationSpread(answers: readonly unknown[]): { options: Array<{ label: string; count: number; share: number; key: Outcome }>; answered: number } | null {
   const counts = new Map<Outcome, number>();
   let total = 0;
   for (const answer of answers) {
@@ -447,7 +447,7 @@ export function simulationSpread(answers: readonly unknown[]): { options: Array<
   }
   if (total === 0) return null;
   return {
-    options: OUTCOMES.map((outcome) => ({ label: OUTCOME_LABEL[outcome], share: ((counts.get(outcome) ?? 0) / total) * 100, key: outcome })),
+    options: OUTCOMES.map((outcome) => ({ label: OUTCOME_LABEL[outcome], count: counts.get(outcome) ?? 0, share: ((counts.get(outcome) ?? 0) / total) * 100, key: outcome })),
     answered: total,
   };
 }

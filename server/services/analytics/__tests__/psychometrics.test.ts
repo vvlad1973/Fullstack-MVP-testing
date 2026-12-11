@@ -14,6 +14,8 @@ import {
   defaultVersionOf,
   type QuestionInfo,
 } from "../psychometrics";
+import { topicRestCorrelation } from "@shared/psychometrics/item-metrics";
+import { questionSpread } from "../answer-spread";
 import type { ResponseFact } from "../response-matrix";
 
 /** Заготовка наблюдения: всё, что не названо, для расчёта безразлично. */
@@ -88,8 +90,103 @@ describe("computePsychometrics", () => {
 
     expect(q1.observations).toBe(4);
     expect(q1.difficulty).toBe(0.75);
-    expect(q1.itemRest).toBeCloseTo(0.5222329678, 9);
+    // Four passages are a coincidence, not a coefficient: below 30 it is not sent at all.
+    expect(q1).toMatchObject({ itemRest: null, itemRestPassages: 4, itemRestGap: "fewPassages" });
     expect(q1.discrimination).toBe(1);
+  });
+
+  it("an answered question that nobody grades is marked; a graded one is not", () => {
+    const essay = fact({ questionId: "essay", respondentId: "A", scoreRatio: null });
+    const { items } = computePsychometrics([...RESPONSES, essay], CTX);
+    expect(items.find(i => i.questionId === "essay")?.notGraded).toBe(true);
+    expect(items.filter(i => i.questionId !== "essay").every(i => i.notGraded === undefined)).toBe(true);
+  });
+
+  describe("discrimination inside the topic (customer document, 6.3 and 6.4)", () => {
+    const topicOf: Record<string, string | null> = { a1: "A", a2: "A", a3: "A", b1: "B", b2: "B", free: null };
+    const ctx = {
+      minObservations: 10,
+      questionById: new Map(Object.entries(topicOf).map(([id, topicId]) =>
+        [id, question(id, { topicId, points: id === "a3" ? 3 : 1 })])),
+    };
+    /** `n` passages with all six questions; topic B contradicts topic A on purpose. */
+    const passages = (n: number, skip: (i: number) => string[] = () => []) =>
+      Array.from({ length: n }, (_, i) => {
+        const strong = i % 2 === 0;
+        const values: Record<string, number> = {
+          a1: strong ? 1 : 0, a2: strong ? 1 : 0, a3: i % 3 === 0 ? 1 : 0,
+          b1: strong ? 0 : 1, b2: strong ? 0 : 1, free: strong ? 1 : 0,
+        };
+        return Object.entries(values)
+          .filter(([id]) => !skip(i).includes(id))
+          .map(([questionId, scoreRatio]) => fact({ respondentId: `R${i}`, questionId, scoreRatio }));
+      }).flat();
+    const itemOf = (responses: ResponseFact[], id: string) =>
+      computePsychometrics(responses, ctx).items.find(i => i.questionId === id)!;
+
+    it("the rest is taken from the question's own topic and weighted by the price in the test", () => {
+      const item = itemOf(passages(120), "a1");
+      const expected = topicRestCorrelation("a1", passages(120)
+        .filter(f => topicOf[f.questionId] === "A")
+        .map(f => ({ respondentId: f.observationId, itemId: f.questionId, ratio: f.scoreRatio, possible: f.questionId === "a3" ? 3 : 1 })));
+
+      expect(item.itemRest).toBeCloseTo(expected.r!, 12);
+      expect(item).toMatchObject({ itemRestPassages: 120, itemRestGap: null, itemRestConfidence: "reliable" });
+      // Without the contradicting topic B the coefficient is positive.
+      expect(item.itemRest!).toBeGreaterThan(0);
+    });
+
+    it("the maximum reported by the passage wins over the price in the test", () => {
+      const reported = passages(60).map(f => (f.questionId === "a3" ? { ...f, score: f.scoreRatio! * 1, maxScore: 1 } : f));
+      expect(itemOf(reported, "a1").itemRest).not.toBeCloseTo(itemOf(passages(60), "a1").itemRest!, 3);
+    });
+
+    it("a topic that delivers two questions names the reason, whatever the sample", () => {
+      expect(itemOf(passages(200), "b1")).toMatchObject({
+        itemRest: null, itemRestPassages: 0, itemRestGap: "shortTopic", itemRestConfidence: "insufficient",
+        coefficientConfidence: "reliable",
+      });
+      // The rule is more important than the lack of data: here the number will never appear.
+      expect(itemOf(passages(5), "b1").itemRestGap).toBe("shortTopic");
+    });
+
+    it("N counts only the passages with three questions of the topic", () => {
+      const item = itemOf(passages(120, i => (i < 40 ? ["a3"] : [])), "a1");
+      expect(item).toMatchObject({ observations: 120, itemRestPassages: 80, itemRestConfidence: "tentative" });
+    });
+
+    it("the levels of trust change at 30 and at 100 passages", () => {
+      const level = (n: number) => itemOf(passages(n), "a1");
+      expect(level(29)).toMatchObject({ itemRest: null, itemRestGap: "fewPassages", itemRestConfidence: "insufficient" });
+      expect(level(30)).toMatchObject({ itemRestGap: null, itemRestConfidence: "tentative" });
+      expect(level(99).itemRestConfidence).toBe("tentative");
+      expect(level(100).itemRestConfidence).toBe("reliable");
+    });
+
+    it("the same score for everybody is its own reason", () => {
+      const flat = passages(60).map(f => (f.questionId === "a1" ? { ...f, scoreRatio: 1 } : f));
+      expect(itemOf(flat, "a1")).toMatchObject({ itemRest: null, itemRestPassages: 60, itemRestGap: "flatScore" });
+    });
+
+    it("a question without a topic is compared with the whole test", () => {
+      expect(itemOf(passages(60), "free")).toMatchObject({ itemRestPassages: 60, itemRestGap: null });
+    });
+
+    it("flags follow the coefficient that is shown, D keeps its own count", () => {
+      // b1 has no r, but D over the whole test is negative on 200 observations.
+      const b1 = itemOf(passages(200), "b1");
+      expect(b1.discrimination!).toBeLessThan(0);
+      expect(b1.flags.negativeDiscrimination).toBe(true);
+      expect(b1.flags.weakDiscrimination).toBe(false);
+    });
+
+    it("an edition has its own count and reason", () => {
+      const responses = passages(60).map(f => (f.questionId === "a1" && Number(f.respondentId!.slice(1)) < 20
+        ? { ...f, psychoHash: "old" } : f));
+      const versions = computeItemBreakdown(responses, ctx, "a1", [0])!.versions;
+      expect(versions.find(v => v.psychoHash === "old")).toMatchObject({ itemRest: null, itemRestPassages: 20, itemRestGap: "fewPassages" });
+      expect(versions.find(v => v.psychoHash === "hash-1")).toMatchObject({ itemRestPassages: 40, itemRestGap: null });
+    });
   });
 
   it("поправка на угадывание считается только там, где вероятность вычислима", () => {
@@ -426,6 +523,24 @@ describe("computeItemBreakdown", () => {
     expect(breakdown.options![0].restCorrelation!).toBeGreaterThan(0);
   });
 
+  it("число и доля варианта — те же, что в колонке «Что отвечали»: пропуск в знаменатель не входит", () => {
+    // W4 skipped, W3 came from an LMS export, which sends the index as a string.
+    const answers = CHOICES.map(f => (f.questionId !== "q1" ? f
+      : f.respondentId === "W4" ? { ...f, answer: undefined }
+        : f.respondentId === "W3" ? { ...f, answer: "1" } : f));
+    const breakdown = computeItemBreakdown(answers, CTX_4, "q1", [0])!;
+    const column = questionSpread(
+      { type: "single", dataJson: CTX_4.questionById.get("q1")!.dataJson, correctJson: { correctIndex: 0 } },
+      answers.filter(f => f.questionId === "q1").map(f => f.answer),
+    )!;
+
+    expect(breakdown.optionAnswers).toBe(7);
+    expect(column.answered).toBe(7);
+    expect(breakdown.options!.map(o => o.count)).toEqual([4, 3, 0, 0]);
+    expect(breakdown.options!.map(o => o.count)).toEqual(column.options.map(o => o.count));
+    expect(breakdown.options!.map(o => Math.round(o.share * 1000) / 10)).toEqual(column.options.map(o => o.share));
+  });
+
   it("мёртвый вариант и инвертированный называются признаками", () => {
     const breakdown = computeItemBreakdown(CHOICES, CTX_4, "q1", [0])!;
 
@@ -724,6 +839,9 @@ describe("вопросы пула без наблюдений (решение в
       difficulty: null,
       correctedDifficulty: null,
       itemRest: null,
+      itemRestPassages: 0,
+      itemRestGap: "fewPassages",
+      itemRestConfidence: "insufficient",
       discrimination: null,
       timing: null,
       timingFlags: { rushed: false, slow: false },

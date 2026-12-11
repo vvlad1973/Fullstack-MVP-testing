@@ -72,11 +72,13 @@ const standardAnalytics = () => ({
       subtopics: [],
     },
   ],
+  unknownDelivery: 3,
+  exposureWindowMonths: 6,
   questionStats: [
     {
       questionId: "q1", questionPrompt: "Что такое бюджет?", questionType: "single",
       topicId: "top1", topicName: "Бюджет", difficulty: 2,
-      totalAnswers: 10, gradedAnswers: 10, correctAnswers: 7, correctPercent: 70,
+      presentations: 12, totalAnswers: 10, gradedAnswers: 10, correctAnswers: 7, correctPercent: 70,
       skipShare: 0, exposurePercent: 80, latencyMedianMs: 42_000, latencySampleSize: 10,
       reviewFlags: [],
     },
@@ -372,6 +374,9 @@ describe("<TestAnalyticsPage />", () => {
     // Э4б: экспозиция — в наборе колонок «Показы и пропуски».
     fireEvent.click(screen.getByRole("button", { name: "Показы и пропуски" }));
     expect(await screen.findByText("80 %")).toBeInTheDocument();
+    // Неизвестный состав выдачи и окно экспозиции сервер называет один раз на таблицу.
+    expect(screen.getByText(/^не меньше 12$/)).toBeInTheDocument();
+    expect(screen.getByText(/за 6 месяцев, от фильтра не зависят/)).toBeInTheDocument();
   });
 
   it("берёт трудность и дискриминативность из расчёта психометрики (PRD-66 FR-02, FR-03)", async () => {
@@ -382,6 +387,7 @@ describe("<TestAnalyticsPage />", () => {
         questionId: "q1", observations: 40, difficulty: 0.62, correctedDifficulty: null,
         itemRest: 0.31, discrimination: null, declaredDifficulty: null,
         difficultyConfidence: "reliable", coefficientConfidence: "reliable",
+        itemRestPassages: 40, itemRestGap: null, itemRestConfidence: "tentative",
         flags: { tooHard: false, tooEasy: false, negativeDiscrimination: false, atChanceLevel: false },
         timingFlags: { rushed: false, slow: false },
       }],
@@ -393,10 +399,10 @@ describe("<TestAnalyticsPage />", () => {
     fireEvent.click(screen.getByRole("tab", { name: "Вопросы" }));
 
     await waitFor(() => expect(screen.getByText("0,62")).toBeInTheDocument());
-    expect(screen.getByRole("button", { name: /Разбор вопроса/ })).toBeInTheDocument();
+    expect(screen.getByText("0,31 (N = 40)")).toBeInTheDocument();
 
     // Э2: разбор вопроса — свой адрес уровня, а не состояние страницы.
-    fireEvent.click(screen.getByRole("button", { name: /Разбор вопроса/ }));
+    fireEvent.click(screen.getByText("Что такое бюджет?"));
     expect(memory.history.at(-1)).toBe("/author/analytics/tests/t1/questions/q1");
   });
 
@@ -417,11 +423,12 @@ describe("<TestAnalyticsPage />", () => {
       questionId: "q1", prompt: "Какая мера относится к антикоррупционным?", questionType: "single",
       topicName: "Право и комплаенс",
       item: {
-        observations: 268, difficulty: 0.41, correctedDifficulty: 0.21, itemRest: 0.34, discrimination: 0.38,
+        observations: 268, difficulty: 0.41, correctedDifficulty: 0.21, itemRest: 0.34, itemRestPassages: 268, itemRestGap: null, discrimination: 0.38,
         declaredDifficulty: 60, timing: { medianMs: 48_000, q1Ms: 31_000, q3Ms: 82_000, measured: 244 },
       },
       groups: { size: 72, share: 0.27, topDifficulty: 0.68, bottomDifficulty: 0.19 },
       options: [],
+      presentation: { presentations: 268, answers: 262, skipShare: 2.2, unknownPassages: 0 },
     };
     fetchMock.mockImplementation(async (input: string) => {
       const u = String(input);
@@ -453,6 +460,7 @@ describe("<TestAnalyticsPage />", () => {
 
     // Э3.3: сам вопрос и его настройки в тесте, другие тесты, переходы и действия.
     expect(await screen.findByText("Вопрос в этом тесте")).toBeInTheDocument();
+    expect(screen.getByText("Право и комплаенс · 268 предъявлений, 262 ответа")).toBeInTheDocument();
     expect(screen.getByText("настроено в тесте")).toBeInTheDocument();
     expect(screen.getByText("выдаётся")).toBeInTheDocument();
     // PRD-70 FR-50: другие тесты и редакции — на странице вопроса банка; здесь — карточка с переходом.
@@ -504,6 +512,7 @@ describe("<TestAnalyticsPage />", () => {
           questionId: "q1", observations: 40, difficulty: 0.62, correctedDifficulty: null,
           itemRest: 0.31, discrimination: null, declaredDifficulty: null,
           difficultyConfidence: "reliable", coefficientConfidence: "reliable",
+        itemRestPassages: 40, itemRestGap: null, itemRestConfidence: "tentative",
           flags: { tooHard: false, tooEasy: false, negativeDiscrimination: false, atChanceLevel: false },
           timingFlags: { rushed: false, slow: false },
         }],
@@ -558,6 +567,7 @@ describe("<TestAnalyticsPage />", () => {
         questionId: "q1", observations: 40, difficulty: 0.62, correctedDifficulty: null,
         itemRest: 0.31, discrimination: null, declaredDifficulty: null,
         difficultyConfidence: "reliable", coefficientConfidence: "reliable",
+        itemRestPassages: 40, itemRestGap: null, itemRestConfidence: "tentative",
         flags: { tooHard: false, tooEasy: false, negativeDiscrimination: false, atChanceLevel: false },
         timingFlags: { rushed: false, slow: false },
       }],
@@ -787,6 +797,7 @@ describe("<TestAnalyticsPage />", () => {
               questionId: "s1", observations: 0, difficulty: null, correctedDifficulty: null,
               itemRest: null, discrimination: null, declaredDifficulty: null,
               difficultyConfidence: "insufficient", coefficientConfidence: "insufficient",
+              itemRestPassages: 0, itemRestGap: "fewPassages", itemRestConfidence: "insufficient",
               flags: { tooHard: false, tooEasy: false, negativeDiscrimination: false, atChanceLevel: false },
               timingFlags: { rushed: false, slow: false },
             }],

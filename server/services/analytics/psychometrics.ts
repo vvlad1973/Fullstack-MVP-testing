@@ -18,8 +18,9 @@ import {
   difficulty as difficultyOf,
   discriminationIndex,
   guessingCorrectedDifficulty,
-  itemRestCorrelation,
+  topicRestCorrelation,
   type ItemResponse,
+  type PricedResponse,
 } from "@shared/psychometrics/item-metrics";
 import {
   alphaOf,
@@ -34,6 +35,7 @@ import {
   type Reliability,
   type ReliabilityGap,
 } from "@shared/psychometrics/reliability";
+import type { ItemRestGap } from "@shared/psychometrics/item-rest-gap";
 import { analyseUnits, type UnitAnalysis } from "@shared/psychometrics/units";
 import {
   coefficientConfidence,
@@ -53,6 +55,7 @@ import {
   type TimingSummary,
 } from "@shared/psychometrics/timing";
 
+import { chosenOptions } from "./answer-spread";
 import type { ResponseFact } from "./response-matrix";
 
 /** Что известно о задании помимо наблюдений за ним. */
@@ -68,6 +71,21 @@ export interface QuestionInfo {
   correctJson?: unknown;
   /** Трудность, заявленная автором (PRD-16, необязательна); `null` — сравнивать не с чем. */
   difficulty: number | null;
+  /** Topic of the question: discrimination is measured inside it. `null` — inside the whole test. */
+  topicId?: string | null;
+  /** Price of the question in this test; used when the passage did not report a maximum. */
+  points?: number;
+}
+
+/** Discrimination inside the topic with its sample — the same for a question and for an edition. */
+export interface ItemRestFacts {
+  /** The coefficient; `null` — there is none, and `itemRestGap` says why. */
+  itemRest: number | null;
+  /** N: passages that entered the computation. */
+  itemRestPassages: number;
+  itemRestGap: ItemRestGap | null;
+  /** Trust in the coefficient, by N. */
+  itemRestConfidence: ConfidenceLevel;
 }
 
 /** Условия, в которых считается психометрика. */
@@ -91,7 +109,7 @@ export interface PsychometricsContext {
 }
 
 /** Психометрика ОДНОГО задания. */
-export interface ItemPsychometrics {
+export interface ItemPsychometrics extends ItemRestFacts {
   questionId: string;
   /** Наблюдений, где задание было выдано и оценено. */
   observations: number;
@@ -106,13 +124,14 @@ export interface ItemPsychometrics {
   difficulty: number | null;
   /** Трудность с поправкой на угадывание; `null` — к этому типу неприменима (FR-17a). */
   correctedDifficulty: number | null;
-  /** Корреляция задание-остаток. */
-  itemRest: number | null;
   /** Индекс крайних групп `D`. */
   discrimination: number | null;
   timing: TimingSummary | null;
   timingFlags: TimingFlags;
-  /** Уровни доверия — РАЗНЫЕ у описательных величин и коэффициентов (FR-04, FR-38a). */
+  /**
+   * Уровни доверия — РАЗНЫЕ у описательных величин и коэффициентов (FR-04, FR-38a). Both go by
+   * `observations`; `coefficientConfidence` is the trust in `D`, the topic coefficient has its own.
+   */
   difficultyConfidence: ConfidenceLevel;
   coefficientConfidence: ConfidenceLevel;
   flags: ItemFlags;
@@ -124,6 +143,8 @@ export interface ItemPsychometrics {
    * «под подозрением» она не входит. Отсутствует у строк, построенных по ответам.
    */
   neverDelivered?: true;
+  /** Delivered, but no answer was ever graded: a free-text answer or a question of a questionnaire. */
+  notGraded?: true;
 }
 
 /** Признаки задания — симптомы, названные числами, а не приговор (FR-50). */
@@ -310,6 +331,45 @@ function asUnits(responses: readonly ResponseFact[]): ItemResponse[] {
 }
 
 /**
+ * Discrimination of a question inside its topic, or the reason there is none.
+ *
+ * The weight of an answer is the maximum its passage reported; an import reports none, and then
+ * the price of the question in the test is taken.
+ *
+ * @param questionId the question
+ * @param responses answers of the selection; of the question itself — only those to be measured
+ * @param questionById questions of the test
+ */
+function itemRestOf(
+  questionId: string,
+  responses: readonly ResponseFact[],
+  questionById: PsychometricsContext["questionById"],
+): ItemRestFacts {
+  const topicId = questionById.get(questionId)?.topicId ?? null;
+  const own: PricedResponse[] = [];
+  let observations = 0;
+  for (const r of responses) {
+    if (r.questionId === questionId && r.scoreRatio !== null) observations += 1;
+    const question = questionById.get(r.questionId);
+    if (topicId !== null && (question?.topicId ?? null) !== topicId) continue;
+    own.push({
+      respondentId: r.observationId,
+      itemId: r.questionId,
+      ratio: r.scoreRatio,
+      possible: r.maxScore ?? question?.points ?? 1,
+    });
+  }
+  const { r, passages } = topicRestCorrelation(questionId, own);
+  const itemRestConfidence = coefficientConfidence(passages);
+  // The rule of three comes first: where a topic delivers two questions, waiting for more
+  // passages is useless, and «мало данных» would promise a number that never appears.
+  const itemRestGap: ItemRestGap | null = observations > 0 && passages === 0
+    ? "shortTopic"
+    : itemRestConfidence === "insufficient" ? "fewPassages" : r === null ? "flatScore" : null;
+  return { itemRest: itemRestGap === null ? r : null, itemRestPassages: passages, itemRestGap, itemRestConfidence };
+}
+
+/**
  * Строка вопроса пула, которого выборка не видела: «Вопрос ещё не выдавался».
  *
  * Все величины пустые, доверие — «недостаточно», признаков нет: судить не на чем, и это не
@@ -324,6 +384,9 @@ function neverDeliveredItem(questionId: string, question: QuestionInfo | undefin
     difficulty: null,
     correctedDifficulty: null,
     itemRest: null,
+    itemRestPassages: 0,
+    itemRestGap: "fewPassages",
+    itemRestConfidence: "insufficient",
     discrimination: null,
     timing: null,
     timingFlags: { rushed: false, slow: false },
@@ -378,7 +441,8 @@ export function computePsychometrics(
       ? guessingCorrectedDifficulty(p, optionCountOf(question))
       : null;
 
-    const itemRest = itemRestCorrelation(questionId, graded);
+    const rest = itemRestOf(questionId, responses, ctx.questionById);
+    const { itemRest } = rest;
     const groups = discriminationIndex(questionId, graded, ability);
     const timing = summariseTiming(facts.map(f => f.latencyMs));
     const rushed = rushedShare(facts.map(f => f.latencyMs), question?.prompt.length ?? 0);
@@ -391,9 +455,9 @@ export function computePsychometrics(
     const tooEasy = descriptiveEnough && p !== null && p > TOO_EASY;
     // Достаточно ОДНОГО из двух показателей: они считаются по-разному и ловят разное, а
     // симптом у них один — сильные ошибаются чаще слабых (FR-16).
-    const negativeDiscrimination = coefficientEnough
-      && ((itemRest !== null && itemRest <= NEGATIVE_DISCRIMINATION)
-        || (groups !== null && groups.index <= NEGATIVE_DISCRIMINATION));
+    // Each is trusted by its own sample: `r` is `null` until its passages suffice.
+    const negativeDiscrimination = (itemRest !== null && itemRest <= NEGATIVE_DISCRIMINATION)
+      || (coefficientEnough && groups !== null && groups.index <= NEGATIVE_DISCRIMINATION);
 
     items.push({
       questionId,
@@ -415,7 +479,7 @@ export function computePsychometrics(
         ), new Set<string>()).size) / ability.size,
       difficulty: p,
       correctedDifficulty: corrected,
-      itemRest,
+      ...rest,
       discrimination: groups?.index ?? null,
       timing,
       timingFlags: timingFlags(timing, rushed, testTiming?.medianMs ?? null, p),
@@ -442,14 +506,14 @@ export function computePsychometrics(
         // У вопроса крайней трудности `r` близка к нулю ПО ПОСТРОЕНИЮ: баллы почти у всех
         // одинаковы, различать нечем. Там причина — трудность, и ярлык про различение, стоящий
         // в ранге выше, вытеснил бы настоящий диагноз «Слишком трудный / лёгкий».
-        weakDiscrimination: coefficientEnough
-          && !negativeDiscrimination
+        weakDiscrimination: !negativeDiscrimination
           && !tooHard
           && !tooEasy
           && itemRest !== null
           && itemRest >= 0
           && itemRest < WEAK_DISCRIMINATION,
       },
+      ...(observations === 0 ? { notGraded: true as const } : {}),
     });
   }
 
@@ -544,18 +608,18 @@ export function computePsychometrics(
   };
 }
 
-/** Одна редакция содержания задания в выборке (FR-49). */
-export interface ItemVersion {
+/**
+ * Одна редакция содержания задания в выборке (FR-49).
+ *
+ * The coefficient is computed over the answers to THIS edition; below the threshold it is `null`
+ * (FR-05): a correlation of a dozen answers is noise, and between two rows of one table it would
+ * read as «it got worse after the edit».
+ */
+export interface ItemVersion extends ItemRestFacts {
   /** Отпечаток редакции; `null` — серия «версия неизвестна» (FR-09c). */
   psychoHash: string | null;
   observations: number;
   difficulty: number | null;
-  /**
-   * Корреляция вопрос-остаток по наблюдениям ЭТОЙ редакции; `null` — наблюдений меньше порога
-   * коэффициентов (FR-05): корреляция по десятку ответов — шум, и в таблице версий, где рядом
-   * стоят две редакции, она читалась бы как «после правки стало хуже».
-   */
-  itemRest: number | null;
   /** Когда по этой редакции отвечали впервые и в последний раз — ею и различают версии. */
   firstAt: string;
   lastAt: string;
@@ -582,6 +646,9 @@ export interface ItemBreakdown {
     index: number;
     label: string;
     correct: boolean;
+    /** How many answers chose the option. */
+    count: number;
+    /** Share of the received answers, 0-1. */
     share: number;
     bottomShare: number | null;
     topShare: number | null;
@@ -590,6 +657,8 @@ export interface ItemBreakdown {
     inverted: boolean;
     correctButWeak: boolean;
   }> | null;
+  /** Answers the option counts are taken of (skips excluded); `null` — no option analysis. */
+  optionAnswers: number | null;
   /**
    * Э4а: сопоставление, ранжирование и пропуски — разбор по единицам (пары, места, пропуски) с
    * теми же крайними группами, что у вариантов; `null` — у задания единиц нет.
@@ -602,13 +671,12 @@ export interface ItemBreakdown {
  *
  * Сопоставление, ранжирование и распределение баллов сюда не идут (FR-27): «вариантов» там нет,
  * а есть пары, порядок и доли, и дистракторный анализ над ними бессмыслен.
+ *
+ * The answer is read by the same function as the «Что отвечали» column, so both screens count the
+ * same choices.
  */
-function chosenIndexes(type: string, answer: unknown): number[] | null {
-  if (type === "single") return typeof answer === "number" ? [answer] : [];
-  if (type === "multiple") {
-    return Array.isArray(answer) ? answer.filter((i): i is number => typeof i === "number") : [];
-  }
-  return null;
+function chosenIndexes(type: string, answer: unknown, optionCount: number): number[] | null {
+  return type === "single" || type === "multiple" ? chosenOptions(answer, optionCount) : null;
 }
 
 /** Подписи вариантов задания — то, что видел участник. */
@@ -644,7 +712,7 @@ export function computeItemBreakdown(
    */
   psychoHash?: string | null,
 ): ItemBreakdown | null {
-  const versions = versionsOf(responses, questionId);
+  const versions = versionsOf(responses, questionId, ctx.questionById);
   // Отбор по редакции делается ДО расчёта: иначе плитки считались бы по всей выборке, а
   // таблица версий обещала бы, что показана одна.
   if (psychoHash !== undefined) {
@@ -665,7 +733,7 @@ export function computeItemBreakdown(
   let applicable = labels.length > 0;
   for (const response of responses) {
     if (response.questionId !== questionId) continue;
-    const chosen = chosenIndexes(question?.type ?? "", response.answer);
+    const chosen = chosenIndexes(question?.type ?? "", response.answer, labels.length);
     if (chosen === null) {
       applicable = false;
       break;
@@ -706,6 +774,7 @@ export function computeItemBreakdown(
         index: option.index,
         label: labels[option.index] ?? `Вариант ${option.index + 1}`,
         correct: option.correct,
+        count: option.count,
         share: option.share,
         bottomShare: option.bottomShare,
         topShare: option.topShare,
@@ -713,6 +782,7 @@ export function computeItemBreakdown(
         ...flagsOf(option),
       }))
       : null,
+    optionAnswers: analysis?.answered ?? null,
     units,
   };
 }
@@ -735,7 +805,7 @@ export function defaultVersionOf(
   questionId: string,
   currentHash: string | null,
 ): string | null | undefined {
-  const versions = versionsOf(responses, questionId);
+  const versions = versionsOf(responses, questionId, new Map());
   if (versions.length <= 1) return undefined;
   if (currentHash !== null && versions.some(v => v.psychoHash === currentHash)) return currentHash;
   // Серий больше одной, а «версия неизвестна» — только одна из них: серия с отпечатком есть.
@@ -748,7 +818,11 @@ export function defaultVersionOf(
  * Порядок — по последнему наблюдению, новые сверху: после правки автор смотрит на свежую
  * серию, а прежняя нужна ему для сравнения, а не наоборот.
  */
-function versionsOf(responses: readonly ResponseFact[], questionId: string): ItemVersion[] {
+function versionsOf(
+  responses: readonly ResponseFact[],
+  questionId: string,
+  questionById: PsychometricsContext["questionById"],
+): ItemVersion[] {
   const byHash = new Map<string | null, ResponseFact[]>();
   for (const response of responses) {
     if (response.questionId !== questionId) continue;
@@ -764,14 +838,12 @@ function versionsOf(responses: readonly ResponseFact[], questionId: string): Ite
     // Остаток — ТЕ ЖЕ остальные вопросы, что у общей корреляции карточки; от этого вопроса
     // берутся только ответы на эту редакцию. Иначе числа двух строк считались бы по разным
     // правилам, и сравнение «до и после правки» ничего бы не доказывало.
-    const graded = asUnits(responses.filter(r => r.questionId !== questionId || r.psychoHash === hash));
+    const measured = responses.filter(r => r.questionId !== questionId || r.psychoHash === hash);
     out.push({
       psychoHash: hash,
       observations: scored.length,
       difficulty: difficultyOf(asUnits(scored)),
-      itemRest: coefficientConfidence(scored.length) === "insufficient"
-        ? null
-        : itemRestCorrelation(questionId, graded),
+      ...itemRestOf(questionId, measured, questionById),
       firstAt: new Date(Math.min(...times)).toISOString(),
       lastAt: new Date(Math.max(...times)).toISOString(),
     });

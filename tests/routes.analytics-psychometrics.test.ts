@@ -412,6 +412,11 @@ describe("GET /analytics/psychometrics/:testId", () => {
       });
     });
 
+    it("a blank in the question is a line, not its id — as in the other column sets", async () => {
+      storageMock.getQuestionsByIds.mockResolvedValue([Q("q1", { prompt: "Срок — {{days}} дней" })]);
+      expect((await ask()).body.items[0].prompt).toBe("Срок — ______ дней");
+    });
+
     /** Строки листа книги, пришедшей файлом. */
     async function sheetOf(path: string, sheet: string): Promise<unknown[][]> {
       const res = await request(makeApp())
@@ -703,6 +708,9 @@ describe("GET /analytics/psychometrics/:testId", () => {
       expect(res.body.topicName).toBe("Тема");
       expect(res.body.tags).toEqual(["Антикоррупция"]);
       expect(res.body.currentVersion).toBe("hash-1");
+      // Block 4: the subtitle names presentations and answers, the r tile its sample and reason.
+      expect(res.body.presentation).toEqual({ presentations: 2, answers: 2, skipShare: 0, unknownPassages: 0 });
+      expect(res.body.item).toMatchObject({ itemRest: null, itemRestPassages: 0, itemRestGap: "shortTopic" });
       // Редакция одна — выбирать нечего, и карточка считается по всей выборке.
       expect(res.body).not.toHaveProperty("selectedVersion");
     });

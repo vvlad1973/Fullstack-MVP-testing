@@ -3172,6 +3172,9 @@
    НЕ различаются, различают их колонки и подписи (FR-26c). */
 .tb-psy-scale { display: flex; align-items: center; gap: var(--ou-space-2); }
 .tb-psy-scale__value { min-width: 44px; text-align: right; }
+/* «26 (65 %)» перед полосой: место под число одно на все строки, иначе полосы начинались бы с
+   разных мест и их длины нельзя было бы сравнить глазом. */
+.tb-psy-scale--count .tb-psy-scale__value { min-width: 88px; white-space: nowrap; }
 .tb-psy-scale__track {
   flex: 1;
   height: var(--ou-space-2);
@@ -3371,28 +3374,14 @@
 }
 .tb-float-hint__title { display: block; font-weight: 600; margin-bottom: 2px; }
 
-/* ─── Э4а: распределение ответов (approved/e4a-answer-distribution.html) ─────
-   Сжатый вид в ячейке: подпись не длиннее двух строк, полоса на всю ширину. Легенда
-   подсказки — разметка ChartLegendList (как у DonutChart): на тёмном пузыре подписи
-   наследуют его цвет, базовая высота легенды кольца (flex 200px) снята — в столбике
-   она растягивала пузырь на 200 px пустоты. */
-.tb-dist { display: block; width: 100%; outline-offset: 2px; }
+/* ─── Распределение ответов (approved/analytics-questions.html) ──────────────
+   Сжатый вид в ячейке: подпись и «число (процент)» строкой, под ними полоса на всю ширину. */
+.tb-dist { width: 100%; }
 /* Горизонтальные полосы ячейки (решение владельца 2026-10-04): подпись ответа обрезается
    многоточием, доля справа не переносится. */
 .tb-hbar__head { min-width: 0; }
 .tb-hbar__label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tb-hbar__value { flex-shrink: 0; font-variant-numeric: tabular-nums; }
-.tb-clamp-2 {
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-  white-space: normal;
-}
-.tb-float-hint--legend { width: 300px; max-width: 300px; }
-.tb-float-hint--legend .ou-donut__legend { flex: none; gap: var(--ou-space-1); }
-.tb-float-hint--legend .ou-donut__legend-item,
-.tb-float-hint--legend .ou-donut__legend-name { color: inherit; white-space: normal; }
 .tb-no-value { display: inline-flex; text-align: center; overflow-wrap: normal; }
 /* Метка цвета ответа в полном виде — та же, что в легенде полосы (размер метки легенды DS). */
 .tb-dist-dot { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: var(--ou-space-2); vertical-align: 0; }
@@ -3401,6 +3390,9 @@
    в 8 % он вылезал на соседний заголовок (приёмка Э4а). */
 .tb-qtable .ou-grid__th.ou-grid__th--center { display: block; text-align: center; }
 .tb-qtable .ou-grid__th.ou-grid__th--center > svg { display: inline-block; vertical-align: -2px; margin-left: var(--ou-space-1); }
+/* Доли рассчитаны на широкий экран. В узком окне таблица не сжимается, а прокручивается вбок
+   (первая колонка закреплена): сжатые, числа и заголовки налезали на соседние колонки. */
+.tb-qtable .ou-grid__table { min-width: 1040px; }
 /* Колонки чисел в 8 % (1440 px — около 85 px): слово «Трудность» со значком и «применимо»
    не помещались в ячейку с отступами по 8 px. Боковой отступ — 4 px, сетка 4 px. */
 .tb-qtable .ou-grid__th.ou-grid__th--center,

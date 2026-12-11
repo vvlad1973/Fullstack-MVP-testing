@@ -165,7 +165,7 @@ export function isBlankAnswer(answer: unknown): boolean {
  *
  * @param fact one answer row
  */
-function isSkip(fact: AnswerFact): boolean {
+export function isSkip(fact: AnswerFact): boolean {
   return isBlankAnswer(fact.answer) && fact.result !== "correct" && !((fact.earnedPoints ?? 0) > 0);
 }
 

@@ -166,7 +166,7 @@ export async function evaluateTestQuality(testId: string): Promise<TestQuality |
       flag: questionFlag(item, heuristic),
       suspicious: isSuspicious(item, heuristic),
       rank: suspicionRank(item, heuristic),
-      enoughData: !isThin(item),
+      enoughData: !isThin(item) && !item.notGraded,
       observations: item.observations,
       // То же преобразование, что у колонки «Сложность: задана → по ответам».
       hardness: fewForDifficulty ? null : Math.round((1 - (item.difficulty as number)) * 100),

@@ -17,6 +17,10 @@
 import { Router, type Request, type Response } from "express";
 import ExcelJS from "exceljs";
 
+import { renderBlanksText } from "@shared/questions/blanks-render";
+import { plainPromptOf } from "@shared/questions/prompt-format";
+import { questionLabel } from "@shared/questions/question-label";
+
 import { config } from "../../config";
 import { logger } from "../../logger";
 import { requirePermission } from "../../middleware/auth";
@@ -36,6 +40,7 @@ import {
   testSheet,
   type ExportContext,
 } from "../../services/analytics/psychometrics-export";
+import { questionPresentation } from "../../services/analytics/question-presentation";
 import { computeScalePsychometrics } from "../../services/analytics/scale-psychometrics";
 import { toMeasurementSpecs } from "../../services/scale-domain";
 import { loadDeliveryPool } from "../../services/delivery-pool";
@@ -140,7 +145,8 @@ router.get(
         const topics = new Map((await storage.getTopics()).map(topic => [topic.id, topic.name]));
         const questionRows = await storage.getQuestionsByIds(psychometrics.items.map(i => i.questionId));
         const labels = new Map(questionRows.map(q => [q.id, {
-          prompt: q.prompt,
+          // The same words as in the other column sets of the table: a blank is «______», not its id.
+          prompt: plainPromptOf({ ...q, prompt: renderBlanksText(questionLabel(q), { mode: "dash" }) }),
           topicName: topics.get(q.topicId) ?? "",
           questionType: q.type,
         }]));
@@ -265,6 +271,8 @@ router.get(
             prompt: questionById.get(item.questionId)?.prompt ?? "",
             difficulty: item.difficulty,
             itemRest: item.itemRest,
+            itemRestPassages: item.itemRestPassages,
+            itemRestGap: item.itemRestGap,
             observations: item.observations,
           })),
         });
@@ -351,7 +359,8 @@ router.get(
       const filter = readTestFilterQuery(req, testId);
       const scope = await analyticsScope(req);
       const { grade, questionById } = await buildGrader(testId);
-      const { responses } = await loadResponseMatrix(filter, scope, grade);
+      const matrix = await loadResponseMatrix(filter, scope, grade);
+      const { responses } = matrix;
 
       const [question] = await storage.getQuestionsByIds([questionId]);
       const currentVersion = question?.psychoHash ?? null;
@@ -386,6 +395,8 @@ router.get(
 
       res.json({
         ...breakdown,
+        // «268 предъявлений, 262 ответа»: the same rule as the columns of the table.
+        presentation: questionPresentation(questionId, matrix, version),
         questionId,
         prompt: question?.prompt ?? questionById.get(questionId)?.prompt ?? "",
         questionType: question?.type ?? questionById.get(questionId)?.type ?? "",

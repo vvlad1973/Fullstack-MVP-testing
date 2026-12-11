@@ -63,6 +63,7 @@ describe("чтение прогона", () => {
     expect(spread?.options.map((o) => [o.key, Math.round(o.share)])).toEqual([
       ["success", 33], ["partial", 0], ["fail", 33], ["exited", 33], ["timeout", 0],
     ]);
+    expect(spread?.options.map((o) => o.count)).toEqual([1, 0, 1, 1, 0]);
   });
 });
 
