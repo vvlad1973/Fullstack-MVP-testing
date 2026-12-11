@@ -159,3 +159,11 @@ describe("движок перетаскивания", () => {
     expect(sel).not.toContain(".match-tile");
   });
 });
+
+describe("labels of the fields in one row", () => {
+  it("stand at one distance from the field in DatePicker and in Select", () => {
+    const gapOf = (selector: string) =>
+      vendorCss.match(new RegExp(`\\n\\${selector}\\s*\\{[^}]*\\bgap:\\s*([^;]+);`))?.[1];
+    expect(gapOf(".ou-datepicker")).toBe(gapOf(".ou-select"));
+  });
+});
