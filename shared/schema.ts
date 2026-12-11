@@ -777,6 +777,10 @@ export const tests = pgTable("tests", {
   // the tab, look the answer up and come back. A test without sections is one section, so
   // there leaving ends the attempt. Default false: every existing test keeps its behaviour.
   closeSectionOnLeave: boolean("close_section_on_leave").notNull().default(false),
+  // PRD-74: how many hours an unfinished attempt waits for the learner to come back. NULL =
+  // no term of its own: the attempt lives as long as the LMS assignment (or the web attempt)
+  // does. Past the term the attempt is closed with the answers given, never silently erased.
+  attemptReturnTermHours: integer("attempt_return_term_hours"),
   // Какой результат SCORM-пакет отдаёт в LMS, когда попыток несколько: лучшую по проценту
   // или только что завершённую. Стандарт этого не решает — SCORM не предписывает LMS ничего
   // о хранении истории, и платформы (Moodle, Blackboard, Teachbase) держат выбор у себя,
@@ -1182,6 +1186,10 @@ export const attempts = pgTable("attempts", {
    */
   sectionTimerJson: jsonb("section_timer_json"),
   startedAt: timestamp("started_at").notNull(),
+  // PRD-74: the last moment the learner touched this attempt (start, save-progress, an accepted
+  // resume). Set by the application, not by a DB default: the DB server may live in another
+  // time zone. NULL on attempts started before the column; the term check falls back to startedAt.
+  lastActivityAt: timestamp("last_activity_at"),
   /**
    * When the test-wide countdown started: on the FIRST QUESTION shown, not on
    * «Начать» (`startedAt`) — intro pages and the router hub before the first topic

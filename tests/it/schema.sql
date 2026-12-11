@@ -63,6 +63,7 @@ CREATE TABLE "attempts" (
 	"result_json" jsonb,
 	"section_timer_json" jsonb,
 	"started_at" timestamp NOT NULL,
+	"last_activity_at" timestamp,
 	"timer_started_at" timestamp,
 	"finished_at" timestamp
 );
@@ -539,6 +540,7 @@ CREATE TABLE "tests" (
 	"quick_advance" boolean DEFAULT false NOT NULL,
 	"show_section_results" boolean DEFAULT true NOT NULL,
 	"close_section_on_leave" boolean DEFAULT false NOT NULL,
+	"attempt_return_term_hours" integer,
 	"lms_attempt_result" text DEFAULT 'last' NOT NULL,
 	"skip_review_when_complete" boolean DEFAULT false NOT NULL,
 	"copy_protection" boolean DEFAULT true NOT NULL,
