@@ -258,6 +258,22 @@ describe("toObservation — web and telemetry describe one passage the same way"
     expect(standard.adaptive).toBe(false);
   });
 
+  it.each(["telemetry", "import"] as const)("прохождение адаптивного теста из LMS (%s) — адаптивное", origin => {
+    // Пакет режима не сообщает, но он принадлежит тесту: без этого процент верных попадал в
+    // средний результат, а темы получали «результат», которого у адаптива не бывает.
+    const ctx = { users, packages, gradedTest: true };
+    expect(toObservation.lms(lmsAttempt({ origin }), { ...ctx, adaptiveTest: true }).adaptive).toBe(true);
+    expect(toObservation.lms(lmsAttempt({ origin }), ctx).adaptive).toBe(false);
+  });
+
+  it("вердикт адаптивного прохождения из LMS не требует баллов — как у веба", () => {
+    const observation = toObservation.lms(
+      lmsAttempt({ maxPoints: 0, resultPercent: null }),
+      { users, packages, gradedTest: true, adaptiveTest: true },
+    );
+    expect(observation).toMatchObject({ passed: true, outcome: "passed" });
+  });
+
   it("считает прохождение из LMS оценённым по проценту, а не по баллам", () => {
     // Телеметрия не всегда сообщает баллы: у строки есть процент и вердикт, а `max_points`
     // пуст. Требовать баллы значило бы объявить такое прохождение неоценённым и выкинуть

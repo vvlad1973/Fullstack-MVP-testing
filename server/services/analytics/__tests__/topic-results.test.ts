@@ -101,6 +101,16 @@ describe("loadTopicResults", () => {
     expect(imp).toEqual(web);
   });
 
+  it("порог — тот, по которому веб-попытку судили, а не нынешний", async () => {
+    const run = observation("web", { source: "web" });
+    const of = await loadTopicResults(
+      [run],
+      new Map([["web", { resultJson: WEB_RESULT }]]),
+      answers([], { topicRuleOf: () => ({ type: "percent", value: 90 }) }),
+    );
+    expect(of(run)!.get("A")!.thresholdPercent).toBe(70);
+  });
+
   it("вопрос с двумя подтемами входит в обе, порог подтемы — порог темы", async () => {
     const run = observation("imp");
     const of = await loadTopicResults([run], new Map(), answers(threeOfFour("imp")));
@@ -122,7 +132,7 @@ describe("loadTopicResults", () => {
         topicRuleOf: () => ({ type: "count", value: 2 }),
       }),
     );
-    expect(of(run)!.get("A")!.passed).toBe(false);
+    expect(of(run)!.get("A")).toMatchObject({ passed: false, thresholdPercent: 50 });
     expect(of(run)!.get("A")!.subtopics.get("Право")!.passed).toBe(true);
   });
 
@@ -180,6 +190,7 @@ describe("loadTopicResults", () => {
       new Map([["web", { resultJson: { ...WEB_RESULT, topicResults: [{ topicId: "A", earnedPoints: 3, possiblePoints: 4, passed: null }] } }]]),
       answers([]),
     );
+    expect(of(run)!.get("A")).toMatchObject({ thresholdPercent: null });
     expect(of(run)!.get("A")!.subtopics.get("Этика")).toMatchObject({ possible: 3, passed: null });
   });
 

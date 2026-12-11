@@ -3318,6 +3318,36 @@
 .ou-grid__th .tb-term-hint__warning { width: 14px; height: 14px; opacity: 1; }
 .ou-grid__th > svg { flex-shrink: 0; }
 
+/* ─── «Темы и подтемы» на «Обзоре» теста (`TopicBreakdown`) ──────────────────
+   Column widths are fixed: the plots of all rows share one scale, and a long topic name must
+   wrap instead of squeezing it. Below the minimal width the table scrolls in its frame. */
+.tb-topics .ou-grid__table { table-layout: fixed; min-width: 880px; }
+.tb-topics .ou-grid__th { white-space: normal; cursor: default; }
+.tb-topics .ou-grid__table tbody td { white-space: normal; }
+/* The outer labels of the scale are centred on its ends and need room on both sides. */
+.tb-topics .ou-grid__table th:nth-child(2),
+.tb-topics .ou-grid__table td:nth-child(2) { padding-inline: var(--ou-space-6); }
+.tb-topics .ou-grid__table th:nth-child(2) .ou-grid__th { padding-inline: 0; }
+.tb-topics__axis { display: flex; flex-direction: column; gap: var(--ou-space-2); width: 100%; text-align: center; }
+.tb-topics__topic { display: flex; align-items: center; gap: var(--ou-space-1); }
+.tb-topics__pad { flex: none; width: 28px; }
+.tb-topics__subtopic { display: block; padding-left: calc(28px + var(--ou-space-5)); color: var(--ou-fg-muted); }
+
+/* ─── «Как читать график» (`HowToReadBoxPlot`) ──────────────────────────────── */
+.tb-howplot { padding: var(--ou-space-3) var(--ou-space-6) 0; }
+.tb-howplot svg { display: block; overflow: visible; }
+.tb-howplot__parts {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: var(--ou-space-2) var(--ou-space-4);
+  margin: 0;
+  font: var(--ou-text-body-s);
+  color: var(--ou-fg-default);
+}
+.tb-howplot__part { display: contents; }
+.tb-howplot__part dt { font-weight: 600; }
+.tb-howplot__part dd { margin: 0; }
+
 /* ─── PRD-66: подсказка поверх страницы (`FloatingHint`) ─────────────────────
    Пузырь подсказки дизайн-системы живёт внутри триггера, и в таблице его обрезает
    рамка `DataGrid`, а скрытый (прозрачный, но занимающий место) он раздувал её

@@ -1,7 +1,7 @@
 /**
  * @module pages/author/test-analytics
- * @description Аналитика одного теста: плитки сводки и четыре вкладки — «Обзор»
- * (распределение результатов, темы, динамика), «Вопросы», «Выдача» (варианты, версии
+ * @description Аналитика одного теста: вкладки «Обзор» (плитки сводки, распределение
+ * результатов, темы, динамика), «Прохождения», «Вопросы», «Срезы», «Выдача» (варианты, версии
  * публикации, профиль банка и уровни адаптивного теста) и «Шкалы» у измерительного.
  *
  * Чего здесь БОЛЬШЕ НЕТ и почему: списка попыток (PRD-56 FR-23 — он в реестре прохождений,
@@ -11,10 +11,11 @@
  * «Шкал» грузятся своими ручками и ТОЛЬКО на своей вкладке.
  */
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { PassTrend } from "@/features/analytics/test/pass-trend";
+import { PassTrend, type PassTrendPointView } from "@/features/analytics/test/pass-trend";
 import { TestExportDialog } from "@/features/analytics/test/test-export-dialog";
+import { OverviewTiles } from "@/features/analytics/test/overview-tiles";
 import { ScoreDistribution } from "@/features/analytics/test/score-distribution";
-import { TopicBreakdown } from "@/features/analytics/test/topic-breakdown";
+import { TopicBreakdown, type TopicView } from "@/features/analytics/test/topic-breakdown";
 import { VariantTable, type VariantSectionView } from "@/features/analytics/test/variant-table";
 import { VersionTable, type VersionRowView } from "@/features/analytics/test/version-table";
 import {
@@ -57,6 +58,7 @@ import {
     generalHref,
     questionHref,
     returnHrefOf,
+    TAB_PARAM,
     testHref,
 } from "@/features/analytics/levels/analytics-routes";
 import {
@@ -103,7 +105,7 @@ import {
     type RegistryFilter,
 } from "@/features/analytics/registry/filter-state";
 import { PassageRegistry, type RegistryRow } from "@/features/analytics/registry/passage-registry";
-import { TestSlicesTab } from "@/features/analytics/slices/test-slices-tab";
+import { SLICES_VIEW_PARAM, TestSlicesTab } from "@/features/analytics/slices/test-slices-tab";
 import {
     QuestionInTestCard,
     type QuestionCardView,
@@ -120,7 +122,6 @@ import {
 import { SimulationAnalytics, type SimulationStatsView } from "@/features/analytics/test/simulation-analytics";
 import { QuestionTypeIcon } from "@/features/tests/editor/sections/question-type-icon";
 import { questionInTopicHref } from "@/features/content/question-link";
-import { ResultsByAxis } from "@/features/analytics/slices/results-by-axis";
 import { SaveSliceDialog } from "@/features/analytics/slices/save-slice-dialog";
 import {
     AttemptDetailsDialog,
@@ -176,22 +177,8 @@ interface TestAnalytics {
         avgScore: number | null;
         maxScore: number;
     };
-    /** PRD-56 FR-14a: у каждой доли своя единица счёта — прохождения против ответов. */
-    topicStats: Array<{
-        topicId: string;
-        topicName: string;
-        passedShare: number | null;
-        correctShare: number | null;
-        thresholdPercent: number | null;
-        inSample: number;
-        subtopics: Array<{
-            name: string;
-            passedShare: number | null;
-            correctShare: number | null;
-            thresholdPercent: number | null;
-            inSample: number;
-        }>;
-    }>;
+    /** PRD-56 FR-14, FR-14a: результаты тем и подтем по завершённым прохождениям. */
+    topicStats: TopicView[];
     /** PRD-55 (FR-31): попытки за окно наблюдения, считая брошенные, — знаменатель доли выдачи. */
     exposureAttempts?: number;
     /** PRD-56 FR-13a: проходной балл в процентах; `null` — тест не оценивает или порог в баллах. */
@@ -255,14 +242,8 @@ interface TestAnalytics {
         tone: "error" | "warning" | "success" | "neutral";
         holdsThreshold: boolean;
     }>;
-    /** PRD-56 FR-13: динамика сдаваемости по месяцам. */
-    passTrend: Array<{
-        key: string;
-        label: string;
-        attempts: number;
-        judged: number;
-        passRate: number | null;
-    }>;
+    /** PRD-56 FR-13: прохождения и доля успешных по месяцам начала. */
+    passTrend: PassTrendPointView[];
 }
 
 /** PRD-56 FR-21, FR-21c: ответ вкладки «Шкалы и показатели». */
@@ -281,15 +262,6 @@ interface DeliveryAnalytics {
     minObservations: number;
 }
 
-/**
- * A percent metric that may not apply at all (PRD-29 §6.7): a measurement test grades
- * nothing, so its average result and pass rate are `null` — «неприменимо», not «ноль».
- * The dash is the same answer `formatDuration` has always given for a missing duration.
- */
-
-/** Процент на плитке обзора — целым, как в эскизе: «79 %». */
-const tilePercent = (value: number | null): string => percent(value);
-
 /** Названия источников для подзаголовка шапки. */
 const SOURCE_NAMES: Record<string, string> = {
     web: "веб",
@@ -307,13 +279,6 @@ function sourcesLabel(sources: readonly string[]): string {
     return names.length > 1
         ? `${names.slice(0, -1).join(", ")} и ${names[names.length - 1]}`
         : names[0];
-}
-
-function formatDuration(seconds: number | null): string {
-    if (seconds === null) return "—";
-    const mins = Math.floor(seconds / 60);
-    const secs = Math.floor(seconds % 60);
-    return `${mins}:${secs.toString().padStart(2, "0")}`;
 }
 
 
@@ -349,7 +314,7 @@ export default function TestAnalyticsPage() {
     const params = useParams<{ testId: string; questionId?: string }>();
     const testId = params.testId;
     const routeQuestionId = params.questionId ?? null;
-    const [, navigate] = useLocation();
+    const [location, navigate] = useLocation();
 
     // Э2: вкладка — в адресе (`?tab=`): «Назад» возвращает на прежнюю, ссылка открывает ту же.
     const [tabState, setActiveTab] = useAnalyticsTab(TEST_ANALYTICS_TABS, "overview");
@@ -408,9 +373,13 @@ export default function TestAnalyticsPage() {
         });
     };
     /** Э3.2: во вкладку «Срезы», в сравнение — с присланным отбором в первом слоте. */
-    const compareInSlices = (conditions: Record<string, unknown>, name: string | null) => {
-        setCompareAdhoc({ conditions, name });
-        setActiveTab("slices");
+    const compareInSlices = (conditions: Record<string, unknown>) => {
+        setCompareAdhoc(conditions);
+        // Вкладка и её вид — одним переходом: два шага по адресу перетёрли бы друг друга.
+        const params = new URLSearchParams(search);
+        params.set(TAB_PARAM, "slices");
+        params.set(SLICES_VIEW_PARAM, "compare");
+        navigate(`${location}?${params.toString()}`, { state: window.history.state });
     };
     /**
      * Адрес ручки психометрики с условиями экрана (PRD-66 FR-04a, FR-54b).
@@ -561,10 +530,10 @@ export default function TestAnalyticsPage() {
      */
     const [breakdownVersion, setBreakdownVersion] = useState<string | null | undefined>(undefined);
     /**
-     * Э3.2: отбор, присланный во вкладку «Срезы» кнопкой «Сравнить со срезом» или строкой
-     * «Результатов по группам». Сравнение срезов переехало туда с «Качества вопросов».
+     * Э3.2: отбор, присланный во вкладку «Срезы» кнопкой «Сравнить со срезом». Сравнение срезов
+     * переехало туда с «Качества вопросов».
      */
-    const [compareAdhoc, setCompareAdhoc] = useState<{ conditions: Record<string, unknown>; name: string | null } | null>(null);
+    const [compareAdhoc, setCompareAdhoc] = useState<Record<string, unknown> | null>(null);
     /** Э3.2: окно «Сохранить как срез» фильтра уровня теста. */
     const [saveSliceOpen, setSaveSliceOpen] = useState(false);
     /**
@@ -618,6 +587,22 @@ export default function TestAnalyticsPage() {
 
     const { summary, topicStats, questionStats, levelStats, scoreDistribution, passTrend } = analytics;
 
+    const adaptive = analytics.testMode === "adaptive";
+    /**
+     * У завершённых прохождений нет общего балла: так у измерительного теста и у адаптивного, где
+     * итог — достигнутый уровень. Лучшую попытку у такого теста выбрать не по чему.
+     */
+    const noTotalScore = summary.completedAttempts > 0 && summary.gradedAttempts === 0;
+    /**
+     * FR-22: измерительным тест считается по ФАКТУ — прохождения есть, а оценённых среди них нет
+     * ни одного. Объявленный проходной балл признаком не годится: опросник нередко несёт его по
+     * умолчанию, ничего при этом не оценивая. Пока прохождений нет вовсе, тест остаётся обычным.
+     * Адаптивный ответы оценивает, хотя процента у его прохождения нет.
+     */
+    const measurementTest = noTotalScore && !adaptive;
+    /** Что известно о выборке — пустому блоку «Обзора», чтобы назвать причину. */
+    const selection = { total: summary.totalAttempts, filtered: hasFilterConditions };
+
     /**
      * Проходной балл в процентах — подпись гистограммы и место её вертикали.
      *
@@ -627,43 +612,11 @@ export default function TestAnalyticsPage() {
      */
     const thresholdPercent = analytics.thresholdPercent ?? null;
 
-    /**
-     * Плитки сводки — на «Обзоре», а не над вкладками (эскиз prd56-test-analytics, состояние
-     * overview; план сверки, 5.1). Над вкладками они стояли на каждой из них, и на «Качестве
-     * заданий» к ним добавлялись свои четыре: девять чисел подряд, из которых половина к вкладке
-     * отношения не имеет. Четыре однородные величины, время — медианой: среднее тянут
-     * брошенные и забытые открытыми вкладки.
-     */
-    const summaryTiles: Array<{ value: string; label: string; hint?: string }> = [
-        { value: String(summary.completedAttempts), label: "Прохождений" },
-        {
-            value: tilePercent(summary.passRate),
-            label: "Сдали",
-            ...(summary.passRate === null ? { hint: "вердикт не выносится" } : {}),
-        },
-        {
-            value: tilePercent(summary.avgPercent),
-            label: "Средний результат",
-            ...(summary.avgPercent === null ? { hint: "тест не оценивает ответы" } : {}),
-        },
-        { value: formatDuration(summary.medianDuration ?? null), label: "Время, медиана" },
-    ];
-
     const overviewPanel = (
         <Stack gap={5}>
-            <Grid minItem="sm" gap={1}>
-                {summaryTiles.map(tile => (
-                    <Card key={tile.label} variant="outlined">
-                        <CardBody>
-                            <Stack gap={1} align="center">
-                                <Text variant="display-s" weight="bold">{tile.value}</Text>
-                                <Text variant="body-s" tone="muted">{tile.label}</Text>
-                                {tile.hint ? <Text variant="body-xs" tone="subtle">{tile.hint}</Text> : null}
-                            </Stack>
-                        </CardBody>
-                    </Card>
-                ))}
-            </Grid>
+            {/* Плитки — на «Обзоре», а не над вкладками (план сверки, 5.1): на остальных вкладках они
+                к содержимому не относились. */}
+            <OverviewTiles summary={summary} adaptive={adaptive} />
             {/*
               PRD-56 FR-13, FR-13a, FR-14: три блока обзора, и каждый отвечает на свой вопрос —
               как результаты легли относительно порога, где тяжёлые темы и что меняется со
@@ -673,9 +626,27 @@ export default function TestAnalyticsPage() {
                 buckets={scoreDistribution}
                 completed={summary.completedAttempts}
                 thresholdPercent={thresholdPercent}
+                adaptive={adaptive}
+                measurement={measurementTest}
+                selection={selection}
             />
-            <TopicBreakdown topics={topicStats} />
-            <PassTrend points={passTrend} />
+            {/* У опросника результата темы не бывает: карточка без единого числа ничего не говорит. */}
+            {measurementTest ? null : (
+                <TopicBreakdown
+                    topics={topicStats}
+                    minObservations={analytics.minObservations}
+                    adaptive={adaptive}
+                    completed={summary.completedAttempts}
+                    selection={selection}
+                    onOpenDelivery={() => setActiveTab("delivery")}
+                />
+            )}
+            <PassTrend
+                points={passTrend}
+                minObservations={analytics.minObservations}
+                measurement={measurementTest}
+                selection={selection}
+            />
             {/* Э3.4: точки внимания уровня теста — качество вопросов. Сводка посчитанного; строка
                 ведёт в тот вид таблицы, чьё число в ней стоит. */}
             <TestAttention
@@ -699,15 +670,6 @@ export default function TestAnalyticsPage() {
                         onShow: () => { setQuestionsView("excluded"); setQuestionsSet(undefined); setActiveTab("questions"); },
                     },
                 ]}
-            />
-            {/* Э3.2: разбивка по полю участника — бывший «Список срезов» по оси. Это не срез:
-                строку можно сохранить срезом, сравнить или открыть её прохождения. */}
-            <ResultsByAxis
-                testId={testId!}
-                conditions={filterConditions}
-                completed={summary.completedAttempts}
-                onOpenPassages={openPassages}
-                onCompare={(conditions, name) => compareInSlices(conditions, name)}
             />
         </Stack>
     );
@@ -773,15 +735,7 @@ export default function TestAnalyticsPage() {
             heuristics={reviewHeuristics}
             excluded={excludedFromDelivery}
             onRestoreFirstAttempt={() => setFilter({ ...filter, attempts: "first" })}
-            // FR-22: измерительным тест считается по ФАКТУ — прохождения есть, а оценённых
-            // среди них нет ни одного. Объявленный проходной балл признаком не годится:
-            // опросник нередко несёт его по умолчанию, ничего при этом не оценивая, и тест
-            // с порогом 70 % показывал бы колонку «Доля верных», пустую во всех строках.
-            //
-            // Тот же счёт стоит за «неприменимо» в плитках (PRD-29 §6.7). Пока прохождений
-            // нет вовсе, таблица остаётся обычной: набор колонок не должен зависеть от того,
-            // успел ли кто-то пройти тест.
-            measurement={summary.completedAttempts > 0 && summary.gradedAttempts === 0}
+            measurement={measurementTest}
             minObservations={analytics.minObservations}
             onDeliveryChange={changeDelivery}
             onOpenRegistry={questionId => {
@@ -930,7 +884,7 @@ export default function TestAnalyticsPage() {
                         variant="secondary"
                         size="s"
                         disabled={!hasFilterConditions}
-                        onClick={() => compareInSlices(filterConditions, null)}
+                        onClick={() => compareInSlices(filterConditions)}
                     >
                         Сравнить со срезом
                     </Button>
@@ -972,15 +926,16 @@ export default function TestAnalyticsPage() {
     };
     const subtitle = (
         <>
-            {`${summary.completedAttempts} ${pluralize(summary.completedAttempts, "завершённое прохождение", "завершённых прохождения", "завершённых прохождений")} · ${sourcesLabel(filter.sources)}`}
+            {`${summary.totalAttempts} ${pluralize(summary.totalAttempts, "прохождение", "прохождения", "прохождений")}`}
+            {/* Первая плитка считает и незавершённые, поэтому подзаголовок называет оба числа. */}
+            {summary.totalAttempts > 0 ? `, из них завершено ${summary.completedAttempts}` : ""}
             {/* FR-52, эскиз wf-scales: почему у вкладки качества нет плиток и таблицы
                 вопросов, говорит подзаголовок, а не отдельная карточка. Признак — тот же,
                 что у таблицы вопросов (прохождения есть, оценённых нет), а не ответ
                 вкладки качества: тот грузится только на ней, и шапка менялась бы при
                 переключении вкладок. */}
-            {summary.completedAttempts > 0 && summary.gradedAttempts === 0
-                ? " · измерительный тест, эталона у вопросов нет"
-                : ""}
+            {measurementTest ? " · измерительный тест" : ""}
+            {` · ${sourcesLabel(filter.sources)}`}
         </>
     );
 
@@ -1011,7 +966,6 @@ export default function TestAnalyticsPage() {
          */
         const questionRow = analytics.questionStats.find(row => row.questionId === routeQuestionId);
         const questionType = questionRow?.questionType ?? breakdown?.questionType ?? questionCard?.questionType ?? "";
-        const measurementTest = analytics.summary.completedAttempts > 0 && analytics.summary.gradedAttempts === 0;
         const units = breakdown?.units ?? questionRow?.units ?? null;
         /**
          * Э4а: вопрос без оценки (развёрнутый ответ, вопрос опросника) — психометрики у него нет по
@@ -1279,7 +1233,7 @@ export default function TestAnalyticsPage() {
                 filter={filter}
                 hideTest
                 scopeTestId={testId ?? null}
-                bestAttemptUnavailable={summary.completedAttempts > 0 && summary.gradedAttempts === 0}
+                bestAttemptUnavailable={noTotalScore}
                 onApply={setFilter}
                 onClose={() => setFilterOpen(false)}
             />
@@ -1306,8 +1260,8 @@ export default function TestAnalyticsPage() {
                     },
                     { id: "questions", label: "Вопросы", content: underFilter(questionsPanel) },
                     {
-                        // Э3.2: сохранённые срезы теста и их сравнение. Фильтра уровня теста над
-                        // вкладкой нет: у каждого среза свои условия, рамка — только период.
+                        // Э3.2: сохранённые срезы теста и их сравнение — в рамке периода: у каждого
+                        // среза свои условия. «Результаты по группам» — под фильтром теста.
                         id: "slices",
                         label: "Срезы",
                         content: (
@@ -1315,10 +1269,13 @@ export default function TestAnalyticsPage() {
                                 // Присланный отбор пересоздаёт вкладку: она открывается в сравнении.
                                 key={compareAdhoc ? JSON.stringify(compareAdhoc) : "slices"}
                                 testId={testId!}
-                                adhoc={compareAdhoc?.conditions ?? null}
-                                adhocName={compareAdhoc?.name ?? null}
+                                adhoc={compareAdhoc}
                                 // FR-07k: тот же признак, что у подзаголовка «измерительный тест».
-                                measurement={summary.completedAttempts > 0 && summary.gradedAttempts === 0}
+                                measurement={measurementTest}
+                                bestAttemptUnavailable={noTotalScore}
+                                filterBar={filterBar}
+                                conditions={filterConditions}
+                                completed={summary.completedAttempts}
                                 onOpenPassages={openPassages}
                             />
                         ),

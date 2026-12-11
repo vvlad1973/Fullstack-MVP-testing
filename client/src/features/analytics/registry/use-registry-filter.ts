@@ -19,10 +19,10 @@ import { useLocation, useSearch } from "wouter";
 import { filterToSearch, parseFilter, type RegistryFilter } from "./filter-state";
 
 /**
- * Параметры адреса, которые хук фильтра не трогает: вкладка уровня и набор колонок таблицы
- * вопросов — это вид, а не выборка.
+ * Параметры адреса, которые хук фильтра не трогает: вкладка уровня, набор колонок таблицы
+ * вопросов и вид вкладки «Срезы» — это вид, а не выборка.
  */
-const FOREIGN_PARAMS = ["tab", "cols"];
+const FOREIGN_PARAMS = ["tab", "cols", "view"];
 
 /**
  * Строка запроса: новые условия плюс чужие параметры прежнего адреса.

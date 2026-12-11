@@ -1791,6 +1791,25 @@ a.ou-crumbs__crumb:hover { color: var(--ou-fg-default); background: var(--ou-bg-
 .ou-boxplot__key--outlier { width: 8px; height: 8px; border: 1.5px solid var(--ou-boxplot-color); border-radius: var(--ou-radius-pill); }
 .ou-boxplot__key--threshold { height: 16px; border-left: 1.5px dashed var(--ou-fg-default); }
 
+/* Amount and rate on one field (BarLineChart): every label wears the colour of its scale.
+   Text of the line is a step darker than the line: on white its colour is too light for digits. */
+.ou-barline { --ou-barline-ink: var(--ou-orange-600); display: flex; flex-direction: column; gap: var(--ou-space-2); width: 100%; min-width: 0; }
+.ou--dark .ou-barline { --ou-barline-ink: var(--ou-accent-secondary); }
+.ou-barline__bar { fill: var(--ou-accent-default); }
+.ou-barline__bar--soft { opacity: 0.35; }
+.ou-barline__line { stroke: var(--ou-accent-secondary); }
+.ou-barline__dot { fill: var(--ou-accent-secondary); }
+.ou-barline__swatch--bar { background: var(--ou-accent-default); opacity: 0.35; }
+.ou-barline__swatch--line { background: var(--ou-accent-secondary); }
+.ou-barline__label { fill: var(--ou-fg-default); paint-order: stroke; stroke: var(--ou-bg-elevated); stroke-width: 4px; }
+.ou-barline__ink--bar, .ou-barline__ink--bar text { fill: var(--ou-accent-default); }
+.ou-barline__ink--line, .ou-barline__ink--line text { fill: var(--ou-barline-ink); }
+.ou-barline__hit { fill: transparent; stroke: none; }
+.ou-barline__anchor { fill: none; }
+.ou-barline__hint { width: 200px; }
+.ou-barline__column { outline: none; }
+.ou-barline__column:focus-visible .ou-barline__hit { stroke: var(--ou-border-focus); stroke-width: 2; }
+
 /* === ProgressRing === */
 .ou-ring { display: inline-block; position: relative; }
 .ou-ring__svg { display: block; transform: rotate(-90deg); }

@@ -21,6 +21,7 @@
  * subtopic into two half-empty rows.
  */
 
+import { thresholdPercentOf } from "@shared/breakdown/gate";
 import type { Question } from "@shared/schema";
 
 import { storage } from "../../storage";
@@ -44,6 +45,11 @@ import { variantQuestionIds, type TestAnswerFacts } from "./test-answer-facts";
 export interface PassageTopicResult extends AttemptTopicResult {
   /** Section name stored with a web attempt; `null` — the source keeps none. */
   topicName: string | null;
+  /**
+   * The threshold the topic was judged by, as a percent of its possible points; `null` — nothing
+   * was judged. Its subtopics are judged by the same percent (PRD-50 §16).
+   */
+  thresholdPercent: number | null;
   /** Subtopic (question tag) -> result judged by the threshold of its topic. */
   subtopics: ReadonlyMap<string, AttemptTopicResult>;
 }
@@ -169,7 +175,13 @@ export async function loadTopicResults(
       // already accounts for it.
       const gated = stored.size === 0 && data.subtopicGate && topic.passed === true
         && [...subtopics.values()].some(subtopic => subtopic.passed === false);
-      out.set(topicId, { ...topic, topicName: storedNames.get(topicId) ?? null, passed: gated ? false : topic.passed, subtopics });
+      out.set(topicId, {
+        ...topic,
+        topicName: storedNames.get(topicId) ?? null,
+        passed: gated ? false : topic.passed,
+        thresholdPercent: topic.passed === null ? null : thresholdPercentOf(ruleOf(topicId), topic.possible),
+        subtopics,
+      });
     }
     return out;
   };

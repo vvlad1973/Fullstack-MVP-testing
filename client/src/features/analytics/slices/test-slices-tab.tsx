@@ -4,9 +4,9 @@
  * (решения владельца 2026-10-03, эскиз approved/e3-test-and-question.html, состояния test-slices,
  * test-compare-result, test-compare-quality).
  *
- * Тест задан страницей, поэтому рамка расчёта — только период: пустой означает «за всё время» и
- * сказан словами (PRD-56 FR-07j). Срезы создаются из фильтра уровня теста («Сохранить как срез»),
- * здесь их смотрят и сравнивают.
+ * Тест задан страницей, поэтому рамка расчёта списка и сравнения — только период: пустой означает
+ * «за всё время» и сказан словами (PRD-56 FR-07j). Срезы создаются из фильтра уровня теста
+ * («Сохранить как срез»), здесь их смотрят и сравнивают.
  *
  * Сравнение одно на два вопроса: «Результат и темы» (расчёт PRD-56) и «Качество вопросов»
  * (расчёт PRD-66). Переключатель метрик стоит между выбором срезов и таблицами, выбор общий —
@@ -14,15 +14,18 @@
  * слот, и обе метрики считают его одинаково — переключение метрик его не теряет.
  *
  * PRD-56 FR-07k, FR-21g (эскизы approved/slice-compare-answers.html, approved/analytics-indicators.html):
- * третий вид — «Ответы, шкалы и показатели»
- * ({@link module:features/analytics/test/answers-compare-panel}). Переключатель видов стоит у
- * правого края карточки; у теста без эталона сравнение открывается на этом виде — два других у
- * него пусты.
+ * третьи метрики сравнения — «Ответы, шкалы и показатели»
+ * ({@link module:features/analytics/test/answers-compare-panel}). Переключатель метрик стоит у
+ * правого края карточки; у теста без эталона сравнение открывается на них — две другие у него
+ * пусты.
  *
- * Разбивка по полю участника («Разбить по») сюда не входит: это не срез, и она живёт на «Обзоре»
- * («Результаты по группам», {@link module:features/analytics/slices/results-by-axis}).
+ * Вид вкладки — список, «Результаты по группам»
+ * ({@link module:features/analytics/slices/results-by-axis}) или сравнение — держится в адресе
+ * (`?view=`), и ссылку на него можно переслать. Разбивка по группам — не срез: она режет выборку
+ * страницы, поэтому над ней стоит фильтр теста, а не поля периода (решение владельца 2026-12-11,
+ * эскиз approved/analytics-overview.html, состояния groups и list).
  */
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 
 import {
   Card,
@@ -35,31 +38,49 @@ import {
 } from "@skillum/ui-kit";
 
 import { pluralize } from "@/lib/i18n";
+import { useAnalyticsTab } from "../levels/use-analytics-tab";
 import { PsychometricsCompareBody } from "../test/psychometrics-compare-panel";
 import { AnswersCompareBody } from "../test/answers-compare-panel";
+import { ResultsByAxis } from "./results-by-axis";
 import { SliceCompare } from "./slice-compare";
 import { SliceList } from "./slice-list";
+
+/** Параметр адреса с видом вкладки. */
+export const SLICES_VIEW_PARAM = "view";
+
+/** Виды вкладки; первый открывается по умолчанию. */
+const VIEWS = ["list", "groups", "compare"] as const;
 
 /** Свойства вкладки. */
 export interface TestSlicesTabProps {
   testId: string;
   /**
-   * Отбор, присланный кнопкой «Сравнить со срезом» фильтра теста: открывает вкладку в сравнении
-   * и занимает первый слот. Сохранения не требует (PRD-56 FR-07b).
+   * Отбор, присланный кнопкой «Сравнить со срезом» фильтра теста: занимает первый слот
+   * сравнения. Само сравнение открывает адрес (`?view=compare`). Сохранения не требует
+   * (PRD-56 FR-07b).
    */
   adhoc?: Record<string, unknown> | null;
-  /** Имя присланного отбора — у строки разбивки оно есть («Розница»), у фильтра нет. */
-  adhocName?: string | null;
   /**
    * Тест без эталона (измерительный): сравнение открывается на «Ответах и шкалах» — сдавших и
-   * доли верных у него нет, и два других вида пусты (FR-07k).
+   * доли верных у него нет, и две другие метрики пусты (FR-07k).
    */
   measurement?: boolean;
+  /**
+   * У теста нет общего балла, и лучшую попытку выбрать не по чему: так у измерительного и у
+   * адаптивного теста.
+   */
+  bestAttemptUnavailable?: boolean;
+  /** Фильтр уровня теста — над видом «Результаты по группам». */
+  filterBar: ReactNode;
+  /** Условия этого фильтра: выборка, которую режет разбивка по группам. */
+  conditions: Record<string, unknown>;
+  /** Завершённых прохождений в этой выборке. */
+  completed: number;
   /** Открыть вкладку «Прохождения» этого теста с условиями среза. */
   onOpenPassages: (conditions: Record<string, unknown>) => void;
 }
 
-/** Вид метрик сравнения (FR-07k). */
+/** Метрики сравнения (FR-07k). */
 type Metric = "result" | "quality" | "answers";
 
 /** Дата календаря в виде `ГГГГ-ММ-ДД` — так её понимают и ручка, и адрес страницы. */
@@ -73,11 +94,12 @@ function isoOf(value: DatePickerValue): string | undefined {
 /**
  * Вкладка «Срезы» теста.
  *
- * @param props - тест, присланный отбор и переход к прохождениям среза
- * @returns рамка «период» и карточка «Сохранённые срезы» / «Сравнение срезов»
+ * @param props - тест, его фильтр, присланный отбор и переход к прохождениям среза
+ * @returns рамка отбора и карточка «Сохранённые срезы» / «Результаты по …» / «Сравнение срезов»
  */
 export function TestSlicesTab({
-  testId, adhoc = null, adhocName = null, measurement = false, onOpenPassages,
+  testId, adhoc = null, measurement = false, bestAttemptUnavailable = measurement,
+  filterBar, conditions, completed, onOpenPassages,
 }: TestSlicesTabProps) {
   /** Вид, с которого открывается сравнение. */
   const firstMetric: Metric = measurement ? "answers" : "result";
@@ -85,17 +107,16 @@ export function TestSlicesTab({
   const [savedCount, setSavedCount] = useState<number | undefined>(undefined);
   const [from, setFrom] = useState<DatePickerValue>(null);
   const [to, setTo] = useState<DatePickerValue>(null);
-  const [mode, setMode] = useState<"list" | "compare">(adhoc ? "compare" : "list");
+  const [mode, setMode] = useAnalyticsTab(VIEWS, "list", SLICES_VIEW_PARAM);
   const [metric, setMetric] = useState<Metric>(firstMetric);
   /** Выбор срезов — общий для обеих метрик. */
-  const [slots, setSlots] = useState<Array<string | null>>(["whole", null]);
+  const [slots, setSlots] = useState<Array<string | null>>([adhoc ? "adhoc" : "whole", null]);
   /** Срез из строки списка, отправленный в сравнение пунктом «Сравнить с другим срезом». */
   const [compareSlice, setCompareSlice] = useState<{ conditions: Record<string, unknown>; name: string } | null>(null);
 
-  // Присланный отбор открывает сравнение: за этим сюда и пришли.
+  // Присланный отбор занимает первый слот: за этим сюда и пришли.
   useEffect(() => {
     if (adhoc) {
-      setMode("compare");
       setMetric(firstMetric);
       setSlots(["adhoc", null]);
     }
@@ -121,6 +142,44 @@ export function TestSlicesTab({
     </Stack>
   );
 
+  const viewSwitch = (
+    <SegmentedControl
+      size="s"
+      aria-label="Вид вкладки"
+      value={mode}
+      onChange={value => setMode(String(value))}
+      items={[
+        { value: "list", label: "Список срезов" },
+        { value: "groups", label: "Результаты по группам" },
+        { value: "compare", label: "Сравнение" },
+      ]}
+    />
+  );
+
+  /** Поставить срез или строку разбивки в первый слот и открыть сравнение. */
+  const compareWith = (sliceConditions: Record<string, unknown>, name: string) => {
+    setCompareSlice({ conditions: sliceConditions, name });
+    setSlots(["adhoc", null]);
+    setMetric(firstMetric);
+    setMode("compare");
+  };
+
+  if (mode === "groups") {
+    return (
+      <Stack gap={4}>
+        {filterBar}
+        <ResultsByAxis
+          testId={testId}
+          conditions={conditions}
+          completed={completed}
+          trail={viewSwitch}
+          onOpenPassages={onOpenPassages}
+          onCompare={compareWith}
+        />
+      </Stack>
+    );
+  }
+
   return (
     <Stack gap={4}>
       {/* Рамка расчёта: тест задан страницей, остаётся период. */}
@@ -137,48 +196,33 @@ export function TestSlicesTab({
             : savedCount === undefined
               ? "Срезы этого теста · считаются заново при каждом открытии"
               : `${savedCount} ${pluralize(savedCount, "срез", "среза", "срезов")} этого теста · считаются заново при каждом открытии`}
-          trail={
-            <SegmentedControl
-              size="s"
-              value={mode}
-              onChange={value => setMode(value as "list" | "compare")}
-              items={[
-                { value: "list", label: "Список срезов" },
-                { value: "compare", label: "Сравнение" },
-              ]}
-            />
-          }
+          trail={viewSwitch}
         />
         <CardBody>
           {mode === "list" ? (
             <SliceList
               fill
               testId={testId}
-              measurement={measurement}
+              measurement={bestAttemptUnavailable}
               from={fromIso}
               to={toIso}
               onLoaded={setSavedCount}
               // Строка среза — в «Прохождения» этого теста с условиями среза и периодом рамки.
-              onOpenRegistry={conditions => onOpenPassages({
-                ...conditions,
+              onOpenRegistry={sliceConditions => onOpenPassages({
+                ...sliceConditions,
                 ...(fromIso ? { from: fromIso } : {}),
                 ...(toIso ? { to: toIso } : {}),
               })}
-              onCompare={(conditions, name) => {
-                setCompareSlice({ conditions, name });
-                setSlots(["adhoc", null]);
-                setMetric(firstMetric);
-                setMode("compare");
-              }}
+              onCompare={compareWith}
             />
           ) : metric === "result" ? (
             <SliceCompare
               testId={testId}
-              measurement={measurement}
+              measurement={bestAttemptUnavailable}
               from={fromIso}
               to={toIso}
               adhoc={compareSlice?.conditions ?? adhoc}
-              adhocName={compareSlice?.name ?? adhocName}
+              adhocName={compareSlice?.name ?? null}
               slots={slots}
               onSlotsChange={setSlots}
               between={metricSwitch}
@@ -186,11 +230,11 @@ export function TestSlicesTab({
           ) : metric === "answers" ? (
             <AnswersCompareBody
               testId={testId}
-              measurement={measurement}
+              measurement={bestAttemptUnavailable}
               from={fromIso}
               to={toIso}
               adhoc={compareSlice?.conditions ?? adhoc}
-              adhocName={compareSlice?.name ?? adhocName}
+              adhocName={compareSlice?.name ?? null}
               slots={slots}
               onSlotsChange={setSlots}
               between={metricSwitch}
@@ -198,11 +242,11 @@ export function TestSlicesTab({
           ) : (
             <PsychometricsCompareBody
               testId={testId}
-              measurement={measurement}
+              measurement={bestAttemptUnavailable}
               from={fromIso}
               to={toIso}
               adhoc={compareSlice?.conditions ?? adhoc}
-              adhocName={compareSlice?.name ?? adhocName}
+              adhocName={compareSlice?.name ?? null}
               slots={slots}
               onSlotsChange={setSlots}
               between={metricSwitch}

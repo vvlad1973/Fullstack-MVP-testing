@@ -3,7 +3,7 @@
  * @description PRD-56 FR-14, FR-14a: разрезы теста по темам и подтемам.
  *
  * Главное, что здесь проверяется, — что колонки считают РАЗНОЕ и каждая названа своей единицей.
- * «Прошли тему» и «В выборке» — о ПРОХОЖДЕНИЯХ с результатом темы; «Доля верных ответов» — об
+ * «Достигли порога» и «Прохождений» — о ПРОХОЖДЕНИЯХ с результатом темы; «Доля верных ответов» — об
  * ОТВЕТАХ. В теме из четырёх вопросов с порогом «три из четырёх» все могут отвечать верно на два:
  * доля верных 50 %, тему не прошёл никто. Смешать их значит выдать трудность материала за
  * сдаваемость. Откуда берётся результат темы у прохождения, проверяет `topic-results`.
@@ -13,6 +13,8 @@
  */
 
 import { describe, expect, it } from "vitest";
+
+import { summariseSpread } from "@shared/analytics/spread";
 
 import type { PassageTopicResult, PassageTopics } from "../topic-results";
 import { summariseTopics, type TopicAnswerFact } from "../topic-stats";
@@ -31,6 +33,7 @@ function passage(
   return new Map<string, PassageTopicResult>([["t1", {
     ...result(percent, passed),
     topicName: null,
+    thresholdPercent: passed === null ? null : 75,
     subtopics: new Map(Object.entries(subtopics).map(([name, [p, v]]) => [name, result(p, v)])),
   }]]);
 }
@@ -75,12 +78,53 @@ describe("summariseTopics", () => {
   it("без порога темы доли прошедших нет, а выборка есть", () => {
     // «Не проверять отдельно» — законная настройка. Ноль читался бы как «никто не справился».
     const [topic] = summarise([fact()], [passage(100, null)], null);
-    expect(topic).toMatchObject({ passedShare: null, thresholdPercent: null, inSample: 1 });
+    expect(topic).toMatchObject({ passedShare: null, threshold: null, inSample: 1 });
   });
 
-  it("не выдумывает процентного порога там, где он задан в баллах", () => {
-    const [topic] = summarise([fact()], [passage(75, true), passage(25, false)], { type: "count", value: 3 });
-    expect(topic).toMatchObject({ thresholdPercent: null, passedShare: 50 });
+  it("порог показан тот, по которому судили, а не нынешний", () => {
+    const [topic] = summarise([fact()], [passage(80, true)], percentRule(60));
+    expect(topic).toMatchObject({
+      threshold: { min: 75, max: 75 }, thresholdPoints: { min: 75, max: 75 },
+    });
+  });
+
+  it("разные пороги прохождений дают диапазон", () => {
+    const other = new Map([["t1", { ...passage(80, true).get("t1")!, thresholdPercent: 60 }]]);
+    const [topic] = summarise([fact()], [passage(80, true), other]);
+    expect(topic.threshold).toEqual({ min: 60, max: 75 });
+  });
+
+  it("результатов нет — порог из настроек: процентный в процентах, в баллах — в баллах", () => {
+    expect(summarise([fact()], [], percentRule(60))[0])
+      .toMatchObject({ threshold: { min: 60, max: 60 }, thresholdPoints: null });
+    expect(summarise([fact()], [], { type: "count", value: 3 })[0])
+      .toMatchObject({ threshold: null, thresholdPoints: { min: 3, max: 3 } });
+  });
+
+  it("сводит проценты и баллы прохождений, максимум называет отдельно", () => {
+    const scored = (earned: number, possible: number) => new Map([["t1", {
+      ...passage(earned / possible * 100, true).get("t1")!, earned, possible,
+      subtopics: new Map([["Этика", { earned: earned / 2, possible: possible / 2, percent: earned / possible * 100, passed: true }]]),
+    }]]);
+    const [topic] = summarise([fact()], [scored(12, 16), scored(20, 20)]);
+
+    expect(topic.percents).toEqual(summariseSpread([75, 100]));
+    expect(topic.points).toEqual(summariseSpread([12, 20]));
+    expect(topic.maxPoints).toEqual({ min: 16, max: 20 });
+    // 75 % от 16 и от 20: в баллах порог у прохождений разный.
+    expect(topic.thresholdPoints).toEqual({ min: 12, max: 15 });
+    expect(topic.subtopics[0]).toMatchObject({
+      percents: summariseSpread([75, 100]), points: summariseSpread([6, 10]), maxPoints: { min: 8, max: 10 },
+      threshold: { min: 75, max: 75 }, thresholdPoints: { min: 6, max: 7.5 },
+    });
+  });
+
+  it("темы идут в порядке разделов теста, остальные — в конце", () => {
+    const rows = summariseTopics({
+      facts: [fact({ topicId: "gone" }), fact({ topicId: "t2" }), fact({ topicId: "t1" })],
+      results: [], rules: new Map(), topicNameOf: id => id, order: ["t1", "t2", "t3"],
+    });
+    expect(rows.map(row => row.topicId)).toEqual(["t1", "t2", "gone"]);
   });
 
   it("держит подтемы внутри темы, и порог у них — порог темы", () => {
@@ -92,9 +136,10 @@ describe("summariseTopics", () => {
       ],
       [passage(67, false, { "Антикоррупция": [50, false], "Персональные данные": [100, true] })],
     );
+    const threshold = { min: 75, max: 75 };
     expect(topic.subtopics).toEqual([
-      { name: "Антикоррупция", correctShare: 50, passedShare: 0, thresholdPercent: 75, inSample: 1, answeredIn: 1 },
-      { name: "Персональные данные", correctShare: 100, passedShare: 100, thresholdPercent: 75, inSample: 1, answeredIn: 1 },
+      expect.objectContaining({ name: "Антикоррупция", correctShare: 50, passedShare: 0, threshold, inSample: 1, answeredIn: 1 }),
+      expect.objectContaining({ name: "Персональные данные", correctShare: 100, passedShare: 100, threshold, inSample: 1, answeredIn: 1 }),
     ]);
   });
 

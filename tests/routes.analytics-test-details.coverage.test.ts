@@ -156,7 +156,7 @@ describe("GET /:testId — разрезы по темам", () => {
     expect(res.status).toBe(200);
     const topic = res.body.topicStats.find((t: any) => t.topicId === "t1");
     expect(topic).toMatchObject({
-      correctShare: 50, passedShare: 0, thresholdPercent: 75, inSample: 2,
+      correctShare: 50, passedShare: 0, threshold: { min: 75, max: 75 }, inSample: 2,
     });
   });
 
@@ -184,7 +184,7 @@ describe("GET /:testId — разрезы по темам", () => {
 
     const topic = res.body.topicStats.find((t: any) => t.topicId === "t1");
     expect(topic.subtopics).toEqual([
-      expect.objectContaining({ name: "Антикоррупция", correctShare: 100, thresholdPercent: 70 }),
+      expect.objectContaining({ name: "Антикоррупция", correctShare: 100, threshold: { min: 70, max: 70 } }),
     ]);
   });
 });

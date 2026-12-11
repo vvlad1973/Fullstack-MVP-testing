@@ -112,6 +112,11 @@ export interface ObservationContext {
 }
 
 export interface LmsObservationContext extends ObservationContext {
+  /**
+   * The test is adaptive (PRD-16). The package does not report the mode of a passage, while a web
+   * attempt stores it in its own result; so for the LMS the mode of the test stands in.
+   */
+  adaptiveTest?: boolean;
   /** Пакеты — запасной путь к тесту у старых строк телеметрии. */
   packages: ReadonlyMap<string, { testId: string | null }>;
 }
@@ -310,8 +315,10 @@ export const toObservation = {
     // То же правило, что у веба: телеметрия не всегда сообщает `max_points`, и процент
     // остаётся признаком того, что оценивание было.
     const possiblePoints = gradedUnits(row.maxPoints, row.resultPercent, ctx.gradedTest);
-    const scored = finished && !nothingToGrade(possiblePoints);
-    const pronounced = finished && hasPronouncedVerdict(ctx.gradedTest, possiblePoints);
+    // The same rule as for a web attempt: the confirmed levels judge an adaptive passage.
+    const adaptive = ctx.adaptiveTest === true;
+    const scored = finished && (adaptive || !nothingToGrade(possiblePoints));
+    const pronounced = finished && (adaptive || hasPronouncedVerdict(ctx.gradedTest, possiblePoints));
     const passed = pronounced ? row.resultPassed ?? null : null;
 
     return {
@@ -331,8 +338,7 @@ export const toObservation = {
       earnedPoints: scored ? row.totalPoints ?? null : null,
       possiblePoints: scored ? possiblePoints : null,
       outcome: outcomeOf(finished, passed),
-      // Режим прохождения телеметрия не сообщает: адаптивные разрезы считаются по вебу.
-      adaptive: false,
+      adaptive,
       // PRD-56 FR-19a: версия и варианты приезжают из пакета — телеметрией со стартом попытки
       // и служебными блоками выгрузки. Пусто у пакетов, собранных до этой работы: такое
       // прохождение идёт в разрез «версия не указана», а не приписывается текущей версии.
@@ -582,11 +588,9 @@ async function normalise(
   // Тесты спрашиваются поимённо: выборка редко шире нескольких тестов, а чтение всего
   // справочника ради двух строк — то самое «загрузить таблицу целиком», от которого уходим.
   const testRows = await Promise.all([...testIds].map(id => storage.getTest(id)));
-  const graded = new Map(
-    testRows
-      .filter((t): t is NonNullable<typeof t> => !!t)
-      .map(t => [t.id, declaresThreshold(t.overallPassRuleJson)]),
-  );
+  const tests = testRows.filter((t): t is NonNullable<typeof t> => !!t);
+  const graded = new Map(tests.map(t => [t.id, declaresThreshold(t.overallPassRuleJson)]));
+  const adaptiveTests = new Set(tests.filter(t => t.mode === "adaptive").map(t => t.id));
 
   const userIds = new Set<string>([
     ...web.map(r => r.userId),
@@ -612,6 +616,7 @@ async function normalise(
       users,
       packages,
       gradedTest: row.testId ? graded.get(row.testId) : undefined,
+      adaptiveTest: !!row.testId && adaptiveTests.has(row.testId),
     })),
   ];
 }

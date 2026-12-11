@@ -15,7 +15,16 @@ import { TestSlicesTab } from "../test-slices-tab";
 
 let fetchMock: ReturnType<typeof vi.fn>;
 
+/** What the page hands to the tab besides the test. */
+const PAGE = { filterBar: <div>Фильтр теста</div>, conditions: { sources: ["web"] }, completed: 486 };
+
+/** Open the tab in a view, the way a link does. */
+function openView(view: string | null) {
+  window.history.replaceState(null, "", view ? `/?view=${view}` : "/");
+}
+
 beforeEach(() => {
+  openView(null);
   fetchMock = vi.fn().mockResolvedValue({
     ok: true,
     json: async () => ({
@@ -45,7 +54,7 @@ function lastConditions(): unknown {
 
 describe("TestSlicesTab", () => {
   it("показывает сохранённые срезы этого теста, без колонок разбивки", async () => {
-    render(<TestSlicesTab testId="t1" onOpenPassages={vi.fn()} />);
+    render(<TestSlicesTab {...PAGE} testId="t1" onOpenPassages={vi.fn()} />);
 
     expect(await screen.findByText("Розница, первый поток")).toBeTruthy();
     const query = new URLSearchParams(asked("/api/analytics/slices?")[0].split("?")[1]);
@@ -63,7 +72,7 @@ describe("TestSlicesTab", () => {
 
   it("строка среза ведёт в «Прохождения» теста с условиями среза", async () => {
     const onOpenPassages = vi.fn();
-    render(<TestSlicesTab testId="t1" onOpenPassages={onOpenPassages} />);
+    render(<TestSlicesTab {...PAGE} testId="t1" onOpenPassages={onOpenPassages} />);
 
     await userEvent.click(await screen.findByRole("button", { name: "Действия со срезом: Розница, первый поток" }));
     await userEvent.click(screen.getByRole("menuitem", { name: "Открыть прохождения" }));
@@ -72,7 +81,7 @@ describe("TestSlicesTab", () => {
   });
 
   it("«Сравнить с другим срезом» открывает сравнение с этим срезом в первом слоте", async () => {
-    render(<TestSlicesTab testId="t1" onOpenPassages={vi.fn()} />);
+    render(<TestSlicesTab {...PAGE} testId="t1" onOpenPassages={vi.fn()} />);
 
     await userEvent.click(await screen.findByRole("button", { name: "Действия со срезом: Розница, первый поток" }));
     await userEvent.click(screen.getByRole("menuitem", { name: "Сравнить с другим срезом" }));
@@ -81,15 +90,16 @@ describe("TestSlicesTab", () => {
     await waitFor(() => expect(lastConditions()).toEqual({ groupIds: ["g1"], testIds: ["t1"] }));
   });
 
-  it("отбор из фильтра теста открывает вкладку сразу в сравнении", async () => {
-    render(<TestSlicesTab testId="t1" adhoc={{ sources: ["web"] }} onOpenPassages={vi.fn()} />);
+  it("отбор из фильтра теста стоит в первом слоте сравнения", async () => {
+    openView("compare");
+    render(<TestSlicesTab {...PAGE} testId="t1" adhoc={{ sources: ["web"] }} onOpenPassages={vi.fn()} />);
 
     expect(await screen.findByText("Сравнение срезов")).toBeTruthy();
     await waitFor(() => expect(lastConditions()).toEqual({ sources: ["web"] }));
   });
 
   it("сравнение одно на две метрики: «Качество вопросов» считает психометрика", async () => {
-    render(<TestSlicesTab testId="t1" onOpenPassages={vi.fn()} />);
+    render(<TestSlicesTab {...PAGE} testId="t1" onOpenPassages={vi.fn()} />);
     await screen.findByText("Розница, первый поток");
 
     await userEvent.click(screen.getByRole("button", { name: "Сравнение" }));
@@ -99,7 +109,8 @@ describe("TestSlicesTab", () => {
   });
 
   it("«Качество вопросов» считается в той же рамке периода", async () => {
-    render(<TestSlicesTab testId="t1" adhoc={{ sources: ["web"] }} onOpenPassages={vi.fn()} />);
+    openView("compare");
+    render(<TestSlicesTab {...PAGE} testId="t1" adhoc={{ sources: ["web"] }} onOpenPassages={vi.fn()} />);
     expect(await screen.findByText("Сравнение срезов")).toBeTruthy();
 
     await userEvent.click(screen.getByLabelText("Период с"));
@@ -112,7 +123,7 @@ describe("TestSlicesTab", () => {
   });
 
   it("правило попытки среза правится там же, где остальные условия, и уходит в срез", async () => {
-    render(<TestSlicesTab testId="t1" measurement onOpenPassages={vi.fn()} />);
+    render(<TestSlicesTab {...PAGE} testId="t1" measurement onOpenPassages={vi.fn()} />);
     await screen.findByText("Розница, первый поток");
 
     await userEvent.click(screen.getAllByRole("button", { name: /Действия/ })[0]);
@@ -127,7 +138,8 @@ describe("TestSlicesTab", () => {
   });
 
   it("отбор из фильтра теста не теряется при переключении на «Качество вопросов»", async () => {
-    render(<TestSlicesTab testId="t1" adhoc={{ sources: ["web"] }} onOpenPassages={vi.fn()} />);
+    openView("compare");
+    render(<TestSlicesTab {...PAGE} testId="t1" adhoc={{ sources: ["web"] }} onOpenPassages={vi.fn()} />);
     expect(await screen.findByText("Сравнение срезов")).toBeTruthy();
 
     await userEvent.click(await screen.findByRole("button", { name: "Качество вопросов" }));
@@ -139,9 +151,53 @@ describe("TestSlicesTab", () => {
   });
 });
 
+describe("TestSlicesTab — вид «Результаты по группам»", () => {
+  it("stands between the list and the comparison; the list opens by default", async () => {
+    render(<TestSlicesTab {...PAGE} testId="t1" onOpenPassages={vi.fn()} />);
+    await screen.findByText("Розница, первый поток");
+
+    const views = screen.getByRole("group", { name: "Вид вкладки" });
+    expect([...views.querySelectorAll("button")].map(button => button.textContent))
+      .toEqual(["Список срезов", "Результаты по группам", "Сравнение"]);
+    expect(screen.getByText("Сохранённые срезы")).toBeTruthy();
+    expect(screen.queryByText("Фильтр теста")).toBeNull();
+  });
+
+  it("stands under the test's filter instead of the period and splits its selection", async () => {
+    render(<TestSlicesTab {...PAGE} testId="t1" onOpenPassages={vi.fn()} />);
+    await userEvent.click(screen.getByRole("button", { name: "Результаты по группам" }));
+
+    expect(screen.getByText("Фильтр теста")).toBeTruthy();
+    expect(screen.queryByLabelText("Период с")).toBeNull();
+    expect(new URLSearchParams(window.location.search).get("view")).toBe("groups");
+    await waitFor(() => expect(asked("axis=group").length).toBeGreaterThan(0));
+    expect(lastConditions()).toEqual({ sources: ["web"] });
+  });
+
+  it("a link with the view opens it", async () => {
+    openView("groups");
+    render(<TestSlicesTab {...PAGE} testId="t1" onOpenPassages={vi.fn()} />);
+
+    expect(screen.getByText("Результаты по группам", { selector: ".ou-card__title" })).toBeTruthy();
+    expect(await screen.findByText("Розница, первый поток")).toBeTruthy();
+  });
+
+  it("compares a row with the conditions of the filter and of the row together", async () => {
+    openView("groups");
+    render(<TestSlicesTab {...PAGE} testId="t1" onOpenPassages={vi.fn()} />);
+
+    await userEvent.click(await screen.findByRole("button", { name: "Действия со срезом: Розница, первый поток" }));
+    await userEvent.click(screen.getByRole("menuitem", { name: "Сравнить с другим срезом" }));
+
+    expect(await screen.findByText("Сравнение срезов")).toBeTruthy();
+    await waitFor(() => expect(lastConditions()).toEqual({ sources: ["web"], groupIds: ["g1"], testIds: ["t1"] }));
+  });
+});
+
 describe("TestSlicesTab — вид «Ответы, шкалы и показатели» (PRD-56 FR-07k)", () => {
   it("у измерительного теста сравнение открывается на «Ответах и шкалах»", async () => {
-    render(<TestSlicesTab testId="t1" measurement adhoc={{ groupIds: ["g1"] }} onOpenPassages={vi.fn()} />);
+    openView("compare");
+    render(<TestSlicesTab {...PAGE} testId="t1" measurement adhoc={{ groupIds: ["g1"] }} onOpenPassages={vi.fn()} />);
 
     expect(await screen.findByText("Сравнение срезов")).toBeTruthy();
     await waitFor(() => expect(asked("/api/analytics/tests/t1/answer-slices?").length).toBeGreaterThan(0));
@@ -152,7 +208,8 @@ describe("TestSlicesTab — вид «Ответы, шкалы и показат�
   });
 
   it("у оцениваемого теста — на «Результате и темах», третий вид доступен переключателем", async () => {
-    render(<TestSlicesTab testId="t1" adhoc={{ groupIds: ["g1"] }} onOpenPassages={vi.fn()} />);
+    openView("compare");
+    render(<TestSlicesTab {...PAGE} testId="t1" adhoc={{ groupIds: ["g1"] }} onOpenPassages={vi.fn()} />);
 
     expect(await screen.findByText("Сравнение срезов")).toBeTruthy();
     expect(asked("/answer-slices?")).toEqual([]);

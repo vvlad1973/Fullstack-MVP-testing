@@ -42,21 +42,33 @@ const baseSummary = () => ({
   avgPercent: 72.5, avgDuration: 615, medianDuration: 540, passRate: 60, avgScore: 14, maxScore: 20,
 });
 
+/** Result of a topic: passages, mean percent and the share of those who reached 70 %. */
+const topicSlice = (inSample: number, mean: number, passedShare: number | null) => {
+  const spread = {
+    n: inSample, min: 0, q1: mean - 10, median: mean, mean, q3: mean + 10, max: 100,
+    whiskerLow: 10, whiskerHigh: 100, outliers: [],
+  };
+  const threshold = passedShare === null ? null : { min: 70, max: 70 };
+  return {
+    inSample, passedShare, percents: spread, points: spread, maxPoints: { min: 100, max: 100 },
+    threshold, thresholdPoints: threshold,
+  };
+};
+
 const standardAnalytics = () => ({
   testId: "t1", testTitle: "Тест по финансам", testMode: "standard" as const,
   summary: baseSummary(),
   thresholdPercent: 70,
+  minObservations: 10,
   topicStats: [
     {
       topicId: "top1", topicName: "Бюджет",
-      passedShare: 80, correctShare: 75, thresholdPercent: 70, inSample: 20,
-      subtopics: [
-        { name: "Планирование", passedShare: 70, correctShare: 64, thresholdPercent: 70, inSample: 12 },
-      ],
+      ...topicSlice(20, 75, 80),
+      subtopics: [{ name: "Планирование", ...topicSlice(12, 64, 71) }],
     },
     {
       topicId: "top2", topicName: "Инвестиции",
-      passedShare: null, correctShare: 33, thresholdPercent: null, inSample: 18,
+      ...topicSlice(18, 33, null),
       subtopics: [],
     },
   ],
@@ -76,8 +88,8 @@ const standardAnalytics = () => ({
     { label: "90–100", from: 90, to: 100, count: 2, share: 25, tone: "success", holdsThreshold: false },
   ],
   passTrend: [
-    { key: "2026-06", label: "июнь 2026", attempts: 5, judged: 5, passRate: 60 },
-    { key: "2026-07", label: "июль 2026", attempts: 3, judged: 3, passRate: 65 },
+    { key: "2026-06", label: "июнь 2026", attempts: 5, judged: 5, passed: 3, passRate: 60 },
+    { key: "2026-07", label: "июль 2026", attempts: 3, judged: 3, passed: 2, passRate: 66.7 },
   ],
 });
 
@@ -224,7 +236,7 @@ describe("<TestAnalyticsPage />", () => {
     expect(within(crumbs).getByText("Тест по финансам")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Все тесты" })).toBeNull();
     expect(screen.getByRole("heading", { level: 1, name: "Тест по финансам" })).toBeInTheDocument();
-    expect(screen.getByText("8 завершённых прохождений · веб, телеметрия LMS и импортированные выгрузки"))
+    expect(screen.getByText("10 прохождений, из них завершено 8 · веб, телеметрия LMS и импортированные выгрузки"))
       .toBeInTheDocument();
     // Э3.1: прохождения — вкладка, а не переход из шапки в общий реестр.
     expect(screen.queryByRole("button", { name: /Прохождения теста/ })).toBeNull();
@@ -234,11 +246,12 @@ describe("<TestAnalyticsPage />", () => {
     expect(screen.queryByRole("button", { name: /Загрузить выгрузку LMS/ })).toBeNull();
   });
 
-  it("четыре плитки сводки — на «Обзоре», время медианой", async () => {
+  it("пять плиток сводки — на «Обзоре», время медианой", async () => {
     await renderLoaded();
-    for (const label of ["Прохождений", "Сдали", "Средний результат", "Время, медиана"]) {
-      // «Сдали» и «Средний результат» есть и в заголовках «Результатов по группам» (Э3.2).
-      expect(screen.getAllByText(label).filter(el => !el.closest("th"))).toHaveLength(1);
+    for (const label of [
+      "Уникальных участников", "Доля успешных прохождений", "Средний результат прохождений", "Медианное время прохождения",
+    ]) {
+      expect(screen.getByText(label)).toBeInTheDocument();
     }
     expect(screen.getByText("60 %")).toBeInTheDocument();
     expect(screen.getByText("73 %")).toBeInTheDocument();
@@ -249,7 +262,7 @@ describe("<TestAnalyticsPage />", () => {
     await renderLoaded();
     fireEvent.click(screen.getByRole("tab", { name: "Вопросы" }));
 
-    await waitFor(() => expect(screen.queryByText("Средний результат")).toBeNull());
+    await waitFor(() => expect(screen.queryByText("Средний результат прохождений")).toBeNull());
     const filter = document.querySelector(".ou-filterbar")!;
     const tablist = screen.getByRole("tablist");
     // Фильтр идёт ПОСЛЕ списка вкладок в порядке документа.
@@ -259,27 +272,50 @@ describe("<TestAnalyticsPage />", () => {
   it("renders the overview: charts and per-topic stats", async () => {
     await renderLoaded();
     // PRD-56 FR-13, FR-14: три блока обзора — распределение, темы и помесячная динамика.
-    expect(screen.getByText("Распределение результатов")).toBeInTheDocument();
-    expect(screen.getByText("Динамика сдаваемости")).toBeInTheDocument();
+    // Название распределения есть и в заголовке колонки с графиками тем.
+    expect(screen.getAllByText("Распределение результатов")).toHaveLength(2);
+    expect(screen.getByText("Динамика")).toBeInTheDocument();
     expect(screen.getByText("Темы и подтемы")).toBeInTheDocument();
     expect(screen.getByText("Бюджет")).toBeInTheDocument();
     expect(screen.getByText("Инвестиции")).toBeInTheDocument();
     // Подтема — строкой под своей темой.
     expect(screen.getByText("Планирование")).toBeInTheDocument();
-    // Единицы счёта названы в заголовках: 80 % прохождений против 75 % ответов (FR-14a).
-    expect(screen.getByText("Прошли тему, % прохождений")).toBeInTheDocument();
-    expect(screen.getByText("Доля верных, % ответов")).toBeInTheDocument();
+    // Разбивка по группам — во вкладке «Срезы» (решение владельца 2026-12-11).
+    expect(screen.queryByText("Результаты по группам")).toBeNull();
+  });
+
+  it("опросник: карточки тем нет, прохождения по месяцам остаются", async () => {
+    state.analyticsBody = {
+      ...standardAnalytics(),
+      summary: { ...baseSummary(), gradedAttempts: 0, passRate: null, avgPercent: null },
+    };
+    await renderLoaded();
+
+    expect(screen.queryByText("Темы и подтемы")).toBeNull();
+    expect(screen.getByText("Прохождения по месяцам начала")).toBeInTheDocument();
+    expect(screen.getByText(/^10 прохождений, из них завершено 8 · измерительный тест · веб/)).toBeInTheDocument();
+  });
+
+  it("адаптивный тест без процентов — не измерительный: доля успешных есть, темы ведут на «Выдачу»", async () => {
+    state.analyticsBody = {
+      ...adaptiveAnalytics(),
+      summary: { ...baseSummary(), gradedAttempts: 0, avgPercent: null },
+    };
+    await renderLoaded();
+
+    expect(screen.queryByText(/измерительный тест/)).toBeNull();
+    expect(screen.getByText("результат — уровень, а не процент")).toBeInTheDocument();
+    expect(screen.getByText("доля успешных, шкала справа")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Открыть «Выдачу»" }));
+    expect(await screen.findByText("Базовый")).toBeInTheDocument();
   });
 
   it("falls back to empty states across the overview when there is no data", async () => {
-    state.analyticsBody = { ...emptyAnalytics(), summary: { ...baseSummary(), avgDuration: null, medianDuration: null, completedAttempts: 0 } };
+    state.analyticsBody = { ...emptyAnalytics(), summary: { ...baseSummary(), avgDuration: null, medianDuration: null, totalAttempts: 0, completedAttempts: 0 } };
     await renderLoaded();
-    // Пустые блоки говорят, ЧЕГО нет, а не «нет данных» вообще: по первому понятно, что
-    // прохождений не было, по второму — что читателю думать.
-    expect(screen.getAllByText(/Прохождений пока нет/).length).toBeGreaterThan(0);
-    expect(screen.getByText(/Разрезов по темам пока нет/)).toBeInTheDocument();
-    expect(screen.getByText(/динамику строить не из чего/)).toBeInTheDocument();
-    // medianDuration null → «—» на плитке «Время, медиана».
+    // Распределение, темы и динамика говорят одними словами: причина у них одна.
+    expect(screen.getAllByText("Прохождений пока нет.")).toHaveLength(3);
+    // medianDuration null → «—» на плитке «Медианное время прохождения».
     expect(screen.getByText("—")).toBeInTheDocument();
   });
 
@@ -681,6 +717,26 @@ describe("<TestAnalyticsPage />", () => {
       expect(screen.queryByRole("button", { name: /Сравнить срезы/ })).toBeNull();
     });
 
+    it("«Сравнить со срезом» открывает сравнение одним переходом, отбор — в первом слоте", async () => {
+      window.history.replaceState(null, "", "/?attempts=first");
+      await renderLoaded();
+      fireEvent.click(screen.getByRole("button", { name: "Сравнить со срезом" }));
+
+      expect(await screen.findByText("Сравнение срезов")).toBeInTheDocument();
+      await waitFor(() => expect(fetchMock.mock.calls.some(([url]) =>
+        String(url).startsWith("/api/analytics/slices?") && String(url).includes("attempts"))).toBe(true));
+    });
+
+    it("«Результаты по группам» — вид вкладки «Срезы» под фильтром теста", async () => {
+      await renderLoaded();
+      fireEvent.click(screen.getByRole("tab", { name: "Срезы" }));
+      expect(document.querySelector(".ou-filterbar")).toBeNull();
+      fireEvent.click(await screen.findByRole("button", { name: "Результаты по группам" }));
+
+      expect(await screen.findByText(/строку можно сохранить срезом/)).toBeInTheDocument();
+      expect(document.querySelector(".ou-filterbar")).not.toBeNull();
+    });
+
     it("вкладка «Срезы» стоит за «Вопросами» (Э4б); сравнение по качеству — вторая метрика", async () => {
       await renderLoaded();
       const tabs = screen.getAllByRole("tab").map(tab => tab.textContent);
@@ -758,7 +814,7 @@ describe("<TestAnalyticsPage />", () => {
       expect(screen.queryByText(/Надёжность \(/)).toBeNull();
       expect(screen.queryByRole("link", { name: /Психометрический отчёт/ })).toBeNull();
       // Почему так — говорит подзаголовок страницы, как в эскизе.
-      expect(screen.getByText(/измерительный тест, эталона у вопросов нет/)).toBeInTheDocument();
+      expect(screen.getByText(/· измерительный тест ·/)).toBeInTheDocument();
     });
   });
 

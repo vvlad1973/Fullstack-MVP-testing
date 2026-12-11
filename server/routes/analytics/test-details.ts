@@ -114,7 +114,7 @@ router.get("/:testId", requirePermission("analytics.read"), requireTestScope("an
 
     const answerData = await loadTestAnswerFacts(testId, selectedAttempts);
     const {
-      facts: allFacts, questionById, topicNameById, topicRules, difficultyOf, pointsOf,
+      facts: allFacts, questionById, topicNameById, topicRules, sectionTopicIds, difficultyOf, pointsOf,
     } = answerData;
     // Ответы прохождений из LMS дочитываются по тесту целиком, поэтому отбор применяется и к
     // ним: иначе фильтр по группе резал бы веб, а телеметрию оставлял бы нетронутой (FR-25).
@@ -266,6 +266,7 @@ router.get("/:testId", requirePermission("analytics.read"), requireTestScope("an
         .map(topicResultsOf)
         .filter((topics): topics is PassageTopics => topics !== null),
       rules: topicRules,
+      order: sectionTopicIds,
       topicNameOf: topicId => topicMap.get(topicId),
     });
 
@@ -455,9 +456,11 @@ router.get("/:testId", requirePermission("analytics.read"), requireTestScope("an
      *
      * Считается по тем же наблюдениям, что и плитки: иначе экран противоречит сам себе —
      * «18 прохождений» сверху и гистограмма по пятнадцати веб-попыткам. Прохождения без
-     * результата в корзины не попадают: у них нет процента, а не ноль.
+     * результата в корзины не попадают: у них нет процента, а не ноль. Адаптивные — тоже: их
+     * результат — уровень, и из среднего результата над графиком они исключены так же.
      */
     const percents = observations.rows
+      .filter(observation => !observation.adaptive)
       .map(observation => observation.percent)
       .filter((percent): percent is number => percent !== null);
     const scoreDistribution = scoreBuckets(
