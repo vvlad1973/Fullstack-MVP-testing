@@ -11,13 +11,13 @@
  * страница и дерево не должны расходиться.
  */
 import { config } from "../../config";
+import { exposureWindowStart } from "../../utils/exposure-window";
 import { storage } from "../../storage";
 import type { ItemRestGap } from "@shared/psychometrics/item-rest-gap";
 import type { QuestionFlag } from "@shared/psychometrics/question-flag";
 import { loadTestScoringContext } from "../effective-scoring";
 import { computeItemBreakdown, type ItemBreakdown } from "./psychometrics";
 import type { DrawMode, TestQuality } from "./question-quality";
-import { exposureWindowStart } from "./review-inputs";
 import { questionPresentation } from "./question-presentation";
 import { correctIndexesOf, cutRatioOf, testPsychometrics } from "./test-psychometrics";
 

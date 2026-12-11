@@ -2,6 +2,7 @@ import { Router } from "express";
 import path from "node:path";
 import { logger } from "../logger";
 import { config } from "../config";
+import { exposureWindowStart } from "../utils/exposure-window";
 import { storage } from "../storage";
 import { requirePermission } from "../middleware/auth";
 import { checkAnswer } from "../utils/check-answer";
@@ -1023,8 +1024,7 @@ router.post("/tests/:testId/attempts/start", requirePermission("attempts.take"),
     // счётчиков веса выходят равными, то есть выдача просто остаётся сегодняшней (FR-17).
     let exposureCounts = new Map<string, number>();
     try {
-      const windowStart = new Date();
-      windowStart.setMonth(windowStart.getMonth() - config.delivery.exposureWindowMonths);
+      const windowStart = exposureWindowStart();
       exposureCounts = await storage.getDeliveryCounts(
         sectionBanks.flat().map((q) => q.id),
         windowStart,
@@ -1301,8 +1301,7 @@ router.post("/tests/:testId/attempts/start-adaptive", requirePermission("attempt
 
     let exposureCounts = new Map<string, number>();
     try {
-      const windowStart = new Date();
-      windowStart.setMonth(windowStart.getMonth() - config.delivery.exposureWindowMonths);
+      const windowStart = exposureWindowStart();
       exposureCounts = await storage.getDeliveryCounts(
         [...questionsByTopic.values()].flat().map((question) => question.id),
         windowStart,

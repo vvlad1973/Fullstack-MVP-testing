@@ -26,7 +26,7 @@ vi.mock("../test-psychometrics", () => ({
   correctIndexesOf: () => [0],
   cutRatioOf: () => 0.7,
 }));
-vi.mock("../review-inputs", () => ({ exposureWindowStart: () => new Date("2025-10-01T00:00:00Z") }));
+vi.mock("../../../utils/exposure-window", () => ({ exposureWindowStart: () => new Date("2025-10-01T00:00:00Z") }));
 
 // eslint-disable-next-line import/first -- must import AFTER vi.mock
 import { bankQuestionStats } from "../bank-question-stats";

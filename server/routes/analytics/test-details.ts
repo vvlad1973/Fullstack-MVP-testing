@@ -1,6 +1,7 @@
 import { Router, Request, Response } from "express";
 import { logger } from "../../logger";
 import { config } from "../../config";
+import { exposureWindowStart } from "../../utils/exposure-window";
 import { storage } from "../../storage";
 import { requirePermission } from "../../middleware/auth";
 import { requireTestScope } from "../../middleware/test-scope";
@@ -339,12 +340,11 @@ router.get("/:testId", requirePermission("analytics.read"), requireTestScope("an
     // (PRD-55 FR-07/FR-08). Считать только веб-попытки нельзя: с выдачами из выгрузок в числителе
     // тест, пройденный в LMS, показывал «23 500 %». Отбор страницы сюда не идёт — экспозиция
     // считается по тесту целиком, как на вкладке «Выдача».
-    const exposureWindowStart = new Date();
-    exposureWindowStart.setMonth(exposureWindowStart.getMonth() - config.delivery.exposureWindowMonths);
+    const windowStart = exposureWindowStart();
     const allPassages = narrowed
       ? (await loadObservations({ testIds: [testId] }, { all: true, ids: new Set([testId]) })).rows
       : observations.rows;
-    const attemptsInWindow = allPassages.filter((o) => o.startedAt >= exposureWindowStart).length;
+    const attemptsInWindow = allPassages.filter((o) => o.startedAt >= windowStart).length;
 
     // PRD-55 (FR-31/FR-31a/FR-32): экспозиция задания и время на него. Три запроса на ВЕСЬ тест,
     // а не по заданию: карточек на экране десятки, и запрос в цикле превратил бы страницу в
@@ -359,10 +359,10 @@ router.get("/:testId", requirePermission("analytics.read"), requireTestScope("an
     let latency = new Map<string, { medianMs: number; sampleSize: number }>();
     try {
       [exposureOwn, exposureGlobal, otherTests, latency] = await Promise.all([
-        storage.getDeliveryCountsForTest(questionIds, testId, exposureWindowStart),
-        storage.getDeliveryCounts(questionIds, exposureWindowStart),
-        storage.getOtherTestsCount(questionIds, testId, exposureWindowStart),
-        storage.getLatencyStats(questionIds, testId, exposureWindowStart),
+        storage.getDeliveryCountsForTest(questionIds, testId, windowStart),
+        storage.getDeliveryCounts(questionIds, windowStart),
+        storage.getOtherTestsCount(questionIds, testId, windowStart),
+        storage.getLatencyStats(questionIds, testId, windowStart),
       ]);
     } catch (error) {
       logger.warn("PRD-55: экспозиция и время заданий не прочитаны — " + (error as Error).message);

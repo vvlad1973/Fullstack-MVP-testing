@@ -13,6 +13,7 @@
 import { Router, type Request, type Response } from "express";
 
 import { config } from "../../config";
+import { exposureWindowStart } from "../../utils/exposure-window";
 import { logger } from "../../logger";
 import { requirePermission } from "../../middleware/auth";
 import { requireTestScope } from "../../middleware/test-scope";
@@ -123,8 +124,7 @@ router.get(
       // Профиль — по КАЖДОМУ разделу (замечание владельца 2026-10-04: выбор темы прятал
       // остальные). Темы не складываются в один список — у них разные квоты, — а идут блоками.
       // Окно, пул выдачи и исключения общие, поэтому читаются один раз.
-      const windowStart = new Date();
-      windowStart.setMonth(windowStart.getMonth() - config.delivery.exposureWindowMonths);
+      const windowStart = exposureWindowStart();
       // Доля считается от попыток за окно счётчика выдач (PRD-55), СЧИТАЯ брошенные — они
       // показали задание так же, как доведённые до конца.
       const attemptsInWindow = observations.filter(o => o.startedAt >= windowStart).length;

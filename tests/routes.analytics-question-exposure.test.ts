@@ -169,6 +169,21 @@ describe("аналитика теста: экспозиция и время за
     expect(q1.exposurePercent).toBe(100); // 2 выдачи из 2 попыток окна, а не из трёх
   });
 
+  it("прохождения начала первого месяца окна входят в знаменатель: счётчик берёт этот месяц целиком", async () => {
+    // Today is 11 December: the counter reads the whole December of the last year, so a passage
+    // of 3 December must be in the denominator too. Without it the share was 200 %.
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date(2026, 11, 11, 12) });
+    try {
+      const early = { ...attempt("a0"), startedAt: new Date(2025, 11, 3), finishedAt: new Date(2025, 11, 3, 1) };
+      storageMock.getAllAttempts.mockResolvedValue([attempt("a1"), early]);
+      storageMock.getDeliveryCountsForTest.mockResolvedValue(new Map([["q1", 2]]));
+
+      expect((await statsFor("q1")).exposurePercent).toBe(100);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("знаменатель доли отдаётся явно: он не равен ни одному числу сводки", async () => {
     const abandoned = { ...attempt("a3"), resultJson: null, finishedAt: null };
     storageMock.getAllAttempts.mockResolvedValue([attempt("a1"), attempt("a2"), abandoned]);

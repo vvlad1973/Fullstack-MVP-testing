@@ -135,6 +135,24 @@ describe("GET /api/analytics/tests/:testId/delivery", () => {
     expect(res.body.exposure[0].topicId).toBe("tp-1");
   });
 
+  it("профиль считает прохождения с начала первого месяца окна, как счётчик выдач", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date(2026, 11, 11, 12) });
+    try {
+      storageMock.getAllAttempts.mockResolvedValue([
+        { ...attempt("form-a", true, "a1"), startedAt: new Date(2026, 10, 1) },
+        { ...attempt("form-a", true, "a2"), startedAt: new Date(2025, 11, 3) },
+        { ...attempt("form-a", true, "a3"), startedAt: new Date(2025, 10, 30) },
+      ]);
+      storageMock.getDeliveryCountsForTest.mockResolvedValue(new Map([["q1", 2]]));
+
+      const res = await ask();
+
+      expect(res.body.exposure[0].attemptsInWindow).toBe(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("малая выборка печатает счёт, но не долю", async () => {
     // Порог наблюдений — десять; двух прохождений мало для любого вывода о варианте.
     storageMock.getAllAttempts.mockResolvedValue([attempt("form-a", true, "a1")]);

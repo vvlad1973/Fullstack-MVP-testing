@@ -12,6 +12,7 @@
  * (§3.2). Плюс пул выдачи теста: «не выдавался» (§3.3) судится по нему.
  */
 import { config } from "../../config";
+import { exposureWindowStart } from "../../utils/exposure-window";
 import { storage } from "../../storage";
 import { expectedExposure } from "@shared/draw/expected-exposure";
 import {
@@ -24,7 +25,7 @@ import {
 } from "@shared/psychometrics/question-flag";
 import { loadDeliveryPool } from "../delivery-pool";
 import { loadObservations } from "./observations";
-import { exposureWindowStart, reviewHeuristicsOfTest } from "./review-inputs";
+import { reviewHeuristicsOfTest } from "./review-inputs";
 import { testPsychometrics } from "./test-psychometrics";
 
 /** Способ выдачи раздела — как во вкладке «Выдача» (`ExposureDrawMode`). */
