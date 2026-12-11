@@ -673,6 +673,21 @@ describe("GET /analytics/psychometrics/:testId", () => {
     expect(filter.to.toISOString()).toBe("2026-07-31T23:59:59.999Z");
   });
 
+  it("the attempt rule of the frame replaces the rule of the slice", async () => {
+    // One person with two attempts: the first is right, the second is wrong.
+    storageMock.getSlices.mockResolvedValue([{ id: "s1", name: "Первая", conditionsJson: { attempts: "first" } }]);
+    const difficulties = async (query: string) => {
+      const res = await request(makeApp())
+        .get(`/api/analytics/psychometrics/test1/slices?withWhole=1${query}`)
+        .set("x-test-user", "a1");
+      return res.body.slices.map((slice: { items: Array<{ difficulty: number }> }) => slice.items[0].difficulty);
+    };
+
+    expect(await difficulties("")).toEqual([0.5, 1]);
+    expect(await difficulties("&attempts=last")).toEqual([0, 0]);
+    expect(await difficulties("&attempts=all")).toEqual([0.5, 0.5]);
+  });
+
   it("сравнение берёт только срезы этого теста (Э3)", async () => {
     await request(makeApp())
       .get("/api/analytics/psychometrics/test1/slices?withWhole=1")

@@ -92,7 +92,7 @@ function Compare({ initial = [null], ...rest }: { initial?: Array<string | null>
   const [slots, setSlots] = useState(initial);
   return (
     <SliceCompare
-      testId="test1" heading={<h2>Сравнение срезов</h2>} onOpenDelivery={vi.fn()} {...rest}
+      testId="test1" attempts="all" heading={<h2>Сравнение срезов</h2>} onOpenDelivery={vi.fn()} {...rest}
       slots={slots} onSlotsChange={setSlots} tones={useSliceTones(slots)}
     />
   );

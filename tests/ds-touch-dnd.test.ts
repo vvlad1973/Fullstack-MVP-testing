@@ -22,6 +22,12 @@ describe("две копии DS-таблицы", () => {
   });
 });
 
+describe("a long value of Select", () => {
+  it("stays in one line with an ellipsis instead of leaving the frame of the field", () => {
+    expect(vendorCss).toMatch(/\n\.ou-select__value\s*\{[^}]*-webkit-line-clamp:\s*1[^}]*overflow:\s*hidden/);
+  });
+});
+
 describe("маркеры списков в поле форматированного ввода", () => {
   /**
    * Глобальный сброс веб-хоста гасит маркеры у ВСЕХ списков

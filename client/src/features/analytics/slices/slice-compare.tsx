@@ -13,11 +13,13 @@
  */
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 
-import { Button, Card, CardBody, EmptyState, Stack, Text } from "@skillum/ui-kit";
+import { Button, Card, CardBody, EmptyState, Text } from "@skillum/ui-kit";
+import type { AttemptPick } from "@shared/analytics/attempt-pick";
 
 import { conditionsToFilter, describeConditions } from "../registry/filter-state";
 import { useRegistryDictionaries } from "../registry/use-dictionaries";
 
+import { CompareFrame } from "./compare-frame";
 import { CompareMatrix } from "./compare-matrix";
 import { CompareSpread } from "./compare-spread";
 import { CompareSummary } from "./compare-summary";
@@ -33,6 +35,8 @@ export interface SliceCompareProps {
   testId: string;
   from?: string;
   to?: string;
+  /** Common attempt rule of the compared slices (FR-07u). */
+  attempts: AttemptPick;
   /**
    * Отбор, набранный в реестре, — сравнивается НАРАВНЕ с сохранёнными срезами и сохранения
    * не требует (FR-07b). Без этого «сравни то, что я отобрал, с Розницей» стоило бы похода в
@@ -54,7 +58,7 @@ export interface SliceCompareProps {
   tones: SliceTones;
   /** Шапка карточки выбора срезов. */
   heading: ReactNode;
-  /** Что стоит под слотами — переключатель видов сравнения (эскиз). */
+  /** Переключатель видов сравнения — между выбором срезов и результатом. */
   between?: ReactNode;
   /** У теста нет общего балла: условие «только лучшая попытка» недоступно. */
   measurement?: boolean;
@@ -82,7 +86,7 @@ function Message({ title, description, actions }: { title: string; description: 
  * @returns карточка выбора и карточки сравнения либо объяснение, почему их нет
  */
 export function SliceCompare({
-  testId, from, to, adhoc, adhocName, slots, onSlotsChange, tones, heading, between,
+  testId, from, to, attempts, adhoc, adhocName, slots, onSlotsChange, tones, heading, between,
   measurement, notGraded = false, onOpenDelivery,
 }: SliceCompareProps) {
   const [available, setAvailable] = useState<SliceRow[] | null>(null);
@@ -102,6 +106,7 @@ export function SliceCompare({
     const query = new URLSearchParams({ testId });
     if (from) query.set("from", from);
     if (to) query.set("to", to);
+    query.set("attempts", attempts);
     // Набранный отбор считается сервером тем же кодом, что сохранённый срез: двух расчётов
     // одной величины в продукте быть не должно (FR-25).
     if (adhoc && Object.keys(adhoc).length > 0) {
@@ -109,7 +114,7 @@ export function SliceCompare({
       if (adhocName?.trim()) query.set("conditionsName", adhocName.trim());
     }
     return query.toString();
-  }, [testId, from, to, adhoc, adhocName]);
+  }, [testId, from, to, attempts, adhoc, adhocName]);
 
   useEffect(() => {
     let alive = true;
@@ -230,32 +235,27 @@ export function SliceCompare({
   };
 
   return (
-    <Stack gap={4}>
-      <Card>
-        {heading}
-        <CardBody>
-          {failed === "list" ? (
-            <Text tone="error">Не удалось загрузить срезы. Обновите страницу.</Text>
-          ) : (
-            <Stack gap={4}>
-              {/* Слоты сравниваемых срезов: выбор, условия и снятие (FR-07f, FR-07g). */}
-              <SliceSlots
-                slots={slots}
-                onSlotsChange={onSlotsChange}
-                available={available ?? []}
-                conditionsOf={conditionsOf}
-                countLabel={slice => `${slice.completed} завершённых`}
-                onConditionsSaved={() => setReloads(value => value + 1)}
-                measurement={measurement}
-                minSlots={2}
-                tones={tones}
-              />
-              {between}
-            </Stack>
-          )}
-        </CardBody>
-      </Card>
-      {failed !== "list" && body()}
-    </Stack>
+    <CompareFrame
+      heading={heading}
+      between={between}
+      failed={failed === "list"}
+      slots={(
+        // Слоты сравниваемых срезов: выбор, условия и снятие (FR-07f, FR-07g).
+        <SliceSlots
+          slots={slots}
+          onSlotsChange={onSlotsChange}
+          available={available ?? []}
+          conditionsOf={conditionsOf}
+          countLabel={slice => `${slice.completed} завершённых`}
+          onConditionsSaved={() => setReloads(value => value + 1)}
+          measurement={measurement}
+          attempts={attempts}
+          minSlots={2}
+          tones={tones}
+        />
+      )}
+    >
+      {body()}
+    </CompareFrame>
   );
 }

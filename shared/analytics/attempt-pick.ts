@@ -52,6 +52,16 @@ export function isAttemptPick(value: unknown): value is AttemptPick {
 }
 
 /**
+ * Attempt rule of saved conditions of a slice.
+ *
+ * @param conditions conditions in the language of the registry
+ * @returns the rule; the default one when the conditions name none
+ */
+export function attemptPickOf(conditions: Record<string, unknown> | null | undefined): AttemptPick {
+  return isAttemptPick(conditions?.attempts) ? conditions.attempts : DEFAULT_ATTEMPT_PICK;
+}
+
+/**
  * Правило из параметров адреса.
  *
  * Основной параметр — `attempts`. Прежний `firstAttemptOnly` понимается как синоним, чтобы

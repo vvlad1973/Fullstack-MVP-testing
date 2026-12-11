@@ -208,6 +208,27 @@ describe("GET /api/analytics/slices — условия среза целиком
     }));
   });
 
+  it("the attempt rule of the frame replaces the rule of the slice; without it the slice keeps its own", async () => {
+    storageMock.getSlices.mockResolvedValue([{
+      id: "s4", name: "Розница, первая попытка", testId: "test1",
+      conditionsJson: { groupIds: ["g1"], attempts: "first" }, createdBy: "u-owner",
+    }]);
+    /** What the answer names besides the number of passages: the saved rule itself is not rewritten. */
+    const rulesOf = async (query: string) => {
+      const { body } = await ask(`?testId=test1${query}`);
+      return [body.slices[0].completed, body.slices[0].conditions.attempts];
+    };
+    storageMock.getAllAttempts.mockResolvedValue([
+      { ...attempts(1, 1)[0], id: "early", userId: "u1", startedAt: new Date("2026-09-01T10:00:00Z") },
+      { ...attempts(1, 1)[0], id: "late", userId: "u1", startedAt: new Date("2026-09-05T10:00:00Z") },
+    ]);
+
+    expect(await rulesOf("")).toEqual([1, "first"]);
+    expect(await rulesOf("&attempts=all")).toEqual([2, "first"]);
+    // An unknown value does not drop the request: the rule of the slice stays in force.
+    expect(await rulesOf("&attempts=any")).toEqual([1, "first"]);
+  });
+
   it("временный срез из строки списка подписан своим именем", async () => {
     const conditions = encodeURIComponent(JSON.stringify({ groupIds: ["g1"] }));
     const res = await ask(`?testId=test1&conditions=${conditions}&conditionsName=${encodeURIComponent("Розница")}`);
@@ -614,6 +635,22 @@ describe("GET /api/analytics/slices/compare — сравнение «Резул�
     expect(res.body.slices[0]).toMatchObject({ name: "Розница", participants: 2, passedParticipants: 2 });
     expect(res.body.slices[1]).toMatchObject({ name: "Тест целиком", participants: 2, passedParticipants: 2 });
     expect(res.body.slices[1].total.percents).toMatchObject({ n: 3, min: 50, max: 90, median: 80 });
+  });
+
+  it("one attempt rule for every compared slice, «Тест целиком» included", async () => {
+    storageMock.getAllAttempts.mockResolvedValue([
+      run(1, 50, "u1"), { ...run(2, 90, "u1"), startedAt: new Date("2026-09-20T14:00:00Z") }, run(3, 80, "u2"),
+    ]);
+    storageMock.getSlices.mockResolvedValue([
+      { id: "s1", name: "Первая", testId: "test1", conditionsJson: { attempts: "first" }, createdBy: "u-owner" },
+    ]);
+    const totals = async (query: string) =>
+      (await compare(`testId=test1&sliceId=s1&sliceId=whole${query}`)).body.slices
+        .map((slice: { total: { percents: { n: number; max: number } } }) => [slice.total.percents.n, slice.total.percents.max]);
+
+    expect(await totals("&attempts=last")).toEqual([[2, 90], [2, 90]]);
+    expect(await totals("&attempts=first")).toEqual([[2, 80], [2, 80]]);
+    expect(await totals("&attempts=all")).toEqual([[3, 90], [3, 90]]);
   });
 
   it("names the rows, the thresholds and what the screen needs to know about the test", async () => {

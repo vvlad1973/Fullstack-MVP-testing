@@ -3345,6 +3345,15 @@
   border-radius: var(--ou-radius-pill);
   background: var(--ou-boxplot-color);
 }
+/* Карточки выбора срезов и «Добавить срез» одного размера — и на новой строке тоже, поэтому строки
+   сетки равной высоты. Ширину не меняют ни длинное название, ни строка под ним. */
+.tb-slice-slots {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, min(280px, 100%));
+  grid-auto-rows: 1fr;
+  gap: var(--ou-space-4);
+}
+.tb-slice-slots__add { display: grid; place-content: center; text-align: center; }
 /* Таблицы стоят на странице друг под другом: своей прокрутки по высоте у них нет. */
 .tb-compare .ou-grid__scroll { max-height: none; }
 .tb-compare .ou-grid__th { white-space: normal; cursor: default; }

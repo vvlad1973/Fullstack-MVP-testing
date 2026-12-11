@@ -20,10 +20,12 @@
  */
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 
-import { Stack, Text } from "@skillum/ui-kit";
+import { Card, CardBody, Stack } from "@skillum/ui-kit";
+import type { AttemptPick } from "@shared/analytics/attempt-pick";
 
 import { conditionsToFilter, describeConditions } from "../registry/filter-state";
 import { useRegistryDictionaries } from "../registry/use-dictionaries";
+import { CompareFrame } from "../slices/compare-frame";
 import { SliceSlots } from "../slices/slice-slots";
 import { PsychometricsCompare, passagesLabel, type PsychometricsSlice } from "./psychometrics-compare";
 
@@ -33,6 +35,8 @@ export interface PsychometricsCompareBodyProps {
   from?: string;
   /** Конец периода рамки (`ГГГГ-ММ-ДД`), включительно; пусто — без ограничения. */
   to?: string;
+  /** Common attempt rule of the compared slices (FR-07u). */
+  attempts: AttemptPick;
   /**
    * Отбор, присланный кнопкой «Сравнить со срезом», — временный срез `adhoc`. Без него
    * переключение на эту метрику оставляло первый слот пустым.
@@ -45,6 +49,8 @@ export interface PsychometricsCompareBodyProps {
   onSlotsChange: (slots: Array<string | null>) => void;
   /** Что стоит между слотами и таблицами — переключатель метрик вкладки. */
   between?: ReactNode;
+  /** Шапка карточки выбора срезов. */
+  heading: ReactNode;
   /** Measurement test: the conditions panel disables the best attempt. */
   measurement?: boolean;
 }
@@ -57,7 +63,7 @@ export interface PsychometricsCompareBodyProps {
  * @returns слоты, переключатель метрик вкладки и таблицы сравнения
  */
 export function PsychometricsCompareBody({
-  testId, from, to, adhoc = null, adhocName = null, slots, onSlotsChange, between, measurement,
+  testId, from, to, attempts, adhoc = null, adhocName = null, slots, onSlotsChange, heading, between, measurement,
 }: PsychometricsCompareBodyProps) {
   const [available, setAvailable] = useState<PsychometricsSlice[]>([]);
   const [failed, setFailed] = useState(false);
@@ -73,6 +79,7 @@ export function PsychometricsCompareBody({
     // считались бы по разным прохождениям.
     if (from) query.set("from", from);
     if (to) query.set("to", to);
+    query.set("attempts", attempts);
     // Набранный отбор считается сервером тем же разбором, что и у «Результата и тем».
     if (adhoc && Object.keys(adhoc).length > 0) {
       query.set("conditions", JSON.stringify(adhoc));
@@ -94,7 +101,7 @@ export function PsychometricsCompareBody({
     })();
 
     return () => { alive = false; };
-  }, [testId, from, to, adhoc, adhocName, reloads]);
+  }, [testId, from, to, attempts, adhoc, adhocName, reloads]);
 
   const selected = useMemo(
     () => slots
@@ -112,22 +119,32 @@ export function PsychometricsCompareBody({
     [available, dictionaries],
   );
 
-  if (failed) return <Text tone="error">Не удалось загрузить срезы. Обновите страницу.</Text>;
-
   return (
-    <Stack gap={4}>
-      <SliceSlots
-        slots={slots}
-        onSlotsChange={onSlotsChange}
-        available={available}
-        conditionsOf={conditionsOf}
-        countLabel={slice => passagesLabel(slice.respondents)}
-        onConditionsSaved={() => setReloads(value => value + 1)}
-        measurement={measurement}
-        minSlots={2}
-      />
-      {between}
-      <PsychometricsCompare slices={selected} />
-    </Stack>
+    <CompareFrame
+      heading={heading}
+      between={between}
+      failed={failed}
+      slots={(
+        <SliceSlots
+          slots={slots}
+          onSlotsChange={onSlotsChange}
+          available={available}
+          conditionsOf={conditionsOf}
+          countLabel={slice => passagesLabel(slice.respondents)}
+          onConditionsSaved={() => setReloads(value => value + 1)}
+          measurement={measurement}
+          attempts={attempts}
+          minSlots={2}
+        />
+      )}
+    >
+      <Card>
+        <CardBody>
+          <Stack gap={4}>
+            <PsychometricsCompare slices={selected} />
+          </Stack>
+        </CardBody>
+      </Card>
+    </CompareFrame>
   );
 }

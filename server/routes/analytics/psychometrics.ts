@@ -27,7 +27,7 @@ import { requirePermission } from "../../middleware/auth";
 import { requireTestScope } from "../../middleware/test-scope";
 import { storage } from "../../storage";
 import { loadResponseMatrix } from "../../services/analytics/response-matrix";
-import { adhocSource, conditionsOf, dateOf, withinFrame } from "./slices";
+import { adhocSource, conditionsOf, dateOf, frameAttempts, withinFrame } from "./slices";
 import {
   computeItemBreakdown,
   computePsychometrics,
@@ -225,6 +225,7 @@ router.get(
       // Рамка вкладки «Срезы» — период; пустой означает «за всё время» (PRD-56 FR-07j).
       const from = dateOf(req.query.from, "start");
       const to = dateOf(req.query.to, "end");
+      const attempts = frameAttempts(req.query.attempts);
       const scope = await analyticsScope(req);
       const { grade, questionById } = await buildGrader(testId);
       const ctx: PsychometricsContext = {
@@ -240,9 +241,9 @@ router.get(
         // Тест рамки перебивает тест среза (PRD-56 FR-07e): он общий для всех сравниваемых.
         // Период рамки ПЕРЕСЕКАЕТСЯ с периодом среза — тем же `withinFrame`, что у «Результата и
         // тем»: две метрики одного сравнения обязаны считаться по одним прохождениям. The attempt
-        // rule is a condition of the slice itself: «первая» beside «последняя» is a comparison.
+        // rule is common too (PRD-56 FR-07u); without it the slice keeps its own.
         const { responses } = await loadResponseMatrix(
-          withinFrame(conditionsOf(slice.conditionsJson), testId, from, to),
+          withinFrame(conditionsOf(slice.conditionsJson), testId, from, to, attempts),
           scope,
           grade,
         );

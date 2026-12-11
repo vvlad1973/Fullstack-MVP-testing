@@ -32,7 +32,7 @@ import {
   type SliceAxis,
 } from "../../services/analytics/slice-axis";
 import { loadAxisBuckets } from "../../services/analytics/axis-selection";
-import { isAttemptPick } from "@shared/analytics/attempt-pick";
+import { isAttemptPick, type AttemptPick } from "@shared/analytics/attempt-pick";
 import { readAssigned } from "../../services/analytics/assigned-count";
 import { summariseSlice } from "../../services/analytics/slice-stats";
 import { compareSlice, comparisonRows } from "../../services/analytics/slice-compare";
@@ -154,24 +154,41 @@ export function conditionsOf(raw: unknown): ObservationFilter {
  *
  * Тест рамки перебивает тест среза (FR-07e). Период же ПЕРЕСЕКАЕТСЯ: срез «июль», открытый в
  * рамке «с 15 июля», — это вторая половина июля, а не весь июль и не всё с 15-го.
+ *
+ * The attempt rule of the frame REPLACES the rule of the slice (FR-07u): compared slices are selected
+ * by one rule, otherwise «the first attempt» of one group stands beside «every attempt» of another.
+ * Without it (the list of slices) every slice keeps its own rule.
  */
 export function withinFrame(
   conditions: ObservationFilter,
   testId: string,
   from: Date | undefined,
   to: Date | undefined,
+  attempts?: AttemptPick,
 ): ObservationFilter {
   const later = (a?: Date, b?: Date) => (a && b ? (a > b ? a : b) : a ?? b);
   const earlier = (a?: Date, b?: Date) => (a && b ? (a < b ? a : b) : a ?? b);
   const start = later(conditions.from, from);
   const end = earlier(conditions.to, to);
-  const { from: _from, to: _to, ...rest } = conditions;
+  const { from: _from, to: _to, attempts: own, ...rest } = conditions;
+  const pick = attempts ?? own;
   return {
     ...rest,
     testIds: [testId],
+    ...(pick && pick !== "all" ? { attempts: pick } : {}),
     ...(start ? { from: start } : {}),
     ...(end ? { to: end } : {}),
   };
+}
+
+/**
+ * The common attempt rule of a comparison from the parameter `attempts`.
+ *
+ * @param value raw value of the parameter
+ * @returns the rule; `undefined` — there is none or it is not recognised, and slices keep their own
+ */
+export function frameAttempts(value: unknown): AttemptPick | undefined {
+  return isAttemptPick(value) ? value : undefined;
 }
 
 /**
@@ -383,6 +400,9 @@ router.get("/slices", requirePermission("analytics.read"), async (req: Request, 
       });
     }
 
+    // The common rule of the comparison (FR-07u); the list of slices does not send it.
+    const attempts = frameAttempts(req.query.attempts);
+
     // Э3: только срезы этого теста — чужие в сравнении теста считались бы не по своей рамке.
     const saved = await storage.getSlices(ownerId, "slice", testId);
 
@@ -437,7 +457,7 @@ router.get("/slices", requirePermission("analytics.read"), async (req: Request, 
       // Тест рамки перебивает тест среза (FR-07e): он общий для всех сравниваемых срезов и в
       // их собственные условия не входит.
       const { rows } = await loadObservations(
-        withinFrame(conditionsOf(slice.conditionsJson), testId, from, to),
+        withinFrame(conditionsOf(slice.conditionsJson), testId, from, to, attempts),
         scope,
       );
 
@@ -494,11 +514,14 @@ router.get("/slices/compare", requirePermission("analytics.read"), async (req: R
     const scope = await analyticsScope(req);
     const from = dateOf(req.query.from, "start");
     const to = dateOf(req.query.to, "end");
+    const attempts = frameAttempts(req.query.attempts);
     const [test, sections, selections] = await Promise.all([
       storage.getTest(testId),
       storage.getTestSections(testId),
       Promise.all(sources.map(async source =>
-        (await loadObservations(withinFrame(conditionsOf(source.conditionsJson), testId, from, to), scope)).rows)),
+        (await loadObservations(
+          withinFrame(conditionsOf(source.conditionsJson), testId, from, to, attempts), scope,
+        )).rows)),
     ]);
     if (!test) return res.status(404).json({ error: "Test not found" });
 

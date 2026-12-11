@@ -7,6 +7,9 @@
  * открывает сравнение, где этот срез уже стоит в первом слоте. Сравнение одно на две метрики:
  * «Результат и темы» и «Качество вопросов» — выбор срезов при переключении не сбрасывается.
  */
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -241,4 +244,130 @@ describe("TestSlicesTab — вид «Ответы, шкалы и показат�
     await userEvent.click(screen.getByRole("button", { name: "Ответы, шкалы и показатели" }));
     await waitFor(() => expect(asked("/api/analytics/tests/t1/answer-slices?").length).toBeGreaterThan(0));
   });
+});
+
+describe("TestSlicesTab — one attempt rule for the comparison (approved/analytics-slices-compare-attempts.html)", () => {
+  /** Attempt rule of the last request to an endpoint; `null` — the request names none. */
+  const lastRule = (part: string) =>
+    new URLSearchParams((asked(part).at(-1) ?? "").split("?")[1]).get("attempts");
+  const field = () => screen.getByRole("button", { name: /Попытки/ });
+  const choose = async (option: string) => {
+    await userEvent.click(field());
+    await userEvent.click(await screen.findByRole("option", { name: option }));
+  };
+
+  it("stands beside the period in the comparison alone", async () => {
+    render(<TestSlicesTab {...PAGE} testId="t1" onOpenPassages={vi.fn()} />);
+    await screen.findByText("Розница, первый поток");
+    expect(screen.queryByRole("button", { name: /Попытки/ })).toBeNull();
+    // The list counts every slice by its own rule.
+    expect(lastRule("/api/analytics/slices?")).toBeNull();
+
+    await userEvent.click(screen.getByRole("button", { name: "Сравнение" }));
+    expect(field().textContent).toContain("Все");
+    await waitFor(() => expect(lastRule("/api/analytics/slices?")).toBe("all"));
+  });
+
+  it("keeps «Добавить срез» in the same grid of equal cards as the slices", async () => {
+    openView("compare");
+    render(<TestSlicesTab {...PAGE} testId="t1" onOpenPassages={vi.fn()} />);
+
+    const cards = (await screen.findByRole("button", { name: "+ Добавить срез" })).closest(".tb-slice-slots")?.children;
+    expect(cards).toHaveLength(3);
+    const css = readFileSync(resolve(process.cwd(), "client/src/styles/tb-components.css"), "utf8");
+    expect(css).toMatch(/\.tb-slice-slots\s*\{[^}]*280px[^}]*grid-auto-rows:\s*1fr/);
+  });
+
+  it("acts on all three kinds of comparison", async () => {
+    openView("compare");
+    render(<TestSlicesTab {...PAGE} testId="t1" onOpenPassages={vi.fn()} />);
+    await screen.findByText("Сравнение срезов");
+    await choose("Только первая");
+    await waitFor(() => expect(lastRule("/api/analytics/slices?")).toBe("first"));
+
+    await userEvent.click(screen.getByRole("button", { name: "Качество вопросов" }));
+    await waitFor(() => expect(lastRule("/api/analytics/psychometrics/t1/slices")).toBe("first"));
+
+    await userEvent.click(screen.getByRole("button", { name: "Ответы, шкалы и показатели" }));
+    await waitFor(() => expect(lastRule("/answer-slices?")).toBe("first"));
+  });
+
+  it("starts with the rule of the selection the comparison was opened from", async () => {
+    openView("compare");
+    render(<TestSlicesTab {...PAGE} testId="t1" adhoc={{ attempts: "last" }} onOpenPassages={vi.fn()} />);
+
+    await waitFor(() => expect(field().textContent).toContain("Только последняя"));
+    await waitFor(() => expect(lastRule("/api/analytics/slices?")).toBe("last"));
+  });
+
+  it("takes the rule of the row sent to the comparison", async () => {
+    fetchMock.mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        slices: [{
+          id: "s1", name: "Розница", conditions: { attempts: "first" }, started: 20, completed: 18, passed: 15,
+          participants: 18, passRate: 83, avgPercent: 78, enoughData: true,
+        }],
+        minObservations: 10,
+      }),
+    });
+    render(<TestSlicesTab {...PAGE} testId="t1" onOpenPassages={vi.fn()} />);
+    await userEvent.click(await screen.findByRole("button", { name: "Действия со срезом: Розница" }));
+    await userEvent.click(screen.getByRole("menuitem", { name: "Сравнить с другим срезом" }));
+
+    expect(field().textContent).toContain("Только первая");
+  });
+
+  it("the best attempt is out of reach without a total score", async () => {
+    openView("compare");
+    render(
+      <TestSlicesTab {...PAGE} testId="t1" bestAttemptUnavailable adhoc={{ attempts: "best" }} onOpenPassages={vi.fn()} />,
+    );
+    await screen.findByText("Сравнение срезов");
+    // A rule that cannot be applied is not taken over from the selection either.
+    expect(field().textContent).toContain("Все");
+
+    await userEvent.click(field());
+    expect((await screen.findByRole("option", { name: "Только лучшая — у теста нет общего балла" }))
+      .getAttribute("aria-disabled")).toBe("true");
+  });
+
+  it("says under a slice that its own rule gives way to the common one", async () => {
+    openView("compare");
+    render(<TestSlicesTab {...PAGE} testId="t1" adhoc={{ attempts: "first" }} onOpenPassages={vi.fn()} />);
+    fetchMock.mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        slices: [{
+          id: "adhoc", name: "Текущий отбор", conditions: { attempts: "first" }, started: 20, completed: 18, passed: 15,
+          participants: 18, passRate: 83, avgPercent: 78, enoughData: true,
+        }],
+        minObservations: 10,
+      }),
+    });
+    await screen.findByText("Сравнение срезов");
+    expect(screen.queryByText(/В сравнении действует/)).toBeNull();
+
+    await choose("Все");
+    expect(await screen.findByText("В срезе задано «Только первая». В сравнении действует «Все».")).toBeTruthy();
+  });
+
+  it.each(["Результат и темы", "Качество вопросов", "Ответы, шкалы и показатели"])(
+    "the switch of the kinds stands between the cards: %s",
+    async kind => {
+      openView("compare");
+      render(<TestSlicesTab {...PAGE} testId="t1" onOpenPassages={vi.fn()} />);
+      await userEvent.click(await screen.findByRole("button", { name: kind }));
+
+      const choice = screen.getByText("Сравнение срезов").closest(".ou-card")!;
+      const kinds = screen.getByRole("group", { name: "Что сравнивать" });
+      expect(kinds.closest(".ou-card")).toBeNull();
+      expect(choice.compareDocumentPosition(kinds) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      // What the switch changes stands in a card of its own below it.
+      await waitFor(() => expect(
+        [...document.querySelectorAll(".ou-card")]
+          .some(card => kinds.compareDocumentPosition(card) & Node.DOCUMENT_POSITION_FOLLOWING),
+      ).toBe(true));
+    },
+  );
 });

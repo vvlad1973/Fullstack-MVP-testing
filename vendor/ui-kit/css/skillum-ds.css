@@ -6737,6 +6737,12 @@ span.ou-quiz__dot:hover { transform: none; }
 .ou-field--m .ou-select__trigger { height: var(--ou-size-control-m); }
 .ou-field--l .ou-select__trigger { height: var(--ou-size-control-l); font-size: 15px; }
 
+/* A long value stays in one line: the trigger has a fixed height, and a second line left its frame.
+   Clamping instead of `nowrap` keeps the minimal width of the field as it was. */
+.ou-select__value {
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 1;
+  min-width: 0; overflow: hidden; overflow-wrap: break-word;
+}
 .ou-select__value.is-placeholder { color: var(--ou-fg-muted); }
 .ou-select__chev { color: var(--ou-fg-muted); flex-shrink: 0; transition: transform var(--ou-motion-fast); }
 .ou-select.is-open .ou-select__chev { transform: rotate(180deg); }

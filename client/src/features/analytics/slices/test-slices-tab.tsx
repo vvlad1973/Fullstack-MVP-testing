@@ -4,21 +4,23 @@
  * (решения владельца 2026-10-03, эскиз approved/e3-test-and-question.html, состояния test-slices,
  * test-compare-result, test-compare-quality).
  *
- * Тест задан страницей, поэтому рамка расчёта списка и сравнения — только период: пустой означает
- * «за всё время» и сказан словами (PRD-56 FR-07j). Срезы создаются из фильтра уровня теста
- * («Сохранить как срез»), здесь их смотрят и сравнивают.
+ * Тест задан страницей, поэтому рамка расчёта списка — только период: пустой означает «за всё время»
+ * и сказан словами (PRD-56 FR-07j). У сравнения рядом с периодом стоит поле «Попытки» — одно правило
+ * на все сравниваемые срезы и на все виды сравнения: выборки, собранные по разным правилам, сравнивать
+ * нельзя (PRD-56 FR-07u, эскиз approved/analytics-slices-compare-attempts.html). Срезы создаются из
+ * фильтра уровня теста («Сохранить как срез»), здесь их смотрят и сравнивают.
  *
  * Сравнение одно на два вопроса: «Результат и темы» (расчёт PRD-56) и «Качество вопросов»
- * (расчёт PRD-66). Переключатель метрик стоит под выбором срезов, выбор общий — смена метрик его
- * не сбрасывает. У «Результата и тем» сравнение стоит отдельными карточками под выбором (эскиз
- * approved/analytics-slices-compare.html). Отбор, присланный кнопкой «Сравнить со срезом», занимает первый
- * слот, и обе метрики считают его одинаково — переключение метрик его не теряет.
+ * (расчёт PRD-66). Выбор срезов общий — смена метрик его не сбрасывает. У «Результата и
+ * тем» сравнение стоит отдельными карточками под выбором (эскиз approved/analytics-slices-compare.html).
+ * Отбор, присланный кнопкой «Сравнить со срезом», занимает первый слот, и все метрики считают его
+ * одинаково — переключение метрик его не теряет.
  *
  * PRD-56 FR-07k, FR-21g (эскизы approved/slice-compare-answers.html, approved/analytics-indicators.html):
  * третьи метрики сравнения — «Ответы, шкалы и показатели»
- * ({@link module:features/analytics/test/answers-compare-panel}). Переключатель метрик стоит у
- * правого края карточки; у теста без эталона сравнение открывается на них — две другие у него
- * пусты.
+ * ({@link module:features/analytics/test/answers-compare-panel}). Переключатель метрик стоит отдельной
+ * строкой между выбором срезов и результатом ({@link module:features/analytics/slices/compare-frame});
+ * у теста без эталона сравнение открывается на них — две другие у него пусты.
  *
  * Вид вкладки — список, «Результаты по группам»
  * ({@link module:features/analytics/slices/results-by-axis}) или сравнение — держится в адресе
@@ -34,9 +36,18 @@ import {
   CardHeader,
   DatePicker,
   SegmentedControl,
+  Select,
   Stack,
   type DatePickerValue,
 } from "@skillum/ui-kit";
+
+import {
+  ATTEMPT_PICK_OPTION_LABEL,
+  ATTEMPT_PICKS,
+  DEFAULT_ATTEMPT_PICK,
+  attemptPickOf,
+  type AttemptPick,
+} from "@shared/analytics/attempt-pick";
 
 import { pluralize } from "@/lib/i18n";
 import { useAnalyticsTab } from "../levels/use-analytics-tab";
@@ -113,6 +124,10 @@ export function TestSlicesTab({
   const [to, setTo] = useState<DatePickerValue>(null);
   const [mode, setMode] = useAnalyticsTab(VIEWS, "list", SLICES_VIEW_PARAM);
   const [metric, setMetric] = useState<Metric>(firstMetric);
+  /** Правило «Попытки» — одно на все сравниваемые срезы (FR-07u); начинает с правила присланного отбора. */
+  const [attempts, setAttempts] = useState<AttemptPick>(() => attemptPickOf(adhoc));
+  /** The best attempt needs a total score: without it the rule of the selection cannot act. */
+  const commonAttempts = attempts === "best" && bestAttemptUnavailable ? DEFAULT_ATTEMPT_PICK : attempts;
   /** Выбор срезов — общий для обеих метрик. */
   const [slots, setSlots] = useState<Array<string | null>>([adhoc ? "adhoc" : "whole", null]);
   const tones = useSliceTones(slots);
@@ -124,13 +139,15 @@ export function TestSlicesTab({
     if (adhoc) {
       setMetric(firstMetric);
       setSlots(["adhoc", null]);
+      setAttempts(attemptPickOf(adhoc));
     }
   }, [adhoc, firstMetric]);
 
   const fromIso = isoOf(from);
   const toIso = isoOf(to);
 
-  // У правого края карточки, под слотами (решение владельца 2026-10-06).
+  // Отдельной строкой между выбором срезов и результатом, у правого края (решение владельца
+  // 2026-12-11): переключатель меняет то, что ниже, а выбор срезов у видов общий.
   const metricSwitch = (
     <Stack direction="row" justify="end">
       <SegmentedControl
@@ -165,6 +182,7 @@ export function TestSlicesTab({
   const compareWith = (sliceConditions: Record<string, unknown>, name: string) => {
     setCompareSlice({ conditions: sliceConditions, name });
     setSlots(["adhoc", null]);
+    setAttempts(attemptPickOf(sliceConditions));
     setMetric(firstMetric);
     setMode("compare");
   };
@@ -203,56 +221,65 @@ export function TestSlicesTab({
     measurement: bestAttemptUnavailable,
     from: fromIso,
     to: toIso,
+    attempts: commonAttempts,
     adhoc: compareSlice?.conditions ?? adhoc,
     adhocName: compareSlice?.name ?? null,
     slots,
     onSlotsChange: setSlots,
+    heading,
     between: metricSwitch,
   };
 
   return (
     <Stack gap={4}>
-      {/* Рамка расчёта: тест задан страницей, остаётся период. */}
+      {/* Рамка расчёта: тест задан страницей, остаётся период, а у сравнения — и правило попыток. */}
       <Stack gap={4} direction="row" wrap align="end">
         <DatePicker label="Период с" value={from} onChange={setFrom} placeholder="не ограничен" />
         <DatePicker label="по" value={to} onChange={setTo} placeholder="не ограничен" />
+        {mode === "compare" && (
+          <Select
+            label="Попытки"
+            value={commonAttempts}
+            onChange={setAttempts}
+            options={ATTEMPT_PICKS.map(pick => {
+              const unavailable = pick === "best" && bestAttemptUnavailable;
+              return {
+                value: pick,
+                label: `${ATTEMPT_PICK_OPTION_LABEL[pick]}${unavailable ? " — у теста нет общего балла" : ""}`,
+                disabled: unavailable,
+              };
+            })}
+          />
+        )}
       </Stack>
 
-      {mode === "compare" && metric === "result" ? (
-        <SliceCompare
-          {...selection}
-          heading={heading}
-          tones={tones}
-          notGraded={measurement}
-          onOpenDelivery={onOpenDelivery}
-        />
-      ) : (
+      {mode === "list" ? (
         <Card>
           {heading}
           <CardBody>
-            {mode === "list" ? (
-              <SliceList
-                fill
-                testId={testId}
-                measurement={bestAttemptUnavailable}
-                from={fromIso}
-                to={toIso}
-                onLoaded={setSavedCount}
-                // Строка среза — в «Прохождения» этого теста с условиями среза и периодом рамки.
-                onOpenRegistry={sliceConditions => onOpenPassages({
-                  ...sliceConditions,
-                  ...(fromIso ? { from: fromIso } : {}),
-                  ...(toIso ? { to: toIso } : {}),
-                })}
-                onCompare={compareWith}
-              />
-            ) : metric === "answers" ? (
-              <AnswersCompareBody {...selection} />
-            ) : (
-              <PsychometricsCompareBody {...selection} />
-            )}
+            <SliceList
+              fill
+              testId={testId}
+              measurement={bestAttemptUnavailable}
+              from={fromIso}
+              to={toIso}
+              onLoaded={setSavedCount}
+              // Строка среза — в «Прохождения» этого теста с условиями среза и периодом рамки.
+              onOpenRegistry={sliceConditions => onOpenPassages({
+                ...sliceConditions,
+                ...(fromIso ? { from: fromIso } : {}),
+                ...(toIso ? { to: toIso } : {}),
+              })}
+              onCompare={compareWith}
+            />
           </CardBody>
         </Card>
+      ) : metric === "result" ? (
+        <SliceCompare {...selection} tones={tones} notGraded={measurement} onOpenDelivery={onOpenDelivery} />
+      ) : metric === "answers" ? (
+        <AnswersCompareBody {...selection} />
+      ) : (
+        <PsychometricsCompareBody {...selection} />
       )}
     </Stack>
   );
