@@ -38,6 +38,15 @@ export const ACCEPTED = Object.freeze({
   'canvas-menu-object': '2026-12-12', // 4.12
   'canvas-menu-empty': '2026-12-12', // 4.13
   'polygon-edge-menu': '2026-12-12', // 4.14
+  'field-def': '2026-12-12', // 5.1
+  'field-def-choice': '2026-12-12', // 5.2
+  'field-def-check': '2026-12-12', // 5.3
+  'field': '2026-12-12', // 5.4
+  'field-choice': '2026-12-12', // 5.5
+  'field-check': '2026-12-12', // 5.6
+  'field-list': '2026-12-12', // 5.7
+  'field-pick': '2026-12-12', // 5.8
+  'field-option-delete': '2026-12-12', // 5.9
   'checks': '2026-12-12', // 13.1
   'checks-clean': '2026-12-12', // 13.2
   'save-dirty': '2026-12-12', // 13.3

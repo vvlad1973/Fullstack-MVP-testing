@@ -1009,9 +1009,9 @@ ${def.kind === 'choice' ? ff('Вид на сцене', seg(['Варианты', 
     const colorBtn = (label, value) => `<button class="ou-color-trigger" type="button" aria-label="${label}"><span class="ou-color-trigger__swatch" style="--swatch: ${value};"></span><span class="ou-color-trigger__value">${value}</span></button>`;
     const cur = o.selOption ?? p.options.findIndex((x) => x.value === def.initial);
     const closed = col(`${ref('Рамка', [p.x, p.y, p.w, p.h])}
-${two(ff('Шрифт', sel(`${LOOK.font} · как в сценарии`, ['Как в сценарии', 'Golos Text', 'Segoe UI', 'Arial', 'Tahoma'], { label: 'Шрифт' })), ff('Размер, px', inp('20', { label: 'Размер' })))}
-${two(ff('Цвет текста', colorBtn('Цвет текста', '#1F2329')), ff('Фон под текстом', colorBtn('Фон под текстом', '#FFFFFF')))}
-${ff('Отступ слева, px', inp('12', { label: 'Отступ слева', w: 'var(--wf-size-100)' }))}`, 4);
+${ff('Шрифт', `<div class="ou-select ou-field--s ou-field--full"><button type="button" class="ou-select__trigger" aria-label="Шрифт"><span class="ou-select__value is-placeholder">${LOOK.font} · как в сценарии</span><svg class="ou-select__chev" width="14" height="14"><use href="#i-chevron-down"/></svg></button></div>`)}
+${two(ff('Размер, px', inp('20', { label: 'Размер' })), ff('Отступ слева, px', inp('12', { label: 'Отступ слева' })))}
+${two(ff('Цвет текста', colorBtn('Цвет текста', '#1F2329')), ff('Фон под текстом', colorBtn('Фон под текстом', '#FFFFFF')))}`, 4);
     const list = col(`${ff('Изображение списка', `<div class="ou-file"><div class="ou-file__thumb ou-file__thumb--img">${ic('list', 16)}</div><div class="ou-file__main"><div class="ou-file__name">doctype-list.png</div><div class="ou-file__meta">${p.list[2]} × ${p.list[3]}</div></div></div>${row(`${btn('Выбрать', { v: 'secondary', s: 's', icon: 'image' })}${btn('Вырезать фрагмент', { v: 'ghost', s: 's', icon: 'crop', go: 'fragment-menu' })}`, 'ou-stack--wrap')}`)}
 ${ref('Место', p.list)}
 ${ff('Строки', col(p.options.map((op, i) => `<div class="tb-simed-optrow${i === cur ? ' is-selected' : ''}">${col(`${txt(def.options.find((x) => x.value === op.value).label, `body-s${i === cur ? ' w-semibold' : ''}`)}${ref('Строка', op.hit)}`, 1)}</div>`).join(''), 1))}
