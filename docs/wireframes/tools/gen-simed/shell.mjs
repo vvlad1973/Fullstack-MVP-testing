@@ -219,6 +219,11 @@ function sceneKids(id, sel, o) {
  * @param {string[]} [o.goalOps] operations the goal checks in this state on top of the example data (the error of `checks`)
  * @param {boolean} [o.folded] directory folded into one scene by a group (R2)
  * @param {{id: string, before: string}} [o.drag] a scene being dragged and the scene it will land in front of
+ * @param {boolean} [o.routesOpen] «Маршруты» stands open on its device level although nothing in it is selected
+ * @param {boolean} [o.sceneFolded] the selected scene stands folded, so the rows after it stay in view
+ * @param {boolean} [o.devicesFolded] «Устройства» stands folded although there are several devices
+ * @param {string[]} [o.copied] devices past the first that already hold copies of its scenes and routes
+ * @param {string[]} [o.devFold] device folders of stages that stand folded, as `stageId:deviceId`
  * @param {number} [o.sceneCount] count of «Сцены» when a state puts its own scene rows in (`empty-loaded`)
  * @param {{kind: 'scene'|'stage', before: string}} [o.place] «Вставка» picks the place of a new scene or stage: the
  *   insertion line stands in front of `before` (a scene or a stage id), branches that cannot take the object are dimmed
@@ -228,15 +233,19 @@ export function tree(o = {}) {
   const sel = o.sel ?? {};
   let ids = o.only ?? V.scenes.map((s) => s.id);
   if (o.folded) ids = ids.filter((id) => !/^form-dir-sel-/.test(id));
-  const sceneNode = (id) => {
+  // A scene row belongs to one device: the selection names its device, the first one when it does not (decision 113).
+  const devs0 = o.devices ?? DEVICES.slice(0, 1);
+  const sceneNode = (id, devId = devs0[0].id) => {
     const sc = S[id];
-    const expanded = sel.scene === id && sel.kind !== 'device';
+    const mine = (sel.device ?? devs0[0].id) === devId;
+    const expanded = mine && sel.scene === id && sel.kind !== 'device' && !o.sceneFolded;
     const zones = (sc.zones ?? []).length;
     const title = o.folded && id === 'form-dir' ? 'Справочник корреспондентов' : SCENE_TITLE[id];
     return node({
       label: title, thumb: IMG(sc.elements[sc.elements.length - 1].media === 'save-error' ? 'form' : sc.elements[0].media),
-      tags: endTags(id, o.research), meta: zones ? `${zones}` : '', open: expanded,
-      sel: sel.scene === id && sel.kind === 'scene', kids: expanded ? sceneKids(id, sel, o) : '',
+      // A copy whose screenshot kept the size of the source device is marked in the tree (decision 114).
+      tags: `${endTags(id, o.research)}${(o.copied ?? []).includes(devId) ? `<span role="img" aria-label="Скриншот другого размера: нужен 1366 × 768" title="Скриншот другого размера: нужен 1366 × 768" style="display:inline-flex;color:var(--ou-warning-default)">${ic('triangle-alert', 16)}</span>` : ''}`, meta: zones ? `${zones}` : '', open: expanded,
+      sel: mine && sel.scene === id && sel.kind === 'scene', kids: expanded ? sceneKids(id, sel, o) : '',
       cls: o.drag?.id === id ? 'is-dragging' : '',
     });
   };
@@ -250,22 +259,25 @@ export function tree(o = {}) {
   const noPlace = o.place ? 'is-noplace' : '';
   const empty = !ids.length;
   const devs = o.devices ?? DEVICES.slice(0, 1);
+  // Devices that already hold copies of the first device's scenes and routes (`device-copied`).
+  const filled = (d) => (o.copied ?? []).includes(d.id);
   const emptyRow = node({ label: '<span class="ou-text ou-text--body-s ou-text--tone-muted">Сцен пока нет</span>' });
   /**
-   * Scenes of one stage: straight under the stage with one device, under a device folder with several.
+   * Scenes of one stage, always under a device folder, one device included (owner, 2026-12-12, decision 113): the
+   * device of a scenario is explicit in the tree, and a new device gets its folder in every stage at once.
    * @param {string[]} list scene ids of the stage on the first device
    * @param {string} stageId
    * @returns {string}
    */
-  const stageBody = (list, stageId) => {
-    const scenes = list.length ? list.map((id) => `${lineBefore(id)}${sceneNode(id)}`).join('') : emptyRow;
-    if (devs.length === 1) return scenes;
-    return devs.map((d, i) => node({
-      label: d.title, icon: d.icon, meta: i === 0 ? `сцен ${list.length}` : 'сцен 0', open: true,
+  const stageBody = (list, stageId) => devs.map((d, i) => {
+    const has = i === 0 || filled(d);
+    const scenes = list.length ? list.map((id) => `${i === 0 ? lineBefore(id) : ''}${sceneNode(id, d.id)}`).join('') : emptyRow;
+    return node({
+      label: d.title, icon: d.icon, meta: has ? `сцен ${list.length}` : 'сцен 0', open: !(o.devFold ?? []).includes(`${stageId}:${d.id}`),
       sel: sel.kind === 'stage-device' && sel.id === `${stageId}:${d.id}`,
-      tags: i === 0 ? '' : tag('нет сцен', 'error'), kids: i === 0 ? scenes : emptyRow,
-    })).join('');
-  };
+      tags: has ? '' : tag('нет сцен', 'error'), kids: has ? scenes : emptyRow,
+    });
+  }).join('');
   let stageNodes;
   if (o.stages) {
     stageNodes = STAGES.map((st) => {
@@ -290,12 +302,13 @@ export function tree(o = {}) {
   // «Вид информационной системы» (decision 48): the look inside the frame and the scenario's fonts, one node of the common part.
   const look = node({ label: 'Вид информационной системы', icon: 'palette', meta: empty ? '' : 'Golos Text', sel: sel.kind === 'look', go: sel.kind === 'look' || o.place ? undefined : 'look', cls: noPlace });
   const deviceKids = devs.map((d) => node({ label: d.title, icon: d.icon, meta: d.size, sel: sel.kind === 'device' && sel.id === d.id })).join('');
-  const devices = node({ label: 'Устройства', icon: 'monitor-smartphone', meta: String(devs.length), open: sel.kind === 'device' || sel.kind === 'devices' || devs.length > 1, sel: sel.kind === 'devices', kids: deviceKids, cls: noPlace });
+  const devices = node({ label: 'Устройства', icon: 'monitor-smartphone', meta: String(devs.length), open: sel.kind === 'device' || sel.kind === 'devices' || (devs.length > 1 && !o.devicesFolded), sel: sel.kind === 'devices', kids: deviceKids, cls: noPlace });
   // A route carries its map colour into the tree (owner, 2026-10-18).
   const routeNodes = ROUTES.map((r) => node({ label: r.title, icon: 'route', iconColor: r.color, meta: `оценка ${r.rating}`, sel: sel.kind === 'route' && sel.id === r.id })).join('');
   const routesOpen = sel.kind === 'route' || sel.kind === 'routes';
-  const routeKids = devs.length === 1 ? routeNodes : devs.map((d, i) => node({ label: d.title, icon: d.icon, meta: i === 0 ? '3' : '0', open: i === 0 && routesOpen, kids: i === 0 ? routeNodes : '' })).join('');
-  const routes = (o.routes ?? !!o.focus) && !empty ? node({ label: 'Маршруты', icon: 'route', meta: String(ROUTES.length), open: routesOpen, sel: sel.kind === 'routes', kids: routeKids, cls: noPlace }) : '';
+  // Routes lie under their device too, one device included (decision 113).
+  const routeKids = devs.map((d, i) => node({ label: d.title, icon: d.icon, meta: i === 0 || filled(d) ? String(ROUTES.length) : '0', open: i === 0 && routesOpen, kids: i === 0 ? routeNodes : filled(d) ? ROUTES.map((x) => node({ label: x.title, icon: 'route', iconColor: x.color, meta: `оценка ${x.rating}` })).join('') : '' })).join('');
+  const routes = (o.routes ?? !!o.focus) && !empty ? node({ label: 'Маршруты', icon: 'route', meta: String(ROUTES.length), open: routesOpen || !!o.routesOpen, sel: sel.kind === 'routes', kids: routeKids, cls: noPlace }) : '';
   // «Сцены» (owner, 2026-12-12): the scenes, or the stages holding them, are a section of the root like «Поля» and
   // «Маршруты», not a run of rows among the sections. Without stages the scenes lie straight in it.
   const nScenes = o.sceneCount ?? (empty ? 0 : ids.length);

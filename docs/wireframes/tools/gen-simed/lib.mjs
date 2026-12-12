@@ -345,6 +345,30 @@ export function sw(label, on, o = {}) {
 }
 
 /**
+ * DS checkbox with a label (`ou-check`, as Checkbox.tsx renders it).
+ * @param {string} label
+ * @param {boolean} on
+ * @param {{dis?: boolean, desc?: string}} [o]
+ * @returns {string}
+ */
+export function chk(label, on, o = {}) {
+  const { dis, desc } = o;
+  return `<label class="ou-check${dis ? ' is-disabled' : ''}"><input class="ou-check__input" type="checkbox"${on ? ' checked' : ''}${dis ? ' disabled' : ''} /><span class="ou-check__box"><svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6.2l2 2 4-5" /></svg></span><span class="ou-check__text"><span class="ou-check__lbl">${label}</span>${desc ? `<span class="ou-check__desc">${desc}</span>` : ''}</span></label>`;
+}
+
+/**
+ * DS radio group (`ou-radio-group`, as Radio.tsx renders it).
+ * @param {string} legend
+ * @param {Array<[string, boolean, string?]>} items label, checked, description
+ * @param {{dis?: boolean, hint?: string}} [o]
+ * @returns {string}
+ */
+export function radios(legend, items, o = {}) {
+  const opts = items.map(([label, on, desc]) => `<label class="ou-radio-field${o.dis ? ' is-disabled' : ''}"><span class="ou-radio ou-radio--m${on ? ' is-on' : ''}"><input class="ou-radio__input" type="radio"${on ? ' checked' : ''}${o.dis ? ' disabled' : ''} /><span class="ou-radio__ring"><span class="ou-radio__dot"></span></span></span><span class="ou-radio-field__text"><span class="ou-radio-field__label">${label}</span>${desc ? `<span class="ou-radio-field__desc">${desc}</span>` : ''}</span></label>`).join('');
+  return `<fieldset class="ou-radio-group ou-radio-group--vertical"><legend class="ou-radio-group__legend">${legend}</legend>${o.hint ? `<p class="ou-radio-group__hint">${o.hint}</p>` : ''}<div class="ou-radio-group__items">${opts}</div></fieldset>`;
+}
+
+/**
  * Bare switch (for table cells).
  * @param {boolean} on
  * @param {string} label

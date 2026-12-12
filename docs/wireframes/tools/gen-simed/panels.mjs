@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {
   ROOT, S, V, endOf, endsOf, MEDIA, ZONE_ROUTES, ROUTES as MAP_ROUTES, SCENE_TITLE, FT, FD, IMG, zt, ic, btn, ibtn, seg, tag, sel, inp, area, ff, sw, swBare, xywh,
-  row, col, grow, txt, acc, accItem, grid, kpi, card, esc, OT, OPERATIONS,
+  row, col, grow, txt, acc, accItem, grid, card, esc, OT, OPERATIONS,
 } from './lib.mjs';
 import { phead, STAGES, node, fieldIcon } from './shell.mjs';
 import { deviceProps } from './devices.mjs';
@@ -140,7 +140,8 @@ export function startFinale(id, o = {}) {
 /**
  * Scene properties.
  * @param {string} id
- * @param {{stage?: string, research?: boolean}} [o]
+ * @param {{stage?: string, research?: boolean, copy?: boolean}} [o] `copy`: the scene is a copy on «Ноутбук» whose
+ *   screenshot kept the size of «Монитор WUXGA» (decision 114)
  * @returns {string}
  */
 export function scenePanel(id, o = {}) {
@@ -157,10 +158,13 @@ export function scenePanel(id, o = {}) {
   const traps = trapRoutes.flatMap((r) => r.fails.filter((f) => f.scene === id).map((f) => col(`<div class="ou-text ou-text--body-s">${goto(`«${f.label}»`, 'scene-ms-fail').replace('class="tb-simed-goto"', 'class="tb-simed-goto" style="display:inline"').replace('<svg', ' <svg style="vertical-align:-2px"')}</div>${txt(`маршрут «${r.title.replace(/«/g, '„').replace(/»/g, '“')}»`, 'caption tone-muted')}`, 0)));
   const trapRow = traps.length ? col(`${txt('Ловушки маршрутов', 'body-s tone-muted')}${traps.join('')}`, 1) : fact('Ловушки маршрутов', txt('нет', 'body-s'));
   // No «Конец прогона» on the scene (owner, 2026-10-18): a run ends by the reaction «Завершить прогон» or «Провал».
-  return `${phead('Монитор WUXGA › Сцена', SCENE_TITLE[id])}
+  const size = o.copy
+    ? ff('Размер сцены', col(`${txt('1366 × 768', 'body-s')}${row(`<span style="display:inline-flex;color:var(--ou-warning-default)">${ic('triangle-alert', 16)}</span>${txt('Скриншот 1920 × 1200 — скопирован с «Монитор WUXGA»', 'body-s')}`)}${row(btn('Заменить скриншот', { v: 'secondary', s: 's', icon: 'upload' }))}`, 1), { desc: 'Разметка уже пересчитана под 1366 × 768 и встанет на место, когда скриншот заменят' })
+    : ff('Размер сцены', txt('1920 × 1200', 'body-s'), { desc: 'Размер задаёт устройство «Монитор WUXGA»; здесь он только показан' });
+  return `${phead(`${o.copy ? 'Ноутбук' : 'Монитор WUXGA'} › Сцена`, SCENE_TITLE[id])}
 ${ff('Название', inp(SCENE_TITLE[id], { label: 'Название' }))}
 ${ff('Идентификатор', inp(id, { label: 'Идентификатор' }), { desc: 'Назначается при добавлении сцены, его можно изменить. Должен быть уникальным в сценарии: повтор система не принимает. При смене ссылки на сцену переписываются сами' })}
-${ff('Размер сцены', txt('1920 × 1200', 'body-s'), { desc: 'Размер задаёт устройство «Монитор WUXGA»; здесь он только показан' })}
+${size}
 ${ff('Положение в сценарии', col(`<!--wf-stage-row-->${row(`${txt('Этап', 'body-s tone-muted')}${grow}${txt(STAGES.find((st) => st.scenes.includes(id))?.title ?? 'вне этапов', 'body-s')}`)}<!--/wf-stage-row-->
 ${startFinale(id)}
 ${failRow}
@@ -378,20 +382,9 @@ export const ROUTES = [
 ];
 
 /**
- * Device properties with the optimum; the declared routes live in the «Маршруты» branch.
- * @returns {string}
- */
-export function variantPanel() {
-  return `${deviceProps()}
-<hr class="ou-separator ou-separator--horizontal" />
-${row(`<h3 class="ou-text ou-text--heading-s">Оптимум</h3>${grow}${btn('Показать на карте', { v: 'ghost', s: 's', icon: 'waypoints', go: 'map-opt' })}`)}
-<div class="ou-lgrid ou-lgrid--cols-2 ou-lgrid--gap-1">${kpi('C*', '10,5')}${kpi('действий', '11')}</div>
-`;
-}
-
-/**
- * Inspector of the «Маршруты» branch: the declared routes of the device in order, a new route, and how a run
- * outside every route is judged.
+ * Inspector of the «Маршруты» branch: the best path to the goal, the declared routes of the device in order, a new
+ * route, and how a run outside every route is judged. The best path (the optimum C*, decision 82: the cheapest declared
+ * route) moved here from the device properties (owner, 2026-12-12): it is a fact about the routes, read beside them.
  * @returns {string}
  */
 export function routesPanel() {
@@ -400,8 +393,10 @@ export function routesPanel() {
   const R = 'style="text-align:right"';
   const rows = MAP_ROUTES.map((r) => `<tr${r.id === 'file' ? ` onclick="showState(null,'route-edit')" style="cursor:pointer"` : ''}><td class="name"><span class="tb-simed-routecell"><span class="tb-simed-layer__swatch" style="background:${r.color}"></span>${r.title}</span></td><td ${R}>${r.rating}</td><td ${R}>${r.marks}</td><td ${R}>${COST[r.id] ?? '—'}</td></tr>`).join('');
   return `${phead('Сценарий', 'Маршруты')}
+${ff('Лучший путь до цели', `${txt('Маршрут «Сохранение клавишами»', 'body-m w-semibold')}${txt('Цена 10,5 · действий 11', 'body-s')}`, { desc: 'Самый дешёвый из маршрутов этого устройства, при котором проходят проверки цели. С ним сравнивают прогон участника: эффективность = цена этого пути / цена прогона. У каждого устройства свои маршруты, поэтому и лучший путь свой. Шаг с клавиатуры стоит 0,5, поэтому действий больше, чем цена. На карте его подсвечивает кнопка в тулбаре карты' })}
+<hr class="ou-separator ou-separator--horizontal" />
 <div class="ou-tbl ou-tbl--compact"><table><thead><tr><th>Маршрут</th><th ${R}>Оценка</th><th ${R}>Вех</th><th ${R}>Стоимость</th></tr></thead><tbody>${rows}</tbody></table></div>
-${txt('Стоимость — самый дешёвый путь до цели через вехи маршрута; оптимум устройства — 10,5. Клик по строке открывает маршрут.', 'caption tone-muted')}
+${txt('Стоимость — цена самого дешёвого пути до цели через вехи маршрута. Клик по строке открывает маршрут.', 'caption tone-muted')}
 ${ff(`Оценка, если путь не совпал с маршрутами<span class="ou-tip wf-tip-end" data-placement="bottom" tabindex="0" aria-label="Пояснение">${ic('info', 14)}<span class="ou-tip__bubble ou-tip__bubble--wrap">Участник дошёл до цели путём, которого нет среди маршрутов. Его эффективность умножается на эту оценку от 0 до 1 — так же, как на оценку маршрута. Пусто — без снижения: считается только, насколько путь длиннее самого короткого.</span></span>`, inp('', { label: 'Оценка, если путь не совпал с маршрутами', ph: 'без снижения' }))}`;
 }
 

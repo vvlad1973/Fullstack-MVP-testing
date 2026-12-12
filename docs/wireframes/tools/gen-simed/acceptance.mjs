@@ -85,6 +85,15 @@ export const ACCEPTED = Object.freeze({
   'operation-def': '2026-12-12', // 8.13
   'goal-check-multi': '2026-12-12', // 8.14
   'goal': '2026-12-12', // 8.15
+  'device': '2026-12-12', // 9.1
+  'devices': '2026-12-12', // 9.2
+  'device-start': '2026-12-12', // 9.3
+  'devices-two': '2026-12-12', // 9.4
+  'device-copy': '2026-12-12', // 9.5
+  'device-copied': '2026-12-12', // 9.6
+  'scene-mirror': '2026-12-12', // 9.7
+  'paste-recalc': '2026-12-12', // 9.8
+  'paste-clear': '2026-12-12', // 9.9
   'checks': '2026-12-12', // 13.1
   'checks-clean': '2026-12-12', // 13.2
   'save-dirty': '2026-12-12', // 13.3

@@ -3,7 +3,8 @@
  * @description Inspector panels for devices: one device (preset, type, screen, screenshot size, scale limits, start),
  * the «Устройства» list with priority and the preset menu, and a device folder inside a stage.
  */
-import { SCENE_TITLE, ic, btn, ibtn, sel, inp, ff, row, col, grow, txt, grid, tag } from './lib.mjs';
+import { SCENE_TITLE, ic, btn, ibtn, sel, inp, ff, row, col, grow, txt, grid, tag, chk, radios } from './lib.mjs';
+import { STAGES } from './shell.mjs';
 import { phead, DEVICES } from './shell.mjs';
 
 /** Presets grouped by device type, as in the DevTools device list. */
@@ -59,8 +60,26 @@ export function devicesPanel(o = {}) {
  * @returns {string}
  */
 export function stageDevicePanel() {
+  // An empty device folder starts either from its own screenshots or from copies of another device (decision 114).
   return `${phead('Регистрация', 'Ноутбук')}
-${col(`${btn('Загрузить скриншоты 1366 × 768', { v: 'secondary', s: 's', icon: 'upload' })}`, 1)}`;
+${col(`${btn('Загрузить скриншоты 1366 × 768', { v: 'secondary', s: 's', icon: 'upload' })}${btn('Скопировать из устройства…', { v: 'ghost', s: 's', icon: 'copy', go: 'device-copy' })}`, 1)}`;
+}
+
+/**
+ * Body of «Скопировать из устройства» (decision 114): the source, the stages, the routes, what to do with the markup
+ * on a screen of another size and with scenes the target already holds. Screenshots are copied as they are.
+ * @returns {string}
+ */
+export function deviceCopyBody() {
+  const stages = STAGES.map((st) => chk(`${st.title} · сцен ${st.scenes.length}`, true)).join('');
+  // Two columns, so the window fits the screen: what is copied on the left, how on the right.
+  const what = col(`${ff('Откуда', sel('Монитор WUXGA · 1920 × 1200', ['Монитор WUXGA · 1920 × 1200'], { label: 'Откуда' }))}
+${ff('Этапы', col(stages, 1))}
+${chk('Маршруты · 3', true, { desc: 'Вехи переносятся вместе со сценами и зонами, на которых стоят' })}`);
+  const how = col(`${radios('Разметка на экране другого размера', [['Пересчитать под 1366 × 768', true, 'Зоны, места полей и элементы масштабируются под новый размер'], ['Оставить как есть', false, 'Координаты остаются от 1920 × 1200'], ['Очистить', false, 'Сцены копируются только со скриншотами: зоны, места полей, сочетания клавиш и другие элементы ставите заново']])}
+${radios('Если в этапе уже есть сцены', [['Добавить к имеющимся', true], ['Заменить', false]], { dis: true, hint: 'У «Ноутбук» сцен пока нет' })}`);
+  return col(`<div class="ou-lgrid ou-lgrid--cols-2 ou-lgrid--gap-4">${what}${how}</div>
+${txt('Сцены копируются целиком: скриншоты, зоны, места полей, элементы, реакции. Скриншоты остаются 1920 × 1200 — пока их не заменят на 1366 × 768, каждая такая сцена даёт предупреждение проверки', 'caption tone-muted')}`);
 }
 
 void grow;

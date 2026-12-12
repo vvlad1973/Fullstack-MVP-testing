@@ -17,13 +17,13 @@ import {
 } from './menus.mjs';
 import { galleryTiles, galleryImagePanel, galleryPreview, imagesPane, uploadReport } from './gallery.mjs';
 import { scenarioPanel, fieldDefPanel, goalPanel, goalCheckPanel, operationPanel, stagePanel } from './inspector.mjs';
-import { deviceProps, devicesPanel, stageDevicePanel } from './devices.mjs';
+import { deviceProps, devicesPanel, stageDevicePanel, deviceCopyBody } from './devices.mjs';
 import { DEVICES } from './shell.mjs';
 import { ACCEPTED } from './acceptance.mjs';
 import { lookOverlay, pipetteOverlay, lookPanel } from './look.mjs';
 import { header, tree, left, dock, state, tools, caption, endTags, STAGES, zoomCtl, phead, node } from './shell.mjs';
 import {
-  scenePanel, startFinale, zonePanel, elementPanel, fieldPanel, fieldNewPanel, keyPanel, variantPanel, routePanel, routesPanel, orderPanel,
+  scenePanel, startFinale, zonePanel, elementPanel, fieldPanel, fieldNewPanel, keyPanel, routePanel, routesPanel, orderPanel,
   imagePanel, dialog, reactionsTree, eventPanel,
 } from './panels.mjs';
 
@@ -851,10 +851,6 @@ add('tree-drag', 'Р2', 'дерево: перетаскивание', state({
   id: 'tree-drag', head: r2head(), left: left(tree({ sel: {}, stages: true, focus: true, collapsed: ['start'], drag: { id: 'form-confirm', before: 'form-exec' } })),
   center: sceneCenter('form-confirm', { fields: true }, { fields: true }), right: scenePanel('form-confirm'),
 }));
-add('variant', 'Р2', 'устройство: оптимум', state({
-  id: 'variant', head: r2head(), left: left(tree({ sel: { kind: 'device', id: 'wuxga' }, stages: true, focus: true })),
-  center: sceneCenter('home'), right: variantPanel(),
-}));
 // Selecting «Маршруты» in the tree shows the map with every route; selecting a route — with that route only.
 add('routes', 'Р2', 'маршруты: все на карте', state({
   id: 'routes', head: r2head({ mode: 'map' }), left: left(tree({ sel: { kind: 'routes' }, stages: true, focus: true })),
@@ -890,10 +886,40 @@ const LAPTOP_ROWS = [
 const LAPTOP_ERR = LAPTOP_ROWS.filter((r) => r[0] === ERR_I).length;
 add('devices-two', 'Р2', 'два устройства', state({
   id: 'devices-two', head: r2head({ sub: 'Контрольный · 2 устройства · 16 сцен · 3 этапа', err: LAPTOP_ERR, warn: WARN_ROWS.length, save: 'dirty', devices: DEVICES, noCanvas: true }),
-  left: left(tree({ sel: { kind: 'stage-device', id: 'reg:laptop' }, stages: true, focus: true, devices: DEVICES })),
+  left: left(tree({ sel: { kind: 'stage-device', id: 'reg:laptop' }, stages: true, focus: true, devices: DEVICES, routesOpen: true, collapsed: ['start', 'save'], devFold: ['reg:wuxga'] })),
   center: `<!--wf-ctx:--><div class="ou-uploader" role="button" tabindex="0" aria-label="Загрузить скриншоты"><span class="ou-uploader__icon">${ic('upload', 24)}</span><span class="ou-uploader__title">Скриншоты этапа «Регистрация» для устройства «Ноутбук»</span><span class="ou-uploader__sub">1366 × 768 px · PNG, JPEG или WebP · до 2 МБ</span><span class="ou-uploader__cta" aria-hidden="true">Выбрать файлы</span></div>`,
   right: stageDevicePanel(),
-  dock: dock({ open: true, err: LAPTOP_ERR, warn: WARN_ROWS.length, list: problems(LAPTOP_ROWS) }),
+  dock: dock({ open: false, err: LAPTOP_ERR, warn: WARN_ROWS.length, list: problems(LAPTOP_ROWS) }),
+}));
+// A device is added (decision 114): its folders stand in every stage and in «Маршруты» at once, the window asks what to
+// start from.
+const TREE_NEW_DEVICE = { stages: true, focus: true, devices: DEVICES, routesOpen: true, collapsed: ['start', 'save'], devFold: ['reg:wuxga'] };
+add('device-start', 'Р2', 'новое устройство: с чего начать', state({
+  id: 'device-start', head: r2head({ sub: 'Контрольный · 2 устройства · 16 сцен · 3 этапа', err: LAPTOP_ERR, warn: WARN_ROWS.length, save: 'dirty', devices: DEVICES, noCanvas: true }),
+  left: left(tree({ ...TREE_NEW_DEVICE, sel: { kind: 'device', id: 'laptop' } })),
+  center: sceneCenter('home'), right: deviceProps({ id: 'laptop' }),
+  overlay: dialog({
+    size: 'm', icon: 'monitor-smartphone', tone: 'info', title: 'Устройство «Ноутбук» добавлено. С чего начать?',
+    desc: 'В каждом этапе и в «Маршрутах» у него уже есть своя папка, пока пустая. Сцены можно скопировать у другого устройства и поправить разметку или собрать заново из своих скриншотов.',
+    foot: `${btn('Начать с пустого', { go: 'devices-two' })}${btn('Скопировать из устройства…', { v: 'primary', go: 'device-copy' })}`,
+  }),
+}));
+add('device-copy', 'Р2', 'скопировать из устройства', state({
+  id: 'device-copy', head: r2head({ sub: 'Контрольный · 2 устройства · 16 сцен · 3 этапа', err: LAPTOP_ERR, warn: WARN_ROWS.length, save: 'dirty', devices: DEVICES, noCanvas: true }),
+  left: left(tree({ ...TREE_NEW_DEVICE, sel: { kind: 'stage-device', id: 'reg:laptop' } })),
+  center: sceneCenter('home'), right: stageDevicePanel(),
+  overlay: dialog({
+    size: 'l', icon: 'copy', tone: 'info', title: 'Скопировать в «Ноутбук» из устройства',
+    body: deviceCopyBody(),
+    foot: `${btn('Отмена')}${btn('Скопировать 16 сцен', { v: 'primary', go: 'device-copied' })}`,
+  }),
+}));
+// After the copy: the laptop holds the scenes and routes of the monitor; a screenshot of a foreign size is a warning.
+add('device-copied', 'Р2', 'устройство: сцены скопированы', state({
+  id: 'device-copied', head: r2head({ sub: 'Контрольный · 2 устройства · 32 сцены · 3 этапа', err: 0, warn: 16 + WARN_ROWS.length, save: 'dirty', devices: DEVICES }),
+  left: left(tree({ ...TREE_NEW_DEVICE, routesOpen: false, devicesFolded: true, sceneFolded: true, sceneCount: 32, copied: ['laptop'], sel: { scene: 'form', kind: 'scene', device: 'laptop' } })),
+  center: sceneCenter('form', { fields: true }, { fields: true }),
+  right: scenePanel('form', { stage: 'Регистрация', copy: true }),
 }));
 add('route-edit', 'Р2', 'маршрут: один на карте', state({
   id: 'route-edit', head: r2head({ mode: 'map' }), left: left(tree({ sel: { kind: 'route', id: 'file' }, stages: true, focus: true })),
@@ -998,12 +1024,12 @@ ${kv([['Финал', 'Зарегистрировал документ · цел�
 /* Р3 */
 add('map', 'Р3', 'карта', state({
   id: 'map', map: true, head: r2head({ mode: 'map' }),
-  center: `${mapTools()}${mapView2()}`, right: variantPanel(),
+  center: `${mapTools()}${mapView2()}`, right: deviceProps(),
 }));
 // The optimum alone (2026-10-18 audit): highlighting and its figures; choosing a transition action belongs to the route mode.
 add('map-opt', 'Р3', 'карта: оптимум', state({
   id: 'map-opt', map: true, head: r2head({ mode: 'map' }),
-  center: `${mapTools({ opt: true })}${mapView2({ opt: true })}`, right: variantPanel(),
+  center: `${mapTools({ opt: true })}${mapView2({ opt: true })}`, right: routesPanel(),
 }));
 add('route-pick', 'Р3', 'маршрут: переход с карты', state({
   id: 'route-pick', head: r2head({ mode: 'map' }), left: left(tree({ sel: { kind: 'route', id: 'file' }, stages: true, focus: true })),
@@ -1034,7 +1060,7 @@ add('map-link-sel', 'Р3', 'карта: выделена связь', state({
 }));
 add('map-zoom', 'Р3', 'карта: 100 %, миникарта', state({
   id: 'map-zoom', map: true, head: r2head({ mode: 'map' }).replace('Вписать · 42 %', '100 %'),
-  center: `${mapTools()}${mapView2({ zoom100: true })}`, right: variantPanel(),
+  center: `${mapTools()}${mapView2({ zoom100: true })}`, right: deviceProps(),
 }));
 // The second level of the map (owner, 2026-10-18): the card from inside, milestones of the switched-on routes as
 // flags in the route colour, each route at its own spot of the target (never one on another); order links as arrows of the route.
@@ -1636,7 +1662,7 @@ add('paste-clear', 'Р2', 'вставка: очистить?', state({
 }));
 add('scene-mirror', 'Р2', 'новая сцена: у других устройств', state({
   id: 'scene-mirror', head: r2head({ sub: 'Контрольный · 2 устройства · 17 сцен · 3 этапа', devices: DEVICES }),
-  left: left(tree({ sel: { scene: 'form', kind: 'scene' }, stages: true, focus: true, devices: DEVICES })),
+  left: left(tree({ sel: { scene: 'form', kind: 'scene' }, stages: true, focus: true, devices: DEVICES, routesOpen: true, collapsed: ['start', 'save'] })),
   center: sceneCenter('form', { fields: true }, { fields: true }), right: scenePanel('form', { stage: 'Регистрация' }),
   overlay: dialog({
     size: 'm', icon: 'info', tone: 'info', title: 'Создать такую же сцену у «Ноутбук»?',
@@ -1737,7 +1763,7 @@ const SECTIONS = [
   ['Реакции', ['reactions-add', 'zone-cond', 'reactions-kinds', 'reactions-add-case', 'reactions-edit-fx', 'reactions', 'field-commit', 'reactions-choice', 'reactions-hover', 'end-finish', 'end', 'end-cond', 'reactions-op', 'reactions-op-new']],
   ['Клавиатура', ['key', 'focus-order', 'menu-bar', 'group', 'menu-pick', 'cost', 'menu-desc', 'menu-context', 'menu-frame-edit']],
   ['Сценарий и цель', ['scenario', 'scenario-settings', 'scenario-settings-research', 'goal-check', 'research', 'stage', 'look', 'look-pick', 'look-fonts', 'look-font-pick', 'look-font-custom', 'field-inherit', 'operation-def', 'goal-check-multi', 'goal']],
-  ['Устройства', ['device', 'variant', 'devices', 'devices-two', 'scene-mirror', 'paste-recalc', 'paste-clear']],
+  ['Устройства', ['device', 'devices', 'device-start', 'devices-two', 'device-copy', 'device-copied', 'scene-mirror', 'paste-recalc', 'paste-clear']],
   ['Маршруты и карта', ['routes', 'route-new', 'route-edit', 'route-pick', 'map', 'map-select', 'map-link-sel', 'map-link', 'map-link-menu', 'map-opt', 'map-zoom', 'map-routes-off', 'scene-ms', 'scene-ms-place', 'scene-ms-draw', 'scene-ms-enter', 'scene-ms-link', 'scene-ms-fail', 'scene-ms-menu', 'scene-ms-menu-folded', 'map-link-action', 'scene-ms-all', 'scene-ms-final', 'scene-ms-key', 'scene-ms-final-event']],
   ['Прогон', ['run-device', 'run', 'run-done', 'run-axes', 'run-research', 'route-record', 'run-context']],
   ['Изображения', ['images-open', 'images-drag', 'library', 'upload-drop', 'upload', 'library-view', 'library-small', 'library-menu', 'library-preview', 'library-folder', 'replace-menu', 'replace-size', 'fragment', 'fragment-menu', 'fragment-mark']],
