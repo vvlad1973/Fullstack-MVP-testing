@@ -432,6 +432,58 @@ add('element-delete', 'Р2', 'элемент: удалить с привязан
     foot: `${btn('Отмена', { go: 'zone-element' })}${btn('Удалить', { v: 'destructive', icon: 'trash-2' })}`,
   }),
 }));
+// Canvas context menu (decision 104). Right click selects the object first; the menu holds only what applies to it.
+/**
+ * One item of a canvas context menu.
+ * @param {string} icon lucide icon name
+ * @param {string} title item title, may carry <u> for the access key
+ * @param {object} [o]
+ * @param {string} [o.meta] shortcut
+ * @param {boolean} [o.sub] the item opens a submenu
+ * @param {boolean} [o.hover] the item is highlighted
+ * @param {boolean} [o.danger] destructive item
+ * @param {string} [o.go] state the item leads to
+ * @returns {string}
+ */
+const cmItem = (icon, title, o = {}) => `<button type="button" class="ou-menu__item${o.danger ? ' ou-menu__item--danger' : ''}" role="menuitem"${o.sub ? ' aria-haspopup="menu"' : ''}${o.hover ? ' style="background:var(--ou-bg-hover)"' : ''}${o.go ? ` onclick="showState(null,'${o.go}')"` : ''}><span class="ou-menu__item-ico">${ic(icon, 16)}</span><span class="ou-menu__item-text"><span class="ou-menu__item-title">${title}</span></span>${o.sub ? `<span class="ou-menu__chevron">${ic('chevron-right', 14)}</span>` : `<span class="ou-menu__item-meta">${o.meta ?? ''}</span>`}</button>`;
+const cmDiv = '<div class="ou-menu__divider" role="separator"></div>';
+/**
+ * Canvas context menu at the right-click point. It is a window overlay, not part of the canvas: the canvas clips its
+ * content, a real context menu does not. The point is in screen pixels of the 1536 px review width at 62 % zoom.
+ * @param {number[]} p screen point: left in px, top in px below the review navigation
+ * @param {string} label accessible name of the menu
+ * @param {string} body menu items
+ * @returns {string}
+ */
+const cmAt = (p, label, body) => `<div class="ou-menu ou-menu--sm" role="menu" aria-label="${label}" style="position:fixed;left:${p[0]}px;top:calc(var(--wf-nav-offset) + ${p[1]}px);z-index:50;white-space:nowrap;min-width:var(--wf-size-280);max-width:none">${body}</div>`;
+const CM_OBJ = cmAt([538, 200], 'Зона «+ Создать»', [
+  cmItem('scissors', 'Вырезать', { meta: 'Ctrl+X' }), cmItem('copy', 'Копировать', { meta: 'Ctrl+C' }),
+  cmItem('clipboard-paste', 'Вставить', { meta: 'Ctrl+V' }), cmItem('copy-plus', 'Дублировать', { meta: 'Ctrl+D' }), cmDiv,
+  `<button type="button" class="ou-menu__item" role="menuitemcheckbox" aria-checked="false"><span class="ou-menu__check">${ic('check', 14)}</span><span class="ou-menu__item-text"><span class="ou-menu__item-title">Скрыто</span></span><span class="ou-menu__item-meta"></span></button>`,
+  cmItem('link', 'Привязать к элементу', { sub: true }), cmDiv,
+  cmItem('zap', 'Реакции…', { go: 'zone-cond' }), cmDiv,
+  cmItem('trash-2', 'Удалить', { meta: 'Delete', danger: true }),
+].join(''));
+const CM_EMPTY = cmAt([760, 363], 'Сцена «Входящие»', [
+  cmItem('clipboard-paste', 'Вставить', { meta: 'Ctrl+V' }),
+  `<div style="position:relative">${cmItem('plus', 'Вставка', { sub: true, hover: true })}<div class="ou-menu ou-menu--sm ou-menu__sub" style="position:absolute;left:100%;top:-6px;margin-left:4px;min-width:var(--wf-size-220)" role="menu" aria-label="Вставка">${[
+    cmItem('image', 'Элемент'), cmItem('square-dashed', 'Зона'), cmItem('rectangle-ellipsis', 'Поле на сцене…', { go: 'field-pick' }),
+    cmItem('keyboard', 'Сочетание клавиш'), cmItem('square-menu', 'Меню', { go: 'menu-pick' }),
+  ].join('')}</div></div>`, cmDiv,
+  cmItem('square-dashed-mouse-pointer', 'Выделить всё на сцене', { meta: 'Ctrl+A' }), cmDiv,
+  cmItem('square-play', 'Тестовый прогон с этой сцены', { meta: 'Ctrl+Shift+Enter' }),
+  cmItem('scan', 'Вписать в окно', { meta: 'Ctrl+0' }),
+].join(''));
+add('canvas-menu-object', 'Р1', 'холст: меню объекта', state({
+  id: 'canvas-menu-object', left: left(tree({ sel: { scene: 'list', kind: 'zone', id: 'list-create' } })),
+  center: sceneCenter('list', { selZone: 'list-create' }, { status: 'Зона «+ Создать» · правый клик — меню объекта · Esc — закрыть меню' }),
+  right: zonePanel('list', 'list-create'), overlay: CM_OBJ,
+}));
+add('canvas-menu-empty', 'Р1', 'холст: меню пустого места', state({
+  id: 'canvas-menu-empty', left: left(tree({ sel: { scene: 'list', kind: 'scene' } })),
+  center: sceneCenter('list', {}, { status: 'Сцена «Входящие» · правый клик по пустому месту · Esc — закрыть меню' }),
+  right: scenePanel('list'), overlay: CM_EMPTY,
+}));
 add('element-affects', 'Р1', 'элемент: что на него влияет', state({
   id: 'element-affects', left: left(tree({ sel: { scene: 'form', kind: 'el', id: 'save-error' } })),
   center: sceneCenter('form', { selEl: 'save-error', showHidden: true, fields: true }, { fields: true }),
@@ -1652,7 +1704,7 @@ const notes = `<div id="wf-docs" class="wf-state"><div class="wf-docs">
 const SECTIONS = [
   ['Начало', ['empty', 'empty-loaded']],
   ['Окно и дерево', ['panels-hidden', 'pane-collapsed', 'tree-add', 'tree-menu', 'tree-drag', 'menu-file', 'menu-edit', 'menu-view', 'menu-insert', 'insert-place-scene', 'insert-place-stage', 'menu-scenario']],
-  ['Холст', ['scene', 'zone', 'polygon', 'element', 'element-affects', 'zone-element', 'polygon-edit', 'polygon-vertex-drag', 'polygon-vertex-min', 'polygon-vertex-menu', 'element-delete']],
+  ['Холст', ['scene', 'zone', 'polygon', 'element', 'element-affects', 'zone-element', 'polygon-edit', 'polygon-vertex-drag', 'polygon-vertex-min', 'polygon-vertex-menu', 'element-delete', 'canvas-menu-object', 'canvas-menu-empty']],
   ['Поля', ['field-def', 'field-def-choice', 'field-option-delete', 'field-def-check', 'field', 'field-choice', 'field-check', 'field-list', 'field-pick']],
   ['Реакции', ['reactions-add', 'zone-cond', 'reactions-kinds', 'reactions-add-case', 'reactions-edit-fx', 'reactions', 'field-commit', 'reactions-choice', 'reactions-hover', 'end-finish', 'end', 'end-cond', 'reactions-op', 'reactions-op-new']],
   ['Клавиатура', ['key', 'focus-order', 'menu-bar', 'group', 'menu-pick', 'cost', 'menu-desc', 'menu-context']],
