@@ -939,8 +939,15 @@ add('group', 'Р2', 'меню: место выпадающего уровня', 
 // the panel, Tab goes to the next one.
 add('menu-pick', 'Р2', 'меню: рамки пунктов', state({
   id: 'menu-pick', head: r2head(), left: menuLeft('drop'),
-  center: listCenter(`${levelPicture()}${frames('drop', { nums: true, cur: 2, skip: [3], noTag: true })}`, { status: 'Рамка пункта «Импорт» · тяните по картинке · Tab — следующий пункт · Enter — готово · Esc — отмена' }),
+  center: listCenter(`${levelPicture()}${frames('drop', { nums: true, numsOut: true, cur: 2, skip: [3], noTag: true })}`, { status: 'Рамка пункта «Импорт» · тяните по картинке · Tab — следующий пункт · Enter — готово · Esc — отмена' }),
   right: pickPanel(2),
+}));
+// A drawn frame is corrected as a zone is (owner, 2026-12-12): a click selects it, it is dragged and resized by handles,
+// Delete removes the frame and leaves the item of the description without one.
+add('menu-frame-edit', 'Р2', 'меню: правка рамки пункта', state({
+  id: 'menu-frame-edit', head: r2head(), left: menuLeft('drop'),
+  center: listCenter(`${levelPicture()}${frames('drop', { nums: true, numsOut: true, cur: 1, skip: [3], noTag: true })}`, { status: 'Выделена рамка «Создать исходящий» · тяните — сдвинуть · маркеры — размер · стрелки — 1 px, Shift — 10 px · Delete — убрать рамку' }),
+  right: pickPanel(1, { edit: true }),
 }));
 // The description of a menu at the scenario root; the canvas shows the scene where it stands.
 add('menu-desc', 'Р2', 'меню: описание', state({
@@ -1733,7 +1740,7 @@ const SECTIONS = [
   ['Холст', ['scene', 'zone', 'polygon', 'element', 'element-affects', 'zone-element', 'polygon-edit', 'polygon-vertex-drag', 'polygon-vertex-min', 'polygon-vertex-menu', 'element-delete', 'canvas-menu-object', 'canvas-menu-empty', 'polygon-edge-menu']],
   ['Поля', ['field-def', 'field-def-choice', 'field-option-delete', 'field-def-check', 'field', 'field-choice', 'field-check', 'field-list', 'field-pick']],
   ['Реакции', ['reactions-add', 'zone-cond', 'reactions-kinds', 'reactions-add-case', 'reactions-edit-fx', 'reactions', 'field-commit', 'reactions-choice', 'reactions-hover', 'end-finish', 'end', 'end-cond', 'reactions-op', 'reactions-op-new']],
-  ['Клавиатура', ['key', 'focus-order', 'menu-bar', 'group', 'menu-pick', 'cost', 'menu-desc', 'menu-context']],
+  ['Клавиатура', ['key', 'focus-order', 'menu-bar', 'group', 'menu-pick', 'cost', 'menu-desc', 'menu-context', 'menu-frame-edit']],
   ['Сценарий и цель', ['scenario', 'scenario-settings', 'scenario-settings-research', 'goal-check', 'research', 'research-zone', 'stage', 'look', 'look-pick', 'look-fonts', 'look-font-pick', 'look-font-custom', 'field-inherit', 'operation-def', 'goal-check-multi', 'goal']],
   ['Устройства', ['device', 'variant', 'devices', 'devices-two', 'scene-mirror', 'paste-recalc', 'paste-clear']],
   ['Маршруты и карта', ['routes', 'route-new', 'route-edit', 'route-pick', 'map', 'map-select', 'map-link-sel', 'map-link', 'map-link-menu', 'map-opt', 'map-zoom', 'map-routes-off', 'scene-ms', 'scene-ms-place', 'scene-ms-draw', 'scene-ms-enter', 'scene-ms-link', 'scene-ms-fail', 'scene-ms-menu', 'scene-ms-menu-folded', 'map-link-action', 'scene-ms-all', 'scene-ms-final', 'scene-ms-key', 'scene-ms-final-event']],
@@ -1745,7 +1752,7 @@ const LABEL = {
   'panels-hidden': 'окно: панели свёрнуты', 'tree-menu': 'дерево: меню строки', 'menu-file': 'меню редактора: Файл',
   'menu-edit': 'меню редактора: Правка', 'menu-view': 'меню редактора: Вид', 'menu-insert': 'меню редактора: Вставка', 'insert-place-scene': 'вставка: место сцены', 'insert-place-stage': 'вставка: место этапа', polygon: 'зона: многоугольник',
   'field-def': 'поле сценария: текст', 'field-option-delete': 'поле сценария: удалить вариант', field: 'поле на сцене: текст', 'field-pick': 'поле на сцене: какое поле',
-  cost: 'зона: стоимость и клавиатура', 'devices-two': 'устройства: два', 'scene-mirror': 'устройства: новая сцена у других',
+  cost: 'зона: цена клика и клавиатура', 'devices-two': 'устройства: два', 'scene-mirror': 'устройства: новая сцена у других',
   'paste-recalc': 'устройства: вставка, пересчёт', 'paste-clear': 'устройства: вставка, очистить?',
   'route-canvas': 'маршрут: на холсте', run: 'прогон', 'run-done': 'прогон: итог', 'replace-menu': 'скриншот: заменить',
   'replace-size': 'скриншот: другого размера', library: 'галерея: плиткой', fragment: 'вырезка: прямоугольник', conflict: 'сохранение: конфликт версий',
@@ -1945,6 +1952,10 @@ const html = `<!doctype html>
     .tb-simed-phead__ico { display: inline-flex; flex: none; color: var(--ou-fg-muted); }
     /* LOOK.shadow at the canvas scale (about 0.28), a bit stronger so the wireframe shows it at review zoom. */
     .tb-simed-el--shadow { box-shadow: 0 3px 10px rgb(0 0 0 / 35%); }
+    /* Stand-in of the context menu picture: scene pixels are 100cqw / 1920 of the canvas. */
+    .tb-simed-canvas:has(.tb-simed-ctxmenu) { container-type: inline-size; }
+    .tb-simed-ctxmenu { display: flex; flex-direction: column; box-sizing: border-box; padding: calc(8 * 100cqw / 1920) calc(4 * 100cqw / 1920); border: 1px solid #c4c9d0; background: #fff; box-shadow: 0 3px 10px rgb(0 0 0 / 35%); }
+    .tb-simed-ctxmenu > span { position: static !important; height: calc(44 * 100cqw / 1920); display: flex; align-items: center; padding-left: calc(20 * 100cqw / 1920); font-size: calc(22 * 100cqw / 1920); color: #1f2329; }
     .wf-runplayer { border: var(--wf-border-w) solid var(--ou-border-soft); border-radius: var(--ou-radius-m); overflow: hidden; background: var(--ou-bg-elevated); }
     .wf-runplayer__bar { display: flex; align-items: center; gap: var(--ou-space-4); padding: var(--ou-space-4) var(--ou-space-6); border-bottom: var(--wf-border-w) solid var(--ou-border-soft); }
     .wf-runplayer__bar > * { flex: none; }

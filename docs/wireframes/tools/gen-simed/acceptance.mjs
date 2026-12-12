@@ -61,6 +61,15 @@ export const ACCEPTED = Object.freeze({
   'end-cond': '2026-12-12', // 6.12
   'reactions-op': '2026-12-12', // 6.13
   'reactions-op-new': '2026-12-12', // 6.14
+  'key': '2026-12-12', // 7.1
+  'focus-order': '2026-12-12', // 7.2
+  'menu-bar': '2026-12-12', // 7.3
+  'group': '2026-12-12', // 7.4
+  'menu-pick': '2026-12-12', // 7.5
+  'cost': '2026-12-12', // 7.6
+  'menu-desc': '2026-12-12', // 7.7
+  'menu-context': '2026-12-12', // 7.8
+  'menu-frame-edit': '2026-12-12', // 7.9
   'checks': '2026-12-12', // 13.1
   'checks-clean': '2026-12-12', // 13.2
   'save-dirty': '2026-12-12', // 13.3

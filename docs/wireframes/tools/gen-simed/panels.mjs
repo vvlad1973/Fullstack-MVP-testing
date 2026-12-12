@@ -182,11 +182,26 @@ function inRoutes(zoneId) {
 }
 
 /**
+ * Price of an action in the score with the inherited value shown as «1 · как в сценарии» (decision 48): an own value has
+ * «Вернуть как в сценарии»; the settings of the scenario are one click away.
+ * @param {string} label field label
+ * @param {string|undefined} own own value, empty — inherited
+ * @param {string} inherited the price from the settings of the scenario
+ * @param {string} desc what the price means
+ * @returns {string}
+ */
+function priceField(label, own, inherited, desc) {
+  const reset = own ? ibtn('rotate-ccw', 'Вернуть как в сценарии') : '';
+  const link = `<a class="tb-simed-goto" href="#" onclick="showState(null,'scenario-settings');return false">Цены действий в настройках сценария${ic('arrow-right', 14)}</a>`;
+  return col(`${ff(label, row(`${inp(own ?? '', { label, ph: `${inherited} · как в сценарии`, w: 'var(--wf-size-200)' })}${reset}`), { desc })}${link}`, 2);
+}
+
+/**
  * Zone properties.
  * @param {string} sceneId
  * @param {string} zoneId
  * @param {object} [o]
- * @param {boolean} [o.costOpen] open the «Стоимость и клавиатура» section
+ * @param {boolean} [o.costOpen] open the «Оценка» and «Клавиатура» sections
  * @param {boolean} [o.research] role is optional
  * @param {object} [o.over] override zone fields
  * @param {string} [o.shapeIdx] shape index 0..2
@@ -215,11 +230,12 @@ ${sw('Скрыто', !!z.hidden, { desc: 'Скрытая зона не видн�
   // Condition, effects and «Иначе» are edited in the «Реакции» tab; here only the links to them (decision 28).
   const reactions = reactionsLink(sceneId, zoneId, o.over ? { [zoneId]: o.over } : {}, o.errMsg);
   const hint = area(z.hint ?? '', { label: 'Подсказка' });
-  const cost = col(`
-${ff('Стоимость клика', inp(o.cost ?? '', { label: 'Стоимость', ph: '1 — по умолчанию', w: 'var(--wf-size-160)' }))}
-${ff('Вид в фокусе', row(`${txt(o.focusLook ?? 'как у меню', 'body-s')}${grow}${btn('Своё изображение', { v: 'ghost', s: 's', icon: 'image' })}`))}`, 4);
+  // «Оценка» and «Клавиатура» are two sections (owner, 2026-12-12): the price in the score and the look in focus are
+  // different things. The inherited price reads «1 · как в сценарии», as the inherited look does (decision 48).
+  const cost = priceField('Цена клика', o.cost, '1', 'Сколько стоит клик по этой зоне при оценке эффективности: прогон сравнивают с самым дешёвым маршрутом до цели. Пусто — цена клика из настроек сценария. С клавиатуры зона стоит как нажатие клавиши');
+  const keyboard = ff('Вид в фокусе', row(`${txt(o.focusLook ?? 'как в сценарии', 'body-s')}${grow}${btn('Своё изображение', { v: 'ghost', s: 's', icon: 'image' })}`), { desc: 'Как зона выглядит, когда до неё дошли клавишей Tab. По умолчанию — рамка фокуса из «Вида информационной системы»' });
   return `${phead(`${SCENE_TITLE[sceneId]} › Зона`, o.title ?? zt(zoneId))}
-${acc(`${accItem('Основное', basics)}${accItem('Реакции', reactions, { open: true })}${accItem('Подсказка', hint, { open: !!z.hint && !o.costOpen })}${o.r2 ? `${accItem('Стоимость и клавиатура', cost, { open: !!o.costOpen })}` : ''}`)}`;
+${acc(`${accItem('Основное', basics)}${accItem('Реакции', reactions, { open: true })}${accItem('Подсказка', hint, { open: !!z.hint && !o.costOpen })}${o.r2 ? `${accItem('Оценка', cost, { open: !!o.costOpen })}${accItem('Клавиатура', keyboard, { open: !!o.costOpen })}` : ''}`)}`;
 }
 
 /**
@@ -351,7 +367,7 @@ export function keyPanel(sceneId, keyId) {
   return `${phead(`${SCENE_TITLE[sceneId]} › Сочетание клавиш`, k.keys)}
 ${ff('Сочетание', row(`<span class="ou-kbd">Ctrl</span>${txt('+')}<span class="ou-kbd">S</span>${grow}${btn('Записать', { v: 'secondary', s: 's', icon: 'keyboard' })}`))}
 ${ff('Название', inp(k.title ?? k.keys, { label: 'Название' }))}
-${acc(`${accItem('Реакции', reactionsLink(sceneId, keyId), { open: true })}${accItem('Подсказка', area('', { label: 'Подсказка' }), { open: false })}${accItem('Стоимость', ff('Стоимость нажатия', inp('', { label: 'Стоимость', ph: '0,5 — по умолчанию', w: 'var(--wf-size-160)' })), { open: false })}`)}`;
+${acc(`${accItem('Реакции', reactionsLink(sceneId, keyId), { open: true })}${accItem('Подсказка', area('', { label: 'Подсказка' }), { open: false })}${accItem('Оценка', priceField('Цена нажатия', '', '0,5', 'Сколько стоит нажатие этого сочетания при оценке эффективности: прогон сравнивают с самым дешёвым маршрутом до цели. Пусто — цена нажатия клавиши из настроек сценария'), { open: true })}`)}`;
 }
 
 /** Declared routes of the desktop variant (illustrative). */

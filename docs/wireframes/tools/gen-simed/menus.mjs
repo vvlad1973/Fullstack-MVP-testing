@@ -18,8 +18,9 @@ export const BAR_RECTS = [[19, 72, 96, 60], [133, 72, 100, 60], [245, 72, 88, 60
 export const LEVEL = { x: 19, y: 132, w: 402, h: 276, media: 'file-menu' };
 export const DROP_RECTS = [138, 204, 270, 336].map((y) => [29, y, 384, 60]);
 /** The sample point of the context menu in the editor (the pointer) and its picture; the frames lie inside the picture. */
-export const CTX = { x: 800, y: 450, w: 340, h: 198, name: 'context-row.png' };
-export const CTX_RECTS = [0, 1, 2].map((i) => [CTX.x + 8, CTX.y + 6 + i * 66, 324, 60]);
+// Sized as a real context menu of this system (owner, 2026-12-12): items 44 px high, the text as large as in the table rows.
+export const CTX = { x: 800, y: 450, w: 320, h: 148, name: 'context-row.png' };
+export const CTX_RECTS = [0, 1, 2].map((i) => [CTX.x + 4, CTX.y + 8 + i * 44, 312, 44]);
 
 /** Descriptions of the three menus of the example scenario. */
 export const MENUS = {
@@ -53,7 +54,10 @@ export function frames(key, o = {}) {
   return m.rects.map((r, i) => {
     if (o.skip?.includes(i)) return '';
     const cls = `tb-simed-hit${o.hot === i ? ' tb-simed-hit--row is-on' : ''}${o.quiet ? '' : ' is-selected'}${o.cur === i ? ' is-current' : ''}`;
-    const num = o.nums ? `<span class="tb-simed-num tb-simed-num--focus">${i + 1}</span>` : '';
+    // Inside an open level the numbers stand outside the right edge of the frame (owner, 2026-12-12): at the corner they
+    // covered the item names of the picture, and the left edge of the level touches the edge of the canvas.
+    const out = o.numsOut ? ' style="top:50%;transform:translateY(-50%);left:calc(100% + var(--ou-space-1))"' : '';
+    const num = o.nums ? `<span class="tb-simed-num tb-simed-num--focus"${out}>${i + 1}</span>` : '';
     // Inside an open level the frames stand row to row: a name tag above the current one would cover the item above it.
     const name = o.cur === i ? `${o.noTag ? '' : `<span class="tb-simed-zone__tag">${tag(m.items[i].t, 'accent')}</span>`}${HANDLES}` : '';
     return `<div class="${cls}" style="${box(...r)}" title="${m.items[i].t}" aria-hidden="true">${num}${name}</div>`;
@@ -81,14 +85,20 @@ export function recolored(i) {
 }
 
 /**
- * The picture of the context menu: a stand-in drawn like the picture of an open list (the sketch has no such screenshot).
+ * The picture of the context menu: a stand-in drawn as a context menu of the system itself (the sketch has no such
+ * screenshot): white, a thin grey border and a shadow, the text of the table rows in scene pixels, the access key of an
+ * item underlined.
  * @param {number} [x] left edge in scene pixels, the click point
  * @param {number} [y] top edge in scene pixels, the click point
  * @returns {string}
  */
 export function contextPicture(x = CTX.x, y = CTX.y) {
-  const rows = MENUS.context.items.map((it) => `<span>${it.t}</span>`).join('');
-  return `<div class="tb-simed-listimg" style="${box(x, y, CTX.w, CTX.h)}" aria-hidden="true">${rows}</div>`;
+  const rows = MENUS.context.items.map((it) => {
+    const i = it.k ? it.t.toUpperCase().indexOf(it.k) : -1;
+    const label = i < 0 ? it.t : `${it.t.slice(0, i)}<u>${it.t[i]}</u>${it.t.slice(i + 1)}`;
+    return `<span>${label}</span>`;
+  }).join('');
+  return `<div class="tb-simed-ctxmenu" style="${box(x, y, CTX.w, CTX.h)}" aria-hidden="true">${rows}</div>`;
 }
 
 /**
@@ -221,24 +231,34 @@ ${ff('Место и размер', xywh([LEVEL.x, LEVEL.y, LEVEL.w, LEVEL.h]))}
 ${ff('Реакции пунктов на этой сцене', placeGrid('Реакция', rows))}
 ${ff(`Пункт «${it.t}»`, col(`${own ? `${reactionLine(OVERRIDE.fx, 'reactions')}${txt(`В описании: ${it.fx ?? 'реакций нет'}`, 'caption tone-muted')}` : `${fxOf(it)}${btn('Переопределить на этой сцене', { v: 'ghost', s: 's', icon: 'pencil' })}`}`, 1))}
 ${txt('Закрывает меню плеер: Esc — один уровень, Alt и клик вне картинок — всё меню; закрытие — лишний шаг, не промах', 'caption tone-muted')}
-${btn('Расставить рамки', { v: 'secondary', s: 's', icon: 'square-dashed-mouse-pointer', go: 'menu-pick' })}`;
+${col(`${btn('Расставить рамки', { v: 'secondary', s: 's', icon: 'square-dashed-mouse-pointer', go: 'menu-pick' })}${txt('Или двойной клик по картинке уровня на холсте', 'caption tone-muted')}`, 1)}`;
 }
 
 /**
- * Inspector while the frames of a level are being set: the items of the description in order, the one being drawn marked.
- * @param {number} cur index of the item being drawn
+ * Inspector while the frames of a level are being set: the items of the description in order with their state and the
+ * action of the row (owner, 2026-12-12): an item without a frame — «Нарисовать рамку», an item with one — «Убрать рамку».
+ * A click on a row picks the item: without a frame the pointer draws it, with a frame the frame is selected for edits.
+ * @param {number} cur index of the picked item
+ * @param {{edit?: boolean}} [o] edit: the picked item has a frame and it is selected (not being drawn)
  * @returns {string}
  */
-export function pickPanel(cur) {
+export function pickPanel(cur, o = {}) {
   const m = MENUS.drop;
-  const status = (i) => (i < cur ? ['circle-check', 'var(--ou-success-default)', 'рамка есть'] : i === cur ? ['pencil', 'var(--ou-accent-default)', 'рисуется'] : ['circle-dashed', 'var(--ou-fg-muted)', 'рамки нет']);
+  // Items before the picked one and, while editing, the picked one have frames; the last item has none yet.
+  const has = (i) => i < (o.edit ? 3 : cur);
+  const status = (i) => (i === cur ? (o.edit ? ['square-dashed-mouse-pointer', 'var(--ou-accent-default)', 'выделена'] : ['pencil', 'var(--ou-accent-default)', 'рисуется'])
+    : has(i) ? ['circle-check', 'var(--ou-success-default)', 'рамка есть'] : ['circle-dashed', 'var(--ou-fg-muted)', 'рамки нет']);
   const rows = m.items.map((it, i) => {
     const [icon, color, text] = status(i);
-    return [row(`<span style="display:inline-flex;color:${color}">${ic(icon, 14)}</span>${txt(it.t, i === cur ? 'body-s w-semibold' : 'body-s')}`), txt(text, 'body-s tone-muted')];
+    const act = i === cur && !o.edit ? '' : has(i) ? ibtn('x', 'Убрать рамку', { s: 'xs' }) : ibtn('square-dashed-mouse-pointer', 'Нарисовать рамку', { s: 'xs' });
+    return [row(`<span style="display:inline-flex;color:${color}">${ic(icon, 14)}</span>${txt(it.t, i === cur ? 'body-s w-semibold' : 'body-s')}`), row(`${txt(text, 'body-s tone-muted')}${grow}${act}`)];
   });
+  const hint = o.edit
+    ? `Рамка пункта «${m.items[cur].t}» выделена: тяните её, чтобы сдвинуть, за маркеры — чтобы изменить размер; стрелки — на 1 px, с Shift — на 10 px. Delete или × в строке убирает рамку, пункт остаётся без неё`
+    : `Тяните по картинке уровня рамку пункта «${m.items[cur].t}»; когда она готова, выделение переходит к следующему пункту без рамки (Tab — то же вручную). Клик по рамке на картинке или по строке с рамкой выделяет её для правки. Рамка в пределах картинки уровня`;
   return `${phead(`${SCENE_TITLE.list} › Место меню`, `${m.title} · уровень 1`)}
 ${ff('Рамки пунктов описания', placeGrid('Состояние', rows))}
-${txt(`Тяните по картинке уровня рамку пункта «${m.items[cur].t}»; Tab переходит к следующему пункту описания, клик по пункту в списке — к нему. Рамка в пределах картинки уровня`, 'caption tone-muted')}
+${txt(hint, 'caption tone-muted')}
 ${btn('Готово (Enter)', { v: 'primary', s: 's', icon: 'check', go: 'group' })}`;
 }
 
