@@ -1692,6 +1692,66 @@ const CARD = Object.fromEntries(CARD_HEADS.map((m) => [m[2], m[1]]));
 }
 /** Buttons of a section follow the card numbers, so the nav reads in the order of the file. */
 const byCard = (a, b) => CARD[a].split('.').map(Number)[1] - CARD[b].split('.').map(Number)[1];
+// Preamble of every state (owner rule 2026-12-12, all projects): the task of the screen and the author's path through it
+// — where the author comes from, what they do here, where they go next. It is read from the card of the state in
+// editor-screens.md, so the preamble and the description never drift; a card without these items stops the build.
+const CARD_TEXT = fs.readFileSync(path.join(ROOT, 'docs/specs/sim-scenario/editor-screens.md'), 'utf8').replace(/\r\n/g, '\n');
+const PRE_ITEMS = { step: 'Шаг и требование', task: 'Сценарий пользователя', from: 'Как попадает', here: 'Действия на экране', next: 'Куда ведёт' };
+const CARDINFO = {};
+for (const m of CARD_TEXT.matchAll(/^### (\d+\.\d+)\. (.*?) \(`([a-z0-9-]+)`\)(?: — Принято)?\s*\n([\s\S]*?)(?=^#{2,3} |(?![\s\S]))/gm)) {
+  const [, num, title, id, body] = m;
+  const items = {};
+  for (const [key, name] of Object.entries(PRE_ITEMS)) {
+    const r = new RegExp(`^- \\*\\*${name}\\.\\*\\* ([\\s\\S]*?)(?=\\n- \\*\\*|\\n\\n|(?![\\s\\S]))`, 'm').exec(body);
+    items[key] = r ? r[1].replace(/\n\s+/g, ' ').trim() : '';
+  }
+  CARDINFO[id] = { num, title, ...items };
+}
+{
+  const lacking = STATES.filter((s) => !CARDINFO[s.id] || !CARDINFO[s.id].task || !CARDINFO[s.id].from || !CARDINFO[s.id].next).map((s) => s.id);
+  if (lacking.length) throw new Error(`preamble: card lacks «Сценарий пользователя», «Как попадает» or «Куда ведёт»: ${lacking}`);
+}
+/** The author's path from an empty scenario to a published one; a section of the sketch is a step of it. */
+const JOURNEY = [
+  ['Загрузить скриншоты', ['Начало', 'Изображения'], 'Скриншоты системы становятся сценами; галерея хранит изображения сценария'],
+  ['Разметить сцены', ['Холст'], 'На скриншоте отмечают зоны — куда можно кликнуть — и элементы: окна, сообщения, раскрытые меню'],
+  ['Поставить поля', ['Поля'], 'Поля, которые участник заполняет: текст, флажок, выбор; описание общее, место — на каждой сцене'],
+  ['Задать реакции', ['Реакции', 'Клавиатура'], 'Что происходит на клик, клавиши, ввод и вход на сцену: переходы, показ и скрытие, отказ системы, конец прогона'],
+  ['Задать цель', ['Сценарий и цель'], 'Задание, настройки, операции и проверки цели — по ним решается исход прогона'],
+  ['Проложить маршруты', ['Маршруты и карта'], 'Правильные пути к цели с оценкой: вехи и порядок на карте сцен; самый дешёвый маршрут — оптимум'],
+  ['Тестовый прогон', ['Прогон'], 'Автор играет сценарий как участник и видит оси оценки, распознанный маршрут и протокол'],
+  ['Сохранить и опубликовать', ['Проверки и сохранение'], 'Проверки показывают ошибки; «Сохранить» пишет черновик всегда, «Опубликовать» отдаёт его тестам'],
+];
+const ACROSS = { 'Окно и дерево': 'Окно редактора: меню, панели и дерево — на всех шагах пути', 'Устройства': 'Устройства: второй вариант сценария для другого экрана — после того как сценарий собран на первом' };
+const pathStep = (sec) => {
+  const i = JOURNEY.findIndex(([, secs]) => secs.includes(sec));
+  return i >= 0 ? `Шаг пути ${i + 1} из ${JOURNEY.length}: ${JOURNEY[i][0]}` : ACROSS[sec];
+};
+const secOf = Object.fromEntries(SECTIONS.flatMap(([t, ids]) => ids.map((id) => [id, t])));
+const stateLink = (id) => `<a href="?state=${id}" onclick="showState(null,'${id}');return false">${CARDINFO[id].num} ${CARDINFO[id].title}</a>`;
+/** Card text to HTML: a state id in backticks becomes a link to that state, other code stays code. */
+const preText = (t) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+  .replace(/`([^`]+)`/g, (all, code) => (CARDINFO[code] && byId[code] ? stateLink(code) : `<code>${code}</code>`));
+/**
+ * Preamble of one state.
+ * @param {string} id state id
+ * @param {boolean} [open] a link that opens the sketch, for the explanations page
+ * @returns {string}
+ */
+function preamble(id, open) {
+  const c = CARDINFO[id];
+  const rows = [['Задача экрана', c.task], ['Откуда', c.from], ['Что делает здесь', c.here], ['Куда дальше', c.next], ['Основание', c.step]]
+    .filter(([, v]) => v).map(([k, v]) => `<dt>${k}</dt><dd>${preText(v)}</dd>`).join('');
+  return `<div class="wf-pre__head"><b>${c.num} ${c.title}</b><span>${pathStep(secOf[id])}</span>${open ? stateLink(id).replace(/>[^<]*<\/a>$/, '>Открыть эскиз</a>') : ''}</div><dl class="wf-pre__body">${rows}</dl>`;
+}
+const PRE_STRIP = `<div class="wf-nav__pre">${STATES.map((s) => `<div class="wf-pre" data-for="${s.id}"${s.id === 'scene' ? '' : ' hidden'}>${preamble(s.id)}</div>`).join('')}<button type="button" class="wf-pre__toggle" onclick="togglePre(this)">Свернуть контекст</button></div>`;
+const PRE_DOC = `<section class="wf-preamble"><h2>Редактор сценария: задача и путь автора</h2>
+<p>Автор — методист или разработчик тренажёра — собирает из скриншотов информационной системы сценарий, в котором участник выполняет задание: кликает, заполняет поля, пользуется меню и клавишами. Редактор — отдельное окно, устроенное как настольная программа: слева структура сценария и изображения, в центре холст сцены, карта или галерея, справа свойства выделенного, внизу проверки и состояние сохранения. Путь автора от пустого сценария до опубликованного:</p>
+<ol>${JOURNEY.map(([t, secs, d]) => `<li><b>${t}</b> — ${d}. Разделы эскиза: ${secs.map((s) => `«${s}»`).join(', ')}.</li>`).join('')}</ol>
+<p>Сквозные разделы: ${Object.entries(ACROSS).map(([s, d]) => `«${s}» — ${d}`).join('; ')}.</p>
+${SECTIONS.map(([t, ids]) => `<h3>${t}</h3><p class="wf-pre__sec">${pathStep(t)}</p>${[...ids].sort(byCard).map((id) => `<div class="wf-pre wf-pre--doc">${preamble(id, true)}</div>`).join('')}`).join('')}
+</section>`;
+const notesDoc = notes.replace('<div class="wf-docs">', `<div class="wf-docs">${PRE_DOC}`);
 const START = 'scene';
 const startSec = SECTIONS.findIndex(([, ids]) => ids.includes(START));
 const nav = `<nav class="wf-nav" aria-label="Wireframe state switcher">
@@ -1710,6 +1770,7 @@ const nav = `<nav class="wf-nav" aria-label="Wireframe state switcher">
   const cap = (text) => `<span class="wf-nav-grp" data-sec="${i}" hidden>${text}</span>`;
   return `${done.length ? cap('На рецензии') : ''}${review.map(btn).join('')}${done.length ? cap('Приняты') : ''}${done.map(btn).join('')}`;
 }).join('')}<span class="wf-nav-empty" hidden>Нет состояний: в этом разделе или в поиске таких нет</span></div>
+${PRE_STRIP}
 </nav>`;
 const body = STATES.map((s) => s.html.replace('class="wf-state"', `class="wf-state${s.id === 'scene' ? ' active' : ''}"`)).join('\n');
 const sprite = `<svg class="wf-sprite" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">${[...USED].sort().map(iconSymbol).join('')}
@@ -1842,13 +1903,31 @@ const html = `<!doctype html>
     .wf-nav button[data-acc]:not(.active) { color: var(--ou-fg-muted); }
     .wf-nav-ok { display: inline-flex; margin-left: var(--ou-space-1); vertical-align: middle; color: var(--ou-success-default); }
     .wf-nav button.active .wf-nav-ok { color: inherit; }
+    /* Preamble of the active state (owner rule 2026-12-12): the task of the screen and the author's path, above the sketch. */
+    .wf-nav__pre { display: flex; align-items: flex-start; gap: var(--ou-space-4); padding: var(--ou-space-2) var(--ou-space-4); border-top: var(--wf-border-w) solid var(--ou-border-soft); background: var(--ou-bg-subtle); }
+    .wf-nav__pre .wf-pre { flex: 1; min-width: 0; }
+    .wf-nav__pre:not(:has(.wf-pre:not([hidden]))) { display: none; }
+    .wf-pre__head { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--ou-space-1) var(--ou-space-4); font: var(--ou-text-body-s); color: var(--ou-fg-muted); }
+    .wf-pre__head b { color: var(--ou-fg-default); font-weight: 600; }
+    .wf-pre__body { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: var(--ou-space-1) var(--ou-space-4); margin: var(--ou-space-2) 0 0; font: var(--ou-text-body-s); }
+    .wf-pre__body dt { color: var(--ou-fg-muted); }
+    .wf-pre__body dd { margin: 0; color: var(--ou-fg-default); }
+    .wf-pre code { font: var(--ou-text-mono-s); }
+    .wf-nav.is-pre-folded .wf-pre__body { display: none; }
+    .wf-pre__toggle { flex: none; }
+    .wf-preamble { max-width: var(--wf-size-960, 960px); margin-bottom: var(--ou-space-8); }
+    .wf-preamble h2 { font: var(--ou-text-heading-m); margin: 0 0 var(--ou-space-3); }
+    .wf-preamble h3 { font: var(--ou-text-heading-s); margin: var(--ou-space-6) 0 var(--ou-space-1); }
+    .wf-preamble p, .wf-preamble li { font: var(--ou-text-body-m); }
+    .wf-pre--doc { padding: var(--ou-space-3) 0; border-bottom: var(--wf-border-w) solid var(--ou-border-soft); }
+    .wf-pre__sec { color: var(--ou-fg-muted); margin: 0 0 var(--ou-space-2); }
   </style>
 </head>
 <body class="ou ou--light ou--normal">
 ${sprite}
 ${nav}
 ${body}
-${notes}
+${notesDoc}
 <script>
   (function () {
     function navOffset() {
@@ -1924,8 +2003,20 @@ ${notes}
     if (own && !(search && search.value)) showSection(Number(own.getAttribute('data-sec')));
     else if (own && btn) { var sec = Number(own.getAttribute('data-sec')); search.value = ''; searchStates(''); showSection(sec); }
     try { history.replaceState(null, '', '?state=' + id + location.hash); } catch (err) { /* file: or sandbox */ }
+    document.querySelectorAll('.wf-nav__pre .wf-pre').forEach(function (p) { p.hidden = p.getAttribute('data-for') !== id; });
+    var nav = document.querySelector('.wf-nav');
+    if (nav) document.body.style.setProperty('--wf-nav-offset', nav.offsetHeight + 'px');
     window.scrollTo(0, 0);
   };
+  // The preamble folds to its title line; the choice is kept in the browser.
+  window.togglePre = function togglePre(btn) {
+    var nav = document.querySelector('.wf-nav');
+    var folded = nav.classList.toggle('is-pre-folded');
+    if (btn) btn.textContent = folded ? 'Развернуть контекст' : 'Свернуть контекст';
+    try { localStorage.setItem('wf-pre-folded', folded ? '1' : ''); } catch (err) { /* storage is blocked */ }
+    document.body.style.setProperty('--wf-nav-offset', nav.offsetHeight + 'px');
+  };
+  try { if (localStorage.getItem('wf-pre-folded')) document.addEventListener('DOMContentLoaded', function () { togglePre(document.querySelector('.wf-pre__toggle')); }); } catch (err) { /* storage is blocked */ }
   window.toggleTheme = function toggleTheme(btn) {
     var dark = document.body.classList.toggle('ou--dark');
     document.body.classList.toggle('ou--light', !dark);
