@@ -853,6 +853,43 @@ function kindList(cur, field) {
 }
 
 /**
+ * Rows of one condition, the single editor of a reaction branch and of a route trap (owner, 2026-12-12): each row —
+ * «не», what is checked and its parameters; between rows «и» / «или», «и» binds tighter (decisions 32, 33).
+ * @param {Array<{not: boolean, text: string, op: string, raw?: object, empty?: boolean}>} terms rows from {@link exprTerms}
+ * @param {{field?: boolean, openKinds?: boolean}} [o] field: an event of entering a value (adds the kinds over the value);
+ *   openKinds: the «Что проверяем» list of the first row is opened
+ * @returns {string}
+ */
+export function conditionRows(terms, o = {}) {
+  const full = (html) => html.replace('ou-field--s', 'ou-field--s ou-field--full');
+  // A condition is rows of plain DS fields, no popovers (owner, 2026-10-18, variant «В»): each row — «не», what is
+  // checked and its parameters; between rows «и» / «или» as a select. The tab tree keeps the compact one-line reading.
+  const FIELD_KINDS = ['Значение верное', 'Значение неверное', 'Совпадает с правилом', 'Поле пустое'];
+  const KINDS = [...(o.field ? FIELD_KINDS : []), 'Поля заполнены', 'Значение поля', 'Элемент виден'];
+  let rowIdx = 0;
+  const termRow = (t) => {
+    const i = rowIdx;
+    rowIdx += 1;
+    const x = t.raw ?? {};
+    const kind = x.filled ? 'Поля заполнены' : x.field ? 'Значение поля' : x.visible ? 'Элемент виден' : x.valid === true ? 'Значение верное' : x.valid === false ? 'Значение неверное' : x.matches ? 'Совпадает с правилом' : x.empty ? 'Поле пустое' : '';
+    const list = (o.openKinds && i === 0) || t.empty ? kindList(kind, o.field) : '';
+    // Several fields — the DS multi-select Combobox (chips in the control, search, a list to add from).
+    const multi = (vals, label) => `<div class="ou-combo ou-combo--s ou-combo--full"><div class="ou-combo__control">${vals.map((v) => `<span class="ou-combo__chip"><span class="ou-combo__chip-label">${v}</span><button type="button" class="ou-combo__chip-x" aria-label="Убрать: ${v}">${ic('x', 12)}</button></span>`).join('')}<input class="ou-combo__input" type="text" value="" autocomplete="off" role="combobox" aria-expanded="false" aria-haspopup="listbox" aria-label="${label}" /><span class="ou-combo__trail">${ic('chevron-down', 14)}</span></div></div>`;
+    const params = x.filled ? multi(x.filled.map((f) => FT[f]), 'Поля')
+      // A choice or a check box is compared with an option or yes/no, not with text rules.
+      : x.field && FD[x.field].kind === 'choice' ? `${full(sel(FT[x.field], Object.values(FT), { label: 'Поле' }))}${full(sel(FD[x.field].options.find((v) => v.value === x.equals).label, FD[x.field].options.map((v) => v.label), { label: 'Вариант' }))}`
+      : x.field && FD[x.field].kind === 'check' ? `${full(sel(FT[x.field], Object.values(FT), { label: 'Поле' }))}${seg(['да', 'нет'], x.equals === 'да' ? 0 : 1, { label: 'Флажок' })}`
+      : x.field ? `${full(sel(FT[x.field], Object.values(FT), { label: 'Поле' }))}${rulesBlock([{ title: x.rule, kind: x.ruleKind }])}`
+        : x.visible ? full(sel(x.visible, [x.visible], { label: 'Элемент' }))
+          : x.matches ? rulesBlock([{ title: x.matches, kind: 'Регулярное выражение' }]) : '';
+    const head = `<div class="tb-simed-sw__rowhead"><label class="tb-simed-sw__neg">${swBare(t.not, 'Не')}<span class="ou-text ou-text--body-s">не</span></label><div style="position:relative;flex:1;min-width:0;--ou-select-min-width:0">${full(sel(kind || 'Что проверяем', KINDS, { label: 'Что проверяем' }))}${list}</div>${ibtn('x', 'Убрать из условия', { s: 'xs' })}</div>`;
+    const op = t.op ? `<div class="tb-simed-sw__join">${sel(t.op, ['и', 'или'], { label: 'И или или' })}</div>` : '';
+    return `${op}<div class="tb-simed-sw__row">${head}${params ? `<div class="tb-simed-sw__params">${params}</div>` : ''}</div>`;
+  };
+  return `<div class="tb-simed-sw__terms">${terms.map(termRow).join('')}</div>${btn('и / или', { v: 'ghost', s: 's', icon: 'plus' })}`;
+}
+
+/**
  * Properties of an event selected in the «Реакции» tab, read like a switch: conditions top to bottom, each a line of
  * labels joined by «и» / «или» with «не», its reactions one line each; then «иначе»; «+ Добавить условие».
  * @param {string} sceneId
@@ -888,32 +925,13 @@ export function eventPanel(sceneId, source, over = {}, o = {}) {
     return `<div class="tb-simed-sw__fx${open ? ' is-editing' : ''}${hover ? ' is-hover' : ''}" role="button" tabindex="0"${open ? ' style="position:relative"' : ''}><span class="tb-simed-sw__arrow" aria-hidden="true">→</span>${txt(`${effectText(e).replace(/^./, (c) => c.toLowerCase())}${e.delayMs ? `, через ${delayText(e)}` : ''}`, 'body-s')}<span class="tb-simed-sw__edit">${ibtn('pencil', 'Изменить реакцию', { s: 'xs' })}</span>${ibtn('x', 'Убрать реакцию', { s: 'xs' })}${hover ? `<span class="tb-simed-sw__cursor" aria-hidden="true">${ic('mouse-pointer-2', 16)}</span>` : ''}${editor}</div>`;
   };
   const fxBlock = (effects) => `${effects.map(fxLine).join('')}${btn('Добавить реакцию', { v: 'ghost', s: 's', icon: 'plus' })}`;
-  // A condition is rows of plain DS fields, no popovers (owner, 2026-10-18, variant «В»): each row — «не», what is
-  // checked and its parameters; between rows «и» / «или» as a select. The tab tree keeps the compact one-line reading.
-  const FIELD_KINDS = ['Значение верное', 'Значение неверное', 'Совпадает с правилом', 'Поле пустое'];
-  const KINDS = [...(r.kind === 'field' ? FIELD_KINDS : []), 'Поля заполнены', 'Значение поля', 'Элемент виден'];
-  const chip = (t) => `<span class="ou-chip ou-chip--s ou-chip--removable"><button type="button" class="ou-chip__action">${t}</button><button type="button" class="ou-chip__close" aria-label="Убрать">${ic('x', 10)}</button></span>`;
-  let rowIdx = 0;
-  const termRow = (t) => {
-    const i = rowIdx;
-    rowIdx += 1;
-    const x = t.raw ?? {};
-    const kind = x.filled ? 'Поля заполнены' : x.field ? 'Значение поля' : x.visible ? 'Элемент виден' : x.valid === true ? 'Значение верное' : x.valid === false ? 'Значение неверное' : x.matches ? 'Совпадает с правилом' : x.empty ? 'Поле пустое' : '';
-    const list = (o.openKinds && i === 0) || t.empty ? kindList(kind, r.kind === 'field') : '';
-    // Several fields — the DS multi-select Combobox (chips in the control, search, a list to add from).
-    const multi = (vals, label) => `<div class="ou-combo ou-combo--s ou-combo--full"><div class="ou-combo__control">${vals.map((v) => `<span class="ou-combo__chip"><span class="ou-combo__chip-label">${v}</span><button type="button" class="ou-combo__chip-x" aria-label="Убрать: ${v}">${ic('x', 12)}</button></span>`).join('')}<input class="ou-combo__input" type="text" value="" autocomplete="off" role="combobox" aria-expanded="false" aria-haspopup="listbox" aria-label="${label}" /><span class="ou-combo__trail">${ic('chevron-down', 14)}</span></div></div>`;
-    const params = x.filled ? multi(x.filled.map((f) => FT[f]), 'Поля')
-      // A choice or a check box is compared with an option or yes/no, not with text rules.
-      : x.field && FD[x.field].kind === 'choice' ? `${full(sel(FT[x.field], Object.values(FT), { label: 'Поле' }))}${full(sel(FD[x.field].options.find((v) => v.value === x.equals).label, FD[x.field].options.map((v) => v.label), { label: 'Вариант' }))}`
-      : x.field && FD[x.field].kind === 'check' ? `${full(sel(FT[x.field], Object.values(FT), { label: 'Поле' }))}${seg(['да', 'нет'], x.equals === 'да' ? 0 : 1, { label: 'Флажок' })}`
-      : x.field ? `${full(sel(FT[x.field], Object.values(FT), { label: 'Поле' }))}${rulesBlock([{ title: x.rule, kind: x.ruleKind }])}`
-        : x.visible ? full(sel(x.visible, [x.visible], { label: 'Элемент' }))
-          : x.matches ? rulesBlock([{ title: x.matches, kind: 'Регулярное выражение' }]) : '';
-    const head = `<div class="tb-simed-sw__rowhead"><label class="tb-simed-sw__neg">${swBare(t.not, 'Не')}<span class="ou-text ou-text--body-s">не</span></label><div style="position:relative;flex:1;min-width:0;--ou-select-min-width:0">${full(sel(kind || 'Что проверяем', KINDS, { label: 'Что проверяем' }))}${list}</div>${ibtn('x', 'Убрать из условия', { s: 'xs' })}</div>`;
-    const op = t.op ? `<div class="tb-simed-sw__join">${sel(t.op, ['и', 'или'], { label: 'И или или' })}</div>` : '';
-    return `${op}<div class="tb-simed-sw__row">${head}${params ? `<div class="tb-simed-sw__params">${params}</div>` : ''}</div>`;
+  // Only the first condition of the event may show its «Что проверяем» list opened.
+  let firstBox = true;
+  const termsBox = (terms) => {
+    const html = conditionRows(terms, { field: r.kind === 'field', openKinds: !!o.openKinds && firstBox });
+    firstBox = false;
+    return html;
   };
-  const termsBox = (terms) => `<div class="tb-simed-sw__terms">${terms.map(termRow).join('')}</div>${btn('и / или', { v: 'ghost', s: 's', icon: 'plus' })}`;
   let caseIdx = 0;
   const caseBlock = (b) => {
     const grab = o.hoverCase === caseIdx;

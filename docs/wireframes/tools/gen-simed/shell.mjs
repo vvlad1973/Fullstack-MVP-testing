@@ -76,7 +76,7 @@ export function header(o = {}) {
   // The window has no header (decision 90): the scenario name is the window title, the kind, device and scene count
   // stand at the right end of the status bar.
   const status = `${counters}${counters ? '<span class="ou-separator ou-separator--vertical" role="separator"></span>' : ''}${row(`${saveText[0]}${txt(saveText[1], 'body-s tone-muted')}`)}${grow}${txt(sub, 'body-s tone-muted truncate')}`;
-  const menus = [['Файл', 'menu-file'], ['Правка', 'menu-edit'], ['Вид', 'menu-view'], ['Вставка', 'menu-insert'], ['Сценарий', 'menu-scenario']]
+  const menus = [['Файл', 'menu-file'], ['Правка', 'menu-edit'], ['Вид', 'menu-view'], ['Вставка', 'menu-insert'], ['Сценарий', 'menu-scenario'], ['Справка', 'menu-help']]
     .map(([l, go]) => `<button type="button" class="ou-btn ou-btn--${menu === l ? 'secondary' : 'ghost'} ou-btn--s"${go ? ` onclick="showState(null,'${go}')"` : ''}><span>${l}</span></button>`).join('');
   const vsep = '<span class="ou-separator ou-separator--vertical" role="separator"></span>';
   const group = (h) => `<div class="ou-iconbtn-group">${h}</div>`;
