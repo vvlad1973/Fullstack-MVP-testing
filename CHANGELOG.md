@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.68.0](https://github.com/vvlad1973/Fullstack-MVP-testing/compare/v2.67.0...v2.68.0)
+
+### Features
+
+- **feat**(analytics): колонки матрицы ответов подписаны текстами вопросов (2026-12-12) [`be09f4e9268c1854b46ae4a96499a8e9f0bcb1f4`](https://github.com/vvlad1973/Fullstack-MVP-testing/commit/be09f4e9268c1854b46ae4a96499a8e9f0bcb1f4)
+  Заголовок колонки — текст вопроса без разметки, повтор текста различается номером, удалённый вопрос подписан идентификатором. Вкладка «Вопросы» убрана (PRD-66 FR-54e).
+
 ## [2.67.0](https://github.com/vvlad1973/Fullstack-MVP-testing/compare/v2.66.0...v2.67.0)
 
 ### Features
