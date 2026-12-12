@@ -295,7 +295,11 @@ export function tree(o = {}) {
   const routesOpen = sel.kind === 'route' || sel.kind === 'routes';
   const routeKids = devs.length === 1 ? routeNodes : devs.map((d, i) => node({ label: d.title, icon: d.icon, meta: i === 0 ? '3' : '0', open: i === 0 && routesOpen, kids: i === 0 ? routeNodes : '' })).join('');
   const routes = (o.routes ?? !!o.focus) && !empty ? node({ label: 'Маршруты', icon: 'route', meta: String(ROUTES.length), open: routesOpen, sel: sel.kind === 'routes', kids: routeKids, cls: noPlace }) : '';
-  const root = node({ label: 'Регистрация входящего письма', icon: 'clipboard-list', open: true, sel: sel.kind === 'scenario', kids: `${fields}${operations}${menus}${goal}${look}${devices}${routes}${stageNodes}` });
+  // «Сцены» (owner, 2026-12-12): the scenes, or the stages holding them, are a section of the root like «Поля» and
+  // «Маршруты», not a run of rows among the sections. Without stages the scenes lie straight in it.
+  const nScenes = empty ? 0 : ids.length;
+  const scenes = node({ label: 'Сцены', icon: 'app-window', meta: o.stages ? `сцен ${nScenes} · этапов ${STAGES.length}` : String(nScenes), open: true, sel: sel.kind === 'scenes', kids: stageNodes });
+  const root = node({ label: 'Регистрация входящего письма', icon: 'clipboard-list', open: true, sel: sel.kind === 'scenario', kids: `${fields}${operations}${menus}${goal}${look}${devices}${routes}${scenes}` });
   // While the tree waits for a place, row actions are hidden: «+» and «…» would start another action (owner, 2026-10-19).
   const rows = o.place ? root.replace(/<button type="button" class="ou-iconbtn[^"]*" aria-label="(Добавить|Действия)"[^>]*>[\s\S]*?<\/button>/g, '') : root;
   return `<ul class="ou-tree ou-tree--guides ou-tree--compact" role="tree" aria-label="Структура сценария">${rows}</ul>`;
@@ -327,7 +331,7 @@ export function left(inner, tab = 'scenes', actions = true, o = {}) {
   const top = `<div class="tb-simed-pane__head">${ibtn('chevron-down', 'Свернуть сценарий', { s: 'xs', go: 'pane-collapsed' })}${tabs}</div>`;
   // Collapsed, the scenario part is one header row: no tabs without content under them.
   const topCollapsed = `<section class="tb-simed-pane is-collapsed" aria-label="Сценарий"><div class="tb-simed-pane__head">${ibtn('chevron-right', 'Развернуть сценарий', { s: 'xs', go: 'images-open' })}${txt('Сценарий', 'body-s w-semibold')}<span class="ou-tree__meta">${Object.keys(S).length} сцен</span></div></section>`;
-  // No «+ Сцена» above the tree (decision 21): the «+» of the row that holds scenes (scenario, stage or device) adds one.
+  // No «+ Сцена» above the tree (decision 21): the «+» of the row that holds scenes («Сцены», stage or device) adds one.
   const act = '';
   const open = !!o.images;
   const imgHead = `<div class="tb-simed-pane__head">${ibtn(open ? 'chevron-down' : 'chevron-right', open ? 'Свернуть изображения' : 'Развернуть изображения', { s: 'xs', go: open ? 'scene' : 'images-open' })}${txt('Изображения', 'body-s w-semibold')}<span class="ou-tree__meta">${o.imagesCount ?? Object.keys(MEDIA).length}</span>${grow}${open ? `${ibtn('folder-plus', 'Новая папка', { s: 'xs' })}${ibtn('folder-sync', 'Связать с папкой…', { s: 'xs', go: 'library-folder' })}` : ''}${ibtn('upload', 'Загрузить изображения', { s: 'xs', go: 'upload' })}${ibtn('layout-grid', 'Открыть галерею (Alt+3)', { s: 'xs', go: 'library' })}</div>`;
@@ -379,6 +383,10 @@ export function phead(parent, title, actions = '') {
  * @returns {string}
  */
 export function state(p) {
+  // The stage of a scene is shown only where the scenario has stages (owner, 2026-12-12): a tree without stages next to
+  // «Этап: Регистрация» in the properties contradicts itself. The tree with stages counts them in «Сцены».
+  if (p.left && p.right && !p.left.includes(' · этапов ')) p = { ...p, right: p.right.replace(/<!--wf-stage-row-->[\s\S]*?<!--\/wf-stage-row-->/g, '') };
+  else if (p.right) p = { ...p, right: p.right.replace(/<!--\/?wf-stage-row-->/g, '') };
   if (p.hide?.length) {
     const hideL = p.hide.includes('left');
     const hideR = p.hide.includes('right');

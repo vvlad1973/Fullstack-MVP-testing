@@ -12,4 +12,15 @@
 export const ACCEPTED = Object.freeze({
   empty: '2026-12-12', // 2.1
   'panels-hidden': '2026-10-19', // 3.1
+  'pane-collapsed': '2026-12-12', // 3.2
+  'tree-add': '2026-12-12', // 3.3
+  'tree-menu': '2026-12-12', // 3.4
+  'tree-drag': '2026-12-12', // 3.5
+  'menu-file': '2026-12-12', // 3.6
+  'menu-edit': '2026-12-12', // 3.7
+  'menu-view': '2026-12-12', // 3.8
+  'menu-insert': '2026-12-12', // 3.9
+  'insert-place-scene': '2026-12-12', // 3.10
+  'insert-place-stage': '2026-12-12', // 3.11
+  'menu-scenario': '2026-12-12', // 3.12
 });
