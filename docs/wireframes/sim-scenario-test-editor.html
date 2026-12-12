@@ -271,6 +271,9 @@
       .tb-tier--else { border-style: dashed; align-items: center; justify-content: space-between; color: var(--ou-fg-muted); }
       .tb-qscoring__addtier { display: flex; }
       .tb-weights td:last-child, .tb-weights th:last-child { width: var(--wf-w-rhs); }
+      /* A field takes its cell: the default field width pushed the weights table out of the dialog. */
+      .tb-weights .ou-field { width: 100%; min-width: 0; }
+      .tb-weights .ou-field__input { min-width: 0; width: 100%; }
       /* Палитра блоков и выбор темы: строка-кнопка с названием и пометкой. */
       .tb-palette__group { display: flex; flex-direction: column; gap: var(--ou-space-1); }
       .tb-palette__group-title { font: var(--ou-text-caption); color: var(--ou-fg-muted); text-transform: uppercase; }
