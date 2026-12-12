@@ -45,6 +45,7 @@ function routeLayers(o = {}) {
   const swatch = (r) => `<span class="tb-simed-layer__swatch" style="background:${r.color}"></span>`;
   const shown = single ? [single] : ROUTES.filter((r) => !off.includes(r.id));
   const label = single ? `${swatch(single)}<span>${single.title}</span>`
+    : !ROUTES.length ? '<span>Маршрутов нет</span>'
     : !off.length ? '<span>Все маршруты</span>'
     : shown.length ? `${shown.map(swatch).join('')}<span>${shown.length} из ${ROUTES.length}</span>` : '<span>Маршруты скрыты</span>';
   const check = (on, inner, role = 'menuitemcheckbox') => `<button type="button" class="ou-menu__item${on ? ' is-selected' : ''}" role="${role}" aria-checked="${on}"><span class="ou-menu__check">${ic('check', 14)}</span>${inner}</button>`;
@@ -1023,29 +1024,30 @@ ${kv([['Финал', 'Зарегистрировал документ · цел�
 
 /* Р3 */
 add('map', 'Р3', 'карта', state({
-  id: 'map', map: true, head: r2head({ mode: 'map' }),
+  id: 'map', head: r2head({ mode: 'map' }),
+  left: left(tree({ sel: { kind: 'device', id: 'wuxga' }, stages: true, focus: true })),
   center: `${mapTools()}${mapView2()}`, right: deviceProps(),
 }));
 // The optimum alone (2026-10-18 audit): highlighting and its figures; choosing a transition action belongs to the route mode.
 add('map-opt', 'Р3', 'карта: оптимум', state({
-  id: 'map-opt', map: true, head: r2head({ mode: 'map' }),
+  id: 'map-opt', head: r2head({ mode: 'map' }),
+  left: left(tree({ sel: { kind: 'routes' }, stages: true, focus: true })),
   center: `${mapTools({ opt: true })}${mapView2({ opt: true })}`, right: routesPanel(),
 }));
-add('route-pick', 'Р3', 'маршрут: переход с карты', state({
-  id: 'route-pick', head: r2head({ mode: 'map' }), left: left(tree({ sel: { kind: 'route', id: 'file' }, stages: true, focus: true })),
-  center: `${mapTools({ single: ROUTES.find((r) => r.id === 'file') })}${mapView2({ routes: true, routesOff: ['create', 'keys'], chooser: true })}`, right: routeSummary({ picking: true }),
-}));
 add('map-select', 'Р3', 'карта: выделена сцена', state({
-  id: 'map-select', map: true, head: r2head({ mode: 'map' }),
+  id: 'map-select', head: r2head({ mode: 'map' }),
+  left: left(tree({ sel: { scene: 'form', kind: 'scene' }, stages: true, focus: true, sceneFolded: true })),
   center: `${mapTools()}${mapView2({ sel: 'form' })}`, right: scenePanel('form'),
 }));
 add('map-link', 'Р3', 'карта: новая связь', state({
-  id: 'map-link', map: true, head: r2head({ mode: 'map' }),
+  id: 'map-link', head: r2head({ mode: 'map' }),
+  left: left(tree({ sel: { scene: 'list-menu', kind: 'scene' }, stages: true, focus: true, sceneFolded: true, collapsed: ['reg', 'save'], scrollToSel: true })),
   center: `${mapTools()}${mapView2({ link: { from: 'list-menu', to: 'list-delete' } })}`, right: scenePanel('list-menu'),
 }));
 // A new arrow on the whole map belongs to a route (decision 81): released, it first asks which route.
 add('map-link-menu', 'Р3', 'карта: маршрут новой стрелки', state({
-  id: 'map-link-menu', map: true, head: r2head({ mode: 'map' }),
+  id: 'map-link-menu', head: r2head({ mode: 'map' }),
+  left: left(tree({ sel: { scene: 'list-menu', kind: 'scene' }, stages: true, focus: true, sceneFolded: true, collapsed: ['reg', 'save'], scrollToSel: true })),
   center: `${mapTools()}${mapView2({ link: { from: 'list-menu', to: 'list-delete' }, linkRouteMenu: true })}`, right: scenePanel('list-menu'),
 }));
 // The route chosen: the map switches to that route, the arrow keeps its colour and asks for its action.
@@ -1055,11 +1057,14 @@ add('map-link-action', 'Р3', 'карта: действие для перехо�
 }));
 // A selected line is a transition of a route (decision 81): the inspector names the route and the action.
 add('map-link-sel', 'Р3', 'карта: выделена связь', state({
-  id: 'map-link-sel', map: true, head: r2head({ mode: 'map' }),
-  center: `${mapTools()}${mapView2({ selEdge: { key: 'list>list-menu', route: 'file' } })}`, right: transitionPanel(),
+  id: 'map-link-sel', head: r2head({ mode: 'map' }),
+  left: left(tree({ sel: { kind: 'route', id: 'file' }, stages: true, focus: true })),
+  // The selected transition belongs to a route: the map shows that route, the way a route selected in the tree does.
+  center: `${mapTools({ single: ROUTES.find((r) => r.id === 'file') })}${mapView2({ routes: true, routesOff: ['create', 'keys'], selEdge: { key: 'list>list-menu', route: 'file' } })}`, right: transitionPanel(),
 }));
 add('map-zoom', 'Р3', 'карта: 100 %, миникарта', state({
-  id: 'map-zoom', map: true, head: r2head({ mode: 'map' }).replace('Вписать · 42 %', '100 %'),
+  id: 'map-zoom', head: r2head({ mode: 'map' }).replace('Вписать · 42 %', '100 %'),
+  left: left(tree({ sel: { kind: 'device', id: 'wuxga' }, stages: true, focus: true })),
   center: `${mapTools()}${mapView2({ zoom100: true })}`, right: deviceProps(),
 }));
 // The second level of the map (owner, 2026-10-18): the card from inside, milestones of the switched-on routes as
@@ -1192,7 +1197,9 @@ const endsLegend = (sceneId, extraKeys) => {
   const item = (icon, color, label) => `<span class="tb-simed-maplegend__item"><span class="tb-simed-maplegend__sample"><span class="tb-simed-legend tb-simed-legend--short" style="border-top-color:${color}"></span><span style="display:inline-flex;color:${color}">${ic(icon, 14)}</span></span>${label}</span>`;
   return `${ends.some((e) => e.kind === 'finish') ? item('circle-stop', END_COLOR.finish, 'финал: связь от события с реакцией «Завершить прогон»') : ''}${ends.some((e) => e.kind === 'fail') ? item('circle-x', END_COLOR.fail, 'провал сцены: значок на каждую ошибку') : ''}${extraKeys?.length ? `<span class="tb-simed-maplegend__item"><span class="ou-kbd">${extraKeys[0].keys}</span>сочетание клавиш сцены</span>` : ''}`;
 };
-const layersRow = (off = [], scene = 'Карточка документа', single = ROUTES.filter((r) => !off.includes(r.id)).length === 1 ? ROUTES.find((r) => !off.includes(r.id)) : undefined, extraKeys = undefined) => `<!--wf-ctx-ms:${encodeURIComponent(`<div class="ou-iconbtn-group">${ibtn('pencil', 'Редактировать сцену (Alt+1)', { s: 'l', go: 'scene' })}</div>`)}--><!--wf-ctx-extra:${encodeURIComponent(routeLayers({ off, single }))}-->${row(`<nav class="ou-crumbs" aria-label="Хлебные крошки"><ol class="ou-crumbs__list"><li class="ou-crumbs__item"><a class="ou-crumbs__crumb" href="#" onclick="showState(null,'map');return false"><span class="ou-crumbs__label">Карта</span></a></li><li aria-hidden="true" class="ou-crumbs__sep">${ic('chevron-right', 12)}</li><li class="ou-crumbs__item is-current"><span class="ou-crumbs__crumb" aria-current="page"><span class="ou-crumbs__label">${scene}</span></span></li></ol></nav>`)}<div class="tb-simed-scenelegend" aria-label="Легенда">${ROUTES.filter((r) => !off.includes(r.id)).map((r) => `<span class="tb-simed-maplegend__item"><span class="tb-simed-legend" style="border-top-color:${r.color}"></span>${r.title}</span>`).join('')}<span class="tb-simed-maplegend__item"><span class="tb-simed-scenelegend__disc">${ic('flag', 10)}</span>веха</span><span class="tb-simed-maplegend__item"><span class="tb-simed-scenelegend__disc">${ic('x', 10)}</span>провал маршрута</span><span class="tb-simed-maplegend__item"><span class="tb-simed-routedot-sample"></span>вход в сцену</span><span class="tb-simed-maplegend__item"><span class="tb-simed-routedot-sample is-filled"></span>выход из сцены</span><span class="tb-simed-maplegend__item"><span class="tb-simed-legend tb-simed-legend--arrow"></span>следующая веха</span>${endsLegend(Object.keys(SCENE_TITLE).find((k) => SCENE_TITLE[k] === scene), extraKeys)}</div>`;
+// «Карта» in the crumbs goes back to the map as it was (step 2 of the 10.x plan): the route that is selected, or every route.
+const CRUMB_MAP = { new: 'route-first-path', file: 'route-edit' };
+const layersRow = (off = [], scene = 'Карточка документа', single = ROUTES.filter((r) => !off.includes(r.id)).length === 1 ? ROUTES.find((r) => !off.includes(r.id)) : undefined, extraKeys = undefined) => `<!--wf-ctx-ms:${encodeURIComponent(`<div class="ou-iconbtn-group">${ibtn('pencil', 'Редактировать сцену (Alt+1)', { s: 'l', go: 'scene' })}</div>`)}--><!--wf-ctx-extra:${encodeURIComponent(routeLayers({ off, single }))}-->${row(`<nav class="ou-crumbs" aria-label="Хлебные крошки"><ol class="ou-crumbs__list"><li class="ou-crumbs__item"><a class="ou-crumbs__crumb" href="#" onclick="showState(null,'${CRUMB_MAP[single?.id] ?? 'routes'}');return false"><span class="ou-crumbs__label">Карта</span></a></li><li aria-hidden="true" class="ou-crumbs__sep">${ic('chevron-right', 12)}</li><li class="ou-crumbs__item is-current"><span class="ou-crumbs__crumb" aria-current="page"><span class="ou-crumbs__label">${scene}</span></span></li></ol></nav>`)}<div class="tb-simed-scenelegend" aria-label="Легенда">${ROUTES.filter((r) => !off.includes(r.id)).map((r) => `<span class="tb-simed-maplegend__item"><span class="tb-simed-legend" style="border-top-color:${r.color}"></span>${r.title}</span>`).join('')}<span class="tb-simed-maplegend__item"><span class="tb-simed-scenelegend__disc">${ic('flag', 10)}</span>веха</span><span class="tb-simed-maplegend__item"><span class="tb-simed-scenelegend__disc">${ic('x', 10)}</span>провал маршрута</span><span class="tb-simed-maplegend__item"><span class="tb-simed-routedot-sample"></span>вход в сцену</span><span class="tb-simed-maplegend__item"><span class="tb-simed-routedot-sample is-filled"></span>выход из сцены</span><span class="tb-simed-maplegend__item"><span class="tb-simed-legend tb-simed-legend--arrow"></span>следующая веха</span>${endsLegend(Object.keys(SCENE_TITLE).find((k) => SCENE_TITLE[k] === scene), extraKeys)}</div>`;
 const msPanel = `${phead('Маршрут «Кнопка „+ Создать“» › Веха', 'Ввод в «рег. номер»')}
 ${ff('Засчитана, если', sel('Значение верное', ['Значение верное', 'Любое значение', 'Совпадает с правилом'], { label: 'Засчитана, если' }))}
 ${txt('По правилам поля «рег. номер»: шаблон ^вх[-\\s]?1183$', 'caption tone-muted')}
@@ -1218,7 +1225,6 @@ add('scene-ms-fail', 'Р3', 'карта: провал маршрута в сце
 /**
  * Route drawer as a summary (owner, 2026-10-18): the route is edited on the map; here — its name and rating, how it
  * counts in the score, the scenes it passes with their milestones (a click opens the scene), errors.
- * @param {{picking?: boolean}} [o] an action of a transition is being chosen on the map
  * @returns {string}
  */
 /**
@@ -1230,17 +1236,15 @@ function transitionPanel() {
   return `${phead(`Сценарий › Маршруты › ${r.title}`, 'Входящие → Входящие · меню «Файл»')}
 ${kv([['Маршрут', row(`<span class="tb-simed-layer__swatch" style="background:${r.color}"></span>${txt(r.title, 'body-s')}`)], ['Действие', 'Клик по зоне «Файл» на сцене «Входящие»']])}
 ${btn('Реакции зоны «Файл»', { v: 'ghost', s: 's', icon: 'square-dashed-mouse-pointer', go: 'reactions' })}
-${txt('Конец стрелки перетаскивается на другую сцену. Delete убирает переход из маршрута, зона и её реакция остаются.', 'caption tone-muted')}`;
+${txt('Переход — веха маршрута на этом действии: линия на карте выводится из неё. Конец стрелки, перетащенный на другую сцену, снова открывает выбор действия; реакции не меняются. Delete убирает веху из маршрута, зона и её реакция остаются.', 'caption tone-muted')}`;
 }
 
-function routeSummary(o = {}) {
+function routeSummary() {
   const r = ROUTES.find((x) => x.id === 'file');
   const scenes = [['Рабочий стол', '—'], ['Входящие', '—'], ['Входящие · меню «Файл»', '—'], ['Карточка документа', '3 вехи'], ['Карточка · подтверждение', '—'], ['Документ зарегистрирован', 'конец']];
-  const pick = o.picking ? `<div class="ou-banner ou-banner--info ou-banner--sm"><span class="ou-banner__ico">${ic('waypoints', 16)}</span><div class="ou-banner__body"><div class="ou-banner__title">Выберите действие перехода «Карточка → подтверждение»</div></div><div class="ou-banner__actions">${btn('Готово', { v: 'secondary', s: 's' })}</div></div>` : '';
   return `${phead('Сценарий › Маршруты', r.title)}
 ${ff('Название', inp(r.title, { label: 'Название' }))}
 ${ff('Оценка', inp(r.rating, { label: 'Оценка', w: 'var(--wf-size-100)' }))}
-${pick}
 <h3 class="ou-text ou-text--heading-s">Как влияет на балл</h3>
 ${kv([['Потолок балла', '80 % — при идеальном прохождении'], ['Стоимость', '11,5 · оптимум 10,5 (+1)'], ['При пороге эффективности 0,7', 'не дороже 13 действий']])}
 <h3 class="ou-text ou-text--heading-s">Сцены маршрута</h3>
@@ -1249,7 +1253,8 @@ ${txt('Ошибок нет', 'body-s tone-muted')}
 ${btn('Записать маршрут', { v: 'secondary', s: 's', icon: 'circle-dot', go: 'route-record' })}`;
 }
 add('map-routes-off', 'Р3', 'карта: слой маршрута выключен', state({
-  id: 'map-routes-off', map: true, head: r2head({ mode: 'map' }),
+  id: 'map-routes-off', head: r2head({ mode: 'map' }),
+  left: left(tree({ sel: { kind: 'routes' }, stages: true, focus: true })),
   center: `${mapTools({ off: ['keys'], open: true })}${mapView2({ routesOff: ['keys'] })}`, right: routesPanel(),
 }));
 add('scene-ms', 'Р3', 'карта: вехи в сцене', state({
@@ -1374,22 +1379,61 @@ const sceneMsCenter = (layer, status = MS_STATUS, extraLegend = '') => {
   return `${lr.slice(0, at)}${extraLegend}${lr.slice(at)}${sceneCenter('form', { fields: true, faded: new Set(S.form.zones.map((z) => z.id)), extra: layer }, { fields: true, status })}`;
 };
 withNewRoute(() => {
-  // «+» of the «Маршруты» row adds a route at once (one child type): the map shows the new, still empty layer.
+  // «+» of the device folder in «Маршруты» adds a route to that device at once (decision 113): the map shows the new,
+  // still empty layer.
   add('route-new', 'Р2', 'маршрут: новый', state({
     id: 'route-new', head: r2head({ mode: 'map', sub: R4SUB }), left: left(tree({ sel: { kind: 'route', id: 'new' }, stages: true, focus: true })),
     center: `${mapTools({ single: NEW_ROUTE })}${mapView2({ routes: true, routesOff: OTHERS })}`,
-    right: `${phead('Сценарий › Маршруты', NEW_ROUTE.title)}
+    right: `${phead('Маршруты › Монитор WUXGA', NEW_ROUTE.title)}
 ${ff('Название', inp(NEW_ROUTE.title, { label: 'Название' }))}
 ${ff('Оценка', inp(NEW_ROUTE.rating, { label: 'Оценка', w: 'var(--wf-size-100)' }))}
-<div class="ou-empty ou-empty--inline"><div class="ou-empty__art">${ic('flag', 24)}</div><div class="ou-empty__content"><h3 class="ou-empty__title">Вех пока нет</h3><p class="ou-empty__desc">Дважды кликните сцену на карте и кликайте зоны и поля — каждая станет вехой маршрута.</p></div></div>`,
+<div class="ou-empty ou-empty--inline"><div class="ou-empty__art">${ic('route', 24)}</div><div class="ou-empty__content"><h3 class="ou-empty__title">Маршрут пока пуст</h3><p class="ou-empty__desc">Протяните стрелку от сцены к сцене на карте, начиная со старта, — каждый переход станет вехой маршрута. Или пройдите путь сами: запись расставит вехи по вашим действиям.</p></div><div class="ou-empty__actions">${btn('Записать прогоном', { v: 'secondary', s: 's', icon: 'circle-dot', go: 'route-record' })}</div></div>
+${txt('Вехи внутри сцены — поля, кнопки без перехода — ставят на её втором уровне: двойной клик по сцене на карте.', 'caption tone-muted')}`,
   }));
+  // The first transition of the new route (decision 116): an arrow pulled from the start scene to «Входящие» asks for the
+  // action that makes it; «Входящие документы» already leads there.
+  add('route-first-link', 'Р3', 'маршрут: первый переход', state({
+    id: 'route-first-link', head: r2head({ mode: 'map', sub: R4SUB }), left: left(tree({ sel: { kind: 'route', id: 'new' }, stages: true, focus: true })),
+    center: `${mapTools({ single: NEW_ROUTE })}${mapView2({ routes: true, routesOff: OTHERS, link: { from: 'home', to: 'list', route: 'new' }, linkMenu: { lead: [['mouse-pointer-click', 'Входящие документы', 'зона · клик', 'route-first-path']] } })}`,
+    right: `${phead('Маршруты › Монитор WUXGA', NEW_ROUTE.title)}
+${ff('Название', inp(NEW_ROUTE.title, { label: 'Название' }))}
+${ff('Оценка', inp(NEW_ROUTE.rating, { label: 'Оценка', w: 'var(--wf-size-100)' }))}
+${txt('Стрелка «Рабочий стол → Входящие» ждёт действия: выберите его в меню на карте, Esc — отмена.', 'caption tone-muted')}`,
+  }));
+  // The route drawn to the finale: every transition is a milestone on its action, the line follows from them.
+  NEW_ROUTE.scenes = ['home', 'list', 'form', 'form-confirm', 'done'];
+  NEW_ROUTE.marks = 1;
+  const PATH = [['Рабочий стол', 'клик «Входящие документы»'], ['Входящие', 'клик «+ Создать»'], ['Карточка документа', 'клик «Сохранить и закрыть»'], ['Карточка · подтверждение', 'клик «ОК»'], ['Документ зарегистрирован', 'финал']];
+  add('route-first-path', 'Р3', 'маршрут: путь по карте', state({
+    id: 'route-first-path', head: r2head({ mode: 'map', sub: R4SUB }), left: left(tree({ sel: { kind: 'route', id: 'new' }, stages: true, focus: true })),
+    center: `${mapTools({ single: NEW_ROUTE })}${mapView2({ routes: true, routesOff: OTHERS })}`,
+    right: `${phead('Маршруты › Монитор WUXGA', NEW_ROUTE.title)}
+${ff('Название', inp(NEW_ROUTE.title, { label: 'Название' }))}
+${ff('Оценка', inp(NEW_ROUTE.rating, { label: 'Оценка', w: 'var(--wf-size-100)' }))}
+<h3 class="ou-text ou-text--heading-s">Сцены маршрута</h3>
+<div class="ou-list">${PATH.map(([sc, m]) => `<div class="tb-simed-routescene"${sc === 'Карточка документа' ? ` onclick="showState(null,'scene-ms-place')" role="button" tabindex="0"` : ''}><span class="tb-simed-layer__swatch" style="background:${NEW_ROUTE.color}"></span>${txt(sc, 'body-s')}${grow}${txt(m, 'caption tone-muted')}${sc === 'Карточка документа' ? ic('chevron-right', 14) : ''}</div>`).join('')}</div>
+${txt('Каждый переход — веха на действии, которое его делает. Вехи внутри сцены — поля, кнопки без перехода — ставят на её втором уровне: двойной клик по сцене на карте или клик по строке.', 'caption tone-muted')}
+${txt('Ошибок нет', 'body-s tone-muted')}`,
+  }));
+  NEW_ROUTE.scenes = [];
+  NEW_ROUTE.marks = 0;
   // The second level with the route selected in the tree: a click on a zone or a field puts a flag of the route colour.
   const save = S.form.zones.find((z) => z.id === 'form-save');
-  const hover = `<div class="tb-simed-mshover" style="${box(save.x, save.y, save.w, save.h)};--rc:${NEW_ROUTE.color}" aria-hidden="true"></div><span class="tb-simed-msflag is-ghost" style="${box(456, 72, 32, 32)};--rc:${NEW_ROUTE.color}" title="Клик — веха «Сохранить»">${ic('flag', 14)}</span>`;
+  const hover = `<div class="tb-simed-mshover" style="${box(save.x, save.y, save.w, save.h)};--rc:${NEW_ROUTE.color}" aria-hidden="true"></div><span class="tb-simed-msflag is-ghost" style="${box(456, 72, 32, 32)};--rc:${NEW_ROUTE.color}" title="Клик — веха «Сохранить» · правый клик — меню зоны" oncontextmenu="showState(null,'scene-ms-trap');return false">${ic('flag', 14)}</span>`;
   add('scene-ms-place', 'Р3', 'карта: поставить веху', state({
     id: 'scene-ms-place', head: r2head({ mode: 'map', sub: R4SUB }), left: left(tree({ sel: { kind: 'route', id: 'new' }, stages: true, focus: true })),
     center: sceneMsCenter(`${newLayer('place')}${hover}`),
     right: newScenePanel([msRow('flag', 'Корреспондент', 'ввод в поле'), msRow('flag', 'рег. номер', 'ввод в поле')], 'Вехи ставятся маршруту, выделенному в дереве. Стрелок нет — вехи засчитываются в любом порядке.'),
+  }));
+  // A route trap is put by the context menu of the object (owner, 2026-12-12): a click stays a milestone, a right click
+  // offers the milestone or «Провал маршрута…», which puts the fail icon and opens its conditions. A field has no such
+  // item: a trap stands on an action, a field only takes part in its condition.
+  const trapMenu = `<div class="ou-menu ou-menu--sm" role="menu" aria-label="Зона «Сохранить»" style="position:absolute;left:${((save.x + save.w) / 1920) * 100}%;top:${((save.y + save.h) / 1200) * 100}%;z-index:6;min-width:var(--wf-size-240)"><div class="ou-menu__head"><div class="ou-menu__head-text"><div class="ou-menu__head-title">Сохранить</div><div class="ou-menu__head-meta">зона · маршрут «${NEW_ROUTE.title}»</div></div></div><button type="button" class="ou-menu__item" role="menuitem"><span class="ou-menu__item-ico" style="color:${NEW_ROUTE.color}">${ic('flag', 16)}</span><span class="ou-menu__item-text"><span class="ou-menu__item-title">Поставить веху</span></span><span class="ou-menu__item-meta">клик</span></button><button type="button" class="ou-menu__item" role="menuitem" onclick="showState(null,'scene-ms-fail')"><span class="ou-menu__item-ico" style="color:${NEW_ROUTE.color}">${ic('circle-x', 16)}</span><span class="ou-menu__item-text"><span class="ou-menu__item-title">Провал маршрута…</span></span></button></div>`;
+  const trapHover = `<div class="tb-simed-mshover" style="${box(save.x, save.y, save.w, save.h)};--rc:${NEW_ROUTE.color}" aria-hidden="true"></div>`;
+  add('scene-ms-trap', 'Р3', 'карта: поставить провал', state({
+    id: 'scene-ms-trap', head: r2head({ mode: 'map', sub: R4SUB }), left: left(tree({ sel: { kind: 'route', id: 'new' }, stages: true, focus: true })),
+    center: sceneMsCenter(`${newLayer('place')}${trapHover}${trapMenu}`, `Меню зоны «Сохранить» · «Провал маршрута…» — действие, которое в маршруте «${NEW_ROUTE.title}» ведёт к провалу · Esc — закрыть меню`),
+    right: newScenePanel([msRow('flag', 'Корреспондент', 'ввод в поле'), msRow('flag', 'рег. номер', 'ввод в поле')], 'Клик по зоне ставит веху. Правый клик или Shift+F10 открывает меню зоны: веха или провал маршрута с условием.'),
   }));
   // An arrow is pulled from a milestone; dropped on another milestone it makes that one obligatory next.
   add('scene-ms-draw', 'Р3', 'карта: протянуть стрелку вех', state({
@@ -1410,6 +1454,21 @@ ${btn('Убрать веху', { v: 'ghost', s: 's', icon: 'trash-2' })}`,
   }));
 });
 
+// «Маршруты» of a device that has none yet (step 2 of the 10.x gaps plan, 2026-12-12): the map without lines, the panel
+// explains what a route is and offers the first one.
+{
+  const keep = ROUTES.splice(0);
+  try {
+    add('routes-empty', 'Р2', 'маршруты: пусто', state({
+      id: 'routes-empty', head: r2head({ mode: 'map', sub: R2SUB.replace('3 маршрута', 'маршрутов нет') }), left: left(tree({ sel: { kind: 'routes' }, stages: true, focus: true })),
+      center: `${mapTools()}${mapView2()}`,
+      right: `${phead('Сценарий', 'Маршруты')}
+<div class="ou-empty ou-empty--inline"><div class="ou-empty__art">${ic('route', 24)}</div><div class="ou-empty__content"><h3 class="ou-empty__title">Маршрутов пока нет</h3><p class="ou-empty__desc">Маршрут — путь к цели, который вы считаете правильным: переходы между сценами и вехи внутри них. Самый дешёвый маршрут — лучший путь до цели, с ним сравнивают прогон участника. Маршруты у каждого устройства свои.</p></div><div class="ou-empty__actions">${btn('Новый маршрут', { v: 'primary', s: 's', icon: 'plus', go: 'route-new' })}</div></div>`,
+    }));
+  } finally {
+    ROUTES.push(...keep);
+  }
+}
 
 /**
  * Adds a click (or a double click) to the first element of a state that starts with the needle.
@@ -1427,15 +1486,27 @@ const wire = (id, needle, go, attr = 'onclick') => {
 // «+» of the selected «Маршруты» row → a new route; a double click on «Карточка документа» → its milestones; the hovered
 // «Сохранить» → the milestone is there and an arrow is pulled from «рег. номер»; the entry circle → entry milestone.
 wire('routes', '<button type="button" class="ou-iconbtn ou-iconbtn--ghost ou-iconbtn--xs" aria-label="Добавить"', 'route-new');
-{
-  // The card of «Карточка документа» is not the first card of the map: insert the double click into that very card.
-  const st = STATES.find((x) => x.id === 'route-new');
-  const t = st.html.indexOf('<div class="tb-simed-card__title">Карточка документа</div>');
+/**
+ * Adds a click (or a double click) to the map card of a scene.
+ * @param {string} id state
+ * @param {string} title scene title on the card
+ * @param {string} go target state
+ * @param {string} [attr] onclick or ondblclick
+ */
+const wireCard = (id, title, go, attr = 'onclick') => {
+  // The card is not the first card of the map: insert the handler into that very card.
+  const st = STATES.find((x) => x.id === id);
+  const t = st.html.indexOf(`<div class="tb-simed-card__title">${title}</div>`);
   const open = '<div class="ou-card ou-card--outlined tb-simed-node tb-simed-card"';
   const c = st.html.lastIndexOf(open, t);
-  if (t < 0 || c < 0) throw new Error('wire: route-new card');
-  st.html = `${st.html.slice(0, c + open.length)} ondblclick="showState(null,'scene-ms-place')"${st.html.slice(c + open.length)}`;
-}
+  if (t < 0 || c < 0) throw new Error(`wireCard: ${id}: ${title}`);
+  st.html = `${st.html.slice(0, c + open.length)} ${attr}="showState(null,'${go}')"${st.html.slice(c + open.length)}`;
+};
+wireCard('route-new', 'Карточка документа', 'scene-ms-place', 'ondblclick');
+wireCard('route-first-path', 'Карточка документа', 'scene-ms-place', 'ondblclick');
+// The empty «Маршрут 4» starts from an arrow pulled out of the start card: in the sketch a click on «Рабочий стол».
+wireCard('route-new', 'Рабочий стол', 'route-first-link');
+wire('routes-empty', '<button type="button" class="ou-iconbtn ou-iconbtn--ghost ou-iconbtn--xs" aria-label="Добавить"', 'route-new');
 // The second level of the map on «Входящие» (decision 58): the screenshot has no open menu, so a marker on an item of
 // the menu bar expands its level on the canvas, as the player would; a click on an item of the open level is a milestone.
 {
@@ -1764,7 +1835,7 @@ const SECTIONS = [
   ['Клавиатура', ['key', 'focus-order', 'menu-bar', 'group', 'menu-pick', 'cost', 'menu-desc', 'menu-context', 'menu-frame-edit']],
   ['Сценарий и цель', ['scenario', 'scenario-settings', 'scenario-settings-research', 'goal-check', 'research', 'stage', 'look', 'look-pick', 'look-fonts', 'look-font-pick', 'look-font-custom', 'field-inherit', 'operation-def', 'goal-check-multi', 'goal']],
   ['Устройства', ['device', 'devices', 'device-start', 'devices-two', 'device-copy', 'device-copied', 'scene-mirror', 'paste-recalc', 'paste-clear']],
-  ['Маршруты и карта', ['routes', 'route-new', 'route-edit', 'route-pick', 'map', 'map-select', 'map-link-sel', 'map-link', 'map-link-menu', 'map-opt', 'map-zoom', 'map-routes-off', 'scene-ms', 'scene-ms-place', 'scene-ms-draw', 'scene-ms-enter', 'scene-ms-link', 'scene-ms-fail', 'scene-ms-menu', 'scene-ms-menu-folded', 'map-link-action', 'scene-ms-all', 'scene-ms-final', 'scene-ms-key', 'scene-ms-final-event']],
+  ['Маршруты и карта', ['routes', 'routes-empty', 'route-new', 'route-first-link', 'route-first-path', 'route-edit', 'map', 'map-select', 'map-link-sel', 'map-link', 'map-link-menu', 'map-opt', 'map-zoom', 'map-routes-off', 'scene-ms', 'scene-ms-place', 'scene-ms-trap', 'scene-ms-draw', 'scene-ms-enter', 'scene-ms-link', 'scene-ms-fail', 'scene-ms-menu', 'scene-ms-menu-folded', 'map-link-action', 'scene-ms-all', 'scene-ms-final', 'scene-ms-key', 'scene-ms-final-event']],
   ['Прогон', ['run-device', 'run', 'run-done', 'run-axes', 'run-research', 'route-record', 'run-context']],
   ['Изображения', ['images-open', 'images-drag', 'library', 'upload-drop', 'upload', 'library-view', 'library-small', 'library-menu', 'library-preview', 'library-folder', 'replace-menu', 'replace-size', 'fragment', 'fragment-menu', 'fragment-mark']],
   ['Проверки и сохранение', ['checks', 'checks-clean', 'save-dirty', 'save-unpublished', 'save-close', 'save-revert', 'restore', 'conflict']],
@@ -1910,7 +1981,7 @@ const html = `<!doctype html>
   <link rel="stylesheet" href="/docs/wireframes/prd7-shared.css?v=4" />
   <script defer src="/docs/wireframes/prd7-shared.js?v=2"></script>
   <link rel="stylesheet" href="/docs/wireframes/ds/wf-utils.css?v=4" />
-  <link rel="stylesheet" href="/docs/wireframes/tb-components.css?v=101" />
+  <link rel="stylesheet" href="/docs/wireframes/tb-components.css?v=102" />
   <style>
     /* ─── Эскизный фрейм ─── */
     body { --wf-nav-offset: var(--wf-size-52); }
@@ -2132,6 +2203,14 @@ ${notesDoc}
     var nav = document.querySelector('.wf-nav');
     if (nav) document.body.style.setProperty('--wf-nav-offset', nav.offsetHeight + 'px');
     window.scrollTo(0, 0);
+    // A tree marked so opens scrolled to its selected row: the nearest scrolling ancestor moves, the page does not.
+    target.querySelectorAll('[data-wf-scrollsel]').forEach(function (t) {
+      var row = t.querySelector('.is-selected > .ou-tree__row');
+      var box = t;
+      while (box && box.scrollHeight <= box.clientHeight) box = box.parentElement;
+      if (!row || !box || box === document.body || box === document.documentElement) return;
+      box.scrollTop += row.getBoundingClientRect().top - box.getBoundingClientRect().top - box.clientHeight / 2;
+    });
   };
   // The preamble folds to its title line; the choice is kept in the browser.
   window.togglePre = function togglePre(btn) {

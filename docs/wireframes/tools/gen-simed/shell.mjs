@@ -220,6 +220,7 @@ function sceneKids(id, sel, o) {
  * @param {boolean} [o.folded] directory folded into one scene by a group (R2)
  * @param {{id: string, before: string}} [o.drag] a scene being dragged and the scene it will land in front of
  * @param {boolean} [o.routesOpen] «Маршруты» stands open on its device level although nothing in it is selected
+ * @param {boolean} [o.scrollToSel] the tree opens scrolled to its selected row
  * @param {boolean} [o.sceneFolded] the selected scene stands folded, so the rows after it stay in view
  * @param {boolean} [o.devicesFolded] «Устройства» stands folded although there are several devices
  * @param {string[]} [o.copied] devices past the first that already hold copies of its scenes and routes
@@ -316,7 +317,8 @@ export function tree(o = {}) {
   const root = node({ label: 'Регистрация входящего письма', icon: 'clipboard-list', open: true, sel: sel.kind === 'scenario', kids: `${fields}${operations}${menus}${goal}${look}${devices}${routes}${scenes}` });
   // While the tree waits for a place, row actions are hidden: «+» and «…» would start another action (owner, 2026-10-19).
   const rows = o.place ? root.replace(/<button type="button" class="ou-iconbtn[^"]*" aria-label="(Добавить|Действия)"[^>]*>[\s\S]*?<\/button>/g, '') : root;
-  return `<ul class="ou-tree ou-tree--guides ou-tree--compact" role="tree" aria-label="Структура сценария">${rows}</ul>`;
+  // The tree scrolls to its selected row when the state opens, as the editor does on selection (decision 2026-10-17).
+  return `<ul class="ou-tree ou-tree--guides ou-tree--compact" role="tree" aria-label="Структура сценария"${o.scrollToSel ? ' data-wf-scrollsel' : ''}>${rows}</ul>`;
 }
 
 /** Devices of the illustrative scenario, in priority order. */

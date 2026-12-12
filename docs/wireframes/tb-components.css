@@ -3498,7 +3498,7 @@
 .tb-simed-routeline { fill: none; stroke-width: 3; }
 .tb-simed-routedot { stroke-width: 2; }
 .tb-simed-routeline.is-hl { stroke-width: 5; }
-.tb-simed-routeline.is-selected { stroke-width: 6; }
+.tb-simed-routeline.is-selected { stroke-width: 10; }
 .tb-simed-routeline.is-faded, .tb-simed-routedot.is-faded { opacity: .2; }
 .tb-simed-routemarks { position: absolute; z-index: 2; display: inline-flex; align-items: center; gap: 2px; padding: 0 var(--ou-space-1); height: var(--ou-space-5); border-radius: var(--ou-radius-pill); color: #fff; font: var(--ou-text-caption); }
 .tb-simed-layer { align-items: center; gap: var(--ou-space-2); }

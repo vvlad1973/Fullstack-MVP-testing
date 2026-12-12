@@ -165,8 +165,11 @@ export function mapView2(o = {}) {
       const { d } = curve(pa, sa, pb, sb);
       // A selected transition of a route: thicker, its ends can be dragged to another card.
       const sel = o.selEdge?.route === r.id && o.selEdge.key === `${a}>${b}`;
-      const ends = sel ? `<circle class="tb-simed-edge__end" cx="${pa[0]}" cy="${pa[1]}" r="9" style="stroke:${r.color}"/><circle class="tb-simed-edge__end" cx="${pb[0]}" cy="${pb[1]}" r="9" style="stroke:${r.color}"/>` : '';
-      return `<path class="tb-simed-routeline${state}${sel ? ' is-selected' : ''}" style="stroke:${r.color}" d="${d}"/><circle class="tb-simed-routedot${state}" cx="${pa[0]}" cy="${pa[1]}" r="6" style="fill:${r.color};stroke:${r.color}"/><circle class="tb-simed-routedot${state}" cx="${pb[0]}" cy="${pb[1]}" r="6" style="fill:var(--ou-bg-elevated);stroke:${r.color}"/>${ends}`;
+      const ends = sel ? `<circle class="tb-simed-edge__end" cx="${pa[0]}" cy="${pa[1]}" r="14" style="stroke:${r.color}"/><circle class="tb-simed-edge__end" cx="${pb[0]}" cy="${pb[1]}" r="14" style="stroke:${r.color}"/>` : '';
+      // The rest of the route keeps its full strength while a transition is selected (owner, 2026-12-12): a faded route
+      // is barely visible at the fitted scale; the selection stands out by its width and end markers alone.
+      const dim = state;
+      return `<path class="tb-simed-routeline${dim}${sel ? ' is-selected' : ''}" style="stroke:${r.color}" d="${d}"/><circle class="tb-simed-routedot${state}" cx="${pa[0]}" cy="${pa[1]}" r="6" style="fill:${r.color};stroke:${r.color}"/><circle class="tb-simed-routedot${state}" cx="${pb[0]}" cy="${pb[1]}" r="6" style="fill:var(--ou-bg-elevated);stroke:${r.color}"/>${ends}`;
     }).join('');
   }).join('');
   // Milestones inside a scene: a counter per route on the card, in the route colour; double click opens the scene.
@@ -202,7 +205,14 @@ ${[['mouse-pointer-click', 'Сохранить и закрыть', 'мышь'], 
   // A new arrow on the whole map (decision 81): first the route it belongs to; the map then switches to that route.
   const routeMenu = o.linkRouteMenu ? `<div class="ou-menu ou-menu--sm" role="menu" aria-label="Для какого маршрута" style="position:absolute;left:30%;top:36%;z-index:5;min-width:var(--wf-size-280)"><div class="ou-menu__head"><div class="ou-menu__head-text"><div class="ou-menu__head-title">Для какого маршрута</div><div class="ou-menu__head-meta">Входящие · меню «Файл» → Входящие · удалить?</div></div></div>${ROUTES.map((r) => `<button type="button" class="ou-menu__item" role="menuitem"${r.id === 'file' ? ` onclick="showState(null,'map-link-action')"` : ''}><span class="tb-simed-layer__swatch" style="background:${r.color}"></span><span class="ou-menu__item-text"><span class="ou-menu__item-title">${r.title}</span></span></button>`).join('')}</div>` : '';
   const linkRoute = ROUTES.find((r) => r.id === o.link?.route);
-  const linkMenu = o.linkMenu ? `<div class="ou-menu ou-menu--sm" role="menu" aria-label="Действие для перехода" style="position:absolute;left:30%;top:36%;z-index:5"><div class="ou-menu__head"><div class="ou-menu__head-text"><div class="ou-menu__head-title">Действие для перехода</div><div class="ou-menu__head-meta">Входящие · меню «Файл» → Входящие · удалить?${linkRoute ? ` · маршрут «${linkRoute.title}»` : ''}</div></div></div><div class="ou-menu__label">Создать</div>${item('square-dashed-mouse-pointer', 'Новая зона…')}${item('keyboard', 'Новое сочетание клавиш…')}<div class="ou-menu__divider" role="separator"></div><div class="ou-menu__label">Перенаправить сюда</div>${item('mouse-pointer-click', 'Создать входящий', '→ Карточка документа')}${item('mouse-pointer-click', 'Другие пункты', '→ Входящие')}${item('keyboard', 'Escape', '→ Входящие')}</div>` : '';
+  // Actions whose reaction already leads into the target (decision 116): `o.linkMenu.lead` lists them as
+  // [icon, title, meta, go]; without them the group says there are none.
+  const lead = o.linkMenu?.lead ?? [];
+  const leadHtml = lead.length
+    ? lead.map(([icon, title, meta, go]) => item(icon, title, meta).replace('role="menuitem"', `role="menuitem"${go ? ` onclick="showState(null,'${go}')"` : ''}`)).join('')
+    : '<div class="ou-menu__item is-disabled" role="menuitem" aria-disabled="true"><span class="ou-menu__item-text"><span class="ou-menu__item-title">Таких действий на сцене нет</span></span></div>';
+  const linkTo = SCENE_TITLE[o.link?.to];
+  const linkMenu = o.linkMenu ? `<div class="ou-menu ou-menu--sm" role="menu" aria-label="Действие для перехода" style="position:absolute;left:30%;top:4%;z-index:5"><div class="ou-menu__head"><div class="ou-menu__head-text"><div class="ou-menu__head-title">Действие для перехода</div><div class="ou-menu__head-meta">${SCENE_TITLE[o.link.from]} → ${linkTo}${linkRoute ? ` · маршрут «${linkRoute.title}»` : ''}</div></div></div><div class="ou-menu__label">Ведут в «${linkTo}»</div>${leadHtml}<div class="ou-menu__divider" role="separator"></div><div class="ou-menu__label">Создать</div>${item('square-dashed-mouse-pointer', 'Новая зона…')}${item('keyboard', 'Новое сочетание клавиш…')}<div class="ou-menu__divider" role="separator"></div><div style="white-space:normal;max-width:var(--wf-size-280);padding:var(--ou-space-1) var(--ou-space-3)"><span class="ou-text ou-text--caption ou-text--tone-muted">Действия, которые ведут в другие сцены, здесь не предлагаются: их переход меняют в реакциях сцены</span></div></div>` : '';
   const overMenu = !o.zoom100 && o.chooser ? chooser.replace(/style="position:absolute;left:[^"]*"/, 'style="position:absolute;left:46%;top:44%;z-index:5"') : '';
   return `<div class="wf-simed__view wf-simed__view--map">${view}${overMenu}${routeMenu}${linkMenu}${legend}${mini}</div>`;
 }
