@@ -234,11 +234,11 @@ const LOADED = [['01 Рабочий стол', 'home'], ['02 Входящие д
 const LOADED_REFUSED = { name: '05 Архив документов.png', kb: '2,6 МБ', err: 'Тяжелее 2 МБ' };
 // The first scene is the start one: the tree marks it, as any start scene (owner, 2026-10-20); no finale yet.
 const loadedScenes = LOADED.map(([t, m], i) => node({ label: t, thumb: IMG(m), sel: i === 0, canAdd: true, tags: i === 0 ? endTags(V.start) : '' })).join('');
-const loadedTree = tree({ sel: {}, only: [] }).replace(node({ label: '<span class="ou-text ou-text--body-s ou-text--tone-muted">Сцен пока нет</span>' }), loadedScenes);
+const loadedTree = tree({ sel: {}, only: [], sceneCount: LOADED.length }).replace(node({ label: '<span class="ou-text ou-text--body-s ou-text--tone-muted">Сцен пока нет</span>' }), loadedScenes);
 const loadedImages = `<ul class="ou-tree ou-tree--guides ou-tree--compact" role="tree" aria-label="Изображения">${LOADED.map(([t, m]) => node({ label: t, thumb: IMG(m), meta: 'сцен 1' })).join('')}</ul>`;
 add('empty-loaded', 'Р1', 'новый: после загрузки', state({
   // Checks per decision 97: errors — no «Завершить прогон» reaction, no goal checks; warnings — scenes 02–04 are not
-  // reachable from the start. With errors the run and «Сохранить» are disabled.
+  // reachable from the start. With errors the run and «Опубликовать» are disabled, «Сохранить» works (decision 102).
   id: 'empty-loaded', head: header({ sub: `Контрольный · Монитор WUXGA · ${LOADED.length} сцены`, warn: LOADED.length - 1, err: 2, save: 'fresh' }),
   left: left(loadedTree, 'scenes', true, { images: loadedImages, imagesCount: LOADED.length }),
   center: `${tools({})}${uploadReport({ uploads: [...LOADED.map(([t]) => ({ name: `${t}.png`, kb: '' })), LOADED_REFUSED], done: LOADED.length, scenes: LOADED.length })}<div class="wf-simed__view">${canvas('home', { elList: [{ id: 'bg', media: 'home', x: 0, y: 0 }], zoneList: [] })}</div>${row(`${txt(`${LOADED[0][0]} · <span class="ou-text ou-text--mono-s">scene-1</span> · 1920 × 1200 · зон 0 · полей 0 · сочетаний 0`, 'body-s tone-muted')}`)}`,

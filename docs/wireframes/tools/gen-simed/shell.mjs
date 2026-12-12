@@ -219,6 +219,7 @@ function sceneKids(id, sel, o) {
  * @param {string[]} [o.goalOps] operations the goal checks in this state on top of the example data (the error of `checks`)
  * @param {boolean} [o.folded] directory folded into one scene by a group (R2)
  * @param {{id: string, before: string}} [o.drag] a scene being dragged and the scene it will land in front of
+ * @param {number} [o.sceneCount] count of «Сцены» when a state puts its own scene rows in (`empty-loaded`)
  * @param {{kind: 'scene'|'stage', before: string}} [o.place] «Вставка» picks the place of a new scene or stage: the
  *   insertion line stands in front of `before` (a scene or a stage id), branches that cannot take the object are dimmed
  * @returns {string}
@@ -297,7 +298,7 @@ export function tree(o = {}) {
   const routes = (o.routes ?? !!o.focus) && !empty ? node({ label: 'Маршруты', icon: 'route', meta: String(ROUTES.length), open: routesOpen, sel: sel.kind === 'routes', kids: routeKids, cls: noPlace }) : '';
   // «Сцены» (owner, 2026-12-12): the scenes, or the stages holding them, are a section of the root like «Поля» and
   // «Маршруты», not a run of rows among the sections. Without stages the scenes lie straight in it.
-  const nScenes = empty ? 0 : ids.length;
+  const nScenes = o.sceneCount ?? (empty ? 0 : ids.length);
   const scenes = node({ label: 'Сцены', icon: 'app-window', meta: o.stages ? `сцен ${nScenes} · этапов ${STAGES.length}` : String(nScenes), open: true, sel: sel.kind === 'scenes', kids: stageNodes });
   const root = node({ label: 'Регистрация входящего письма', icon: 'clipboard-list', open: true, sel: sel.kind === 'scenario', kids: `${fields}${operations}${menus}${goal}${look}${devices}${routes}${scenes}` });
   // While the tree waits for a place, row actions are hidden: «+» and «…» would start another action (owner, 2026-10-19).
