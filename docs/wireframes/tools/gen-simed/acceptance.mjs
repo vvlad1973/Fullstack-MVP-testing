@@ -47,6 +47,20 @@ export const ACCEPTED = Object.freeze({
   'field-list': '2026-12-12', // 5.7
   'field-pick': '2026-12-12', // 5.8
   'field-option-delete': '2026-12-12', // 5.9
+  'reactions-add': '2026-12-12', // 6.1
+  'zone-cond': '2026-12-12', // 6.2
+  'reactions-kinds': '2026-12-12', // 6.3
+  'reactions-add-case': '2026-12-12', // 6.4
+  'reactions-edit-fx': '2026-12-12', // 6.5
+  'reactions': '2026-12-12', // 6.6
+  'field-commit': '2026-12-12', // 6.7
+  'reactions-choice': '2026-12-12', // 6.8
+  'reactions-hover': '2026-12-12', // 6.9
+  'end-finish': '2026-12-12', // 6.10
+  'end': '2026-12-12', // 6.11
+  'end-cond': '2026-12-12', // 6.12
+  'reactions-op': '2026-12-12', // 6.13
+  'reactions-op-new': '2026-12-12', // 6.14
   'checks': '2026-12-12', // 13.1
   'checks-clean': '2026-12-12', // 13.2
   'save-dirty': '2026-12-12', // 13.3

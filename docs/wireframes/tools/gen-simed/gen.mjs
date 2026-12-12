@@ -24,7 +24,7 @@ import { lookOverlay, pipetteOverlay, lookPanel } from './look.mjs';
 import { header, tree, left, dock, state, tools, caption, endTags, STAGES, zoomCtl, phead, node } from './shell.mjs';
 import {
   scenePanel, startFinale, zonePanel, elementPanel, fieldPanel, fieldNewPanel, keyPanel, variantPanel, routePanel, routesPanel, orderPanel,
-  imagePanel, dialog, reactionsTree, eventPanel, addEventMenu,
+  imagePanel, dialog, reactionsTree, eventPanel,
 } from './panels.mjs';
 
 const R2SUB = 'Контрольный · Монитор WUXGA · 16 сцен · 3 этапа · 3 маршрута';
@@ -249,7 +249,7 @@ ${ff('Название', inp(LOADED[0][0], { label: 'Название' }))}
 ${ff('Идентификатор', inp('scene-1', { label: 'Идентификатор' }))}
 ${ff('Размер сцены', txt('1920 × 1200', 'body-s'), { desc: 'Размер задаёт устройство «Монитор WUXGA»; здесь он только показан' })}
 ${ff('Положение в сценарии', startFinale('home', { start: true, finale: null }))}
-${ff('Реакции', col(`${txt('Реакций нет', 'body-s')}${btn('Добавить реакцию', { v: 'ghost', s: 's', icon: 'plus', go: 'reactions-add' })}`, 1))}`,
+${ff('Реакции', col(`${txt('Реакций нет', 'body-s')}${btn('Добавить реакцию', { v: 'ghost', s: 's', icon: 'plus', go: 'reactions-add' })}`, 1), { desc: 'Здесь — реакции на вход в сцену. Реакции зон, клавиш и полей — в их свойствах или во вкладке «Реакции»' })}`,
   dock: dock({ err: 2, warn: LOADED.length - 1 }),
 }));
 
@@ -328,13 +328,14 @@ add('field-commit', 'Р1', 'реакции: ввод в поле', state({
   center: sceneCenter('form', { selField: 'num', fields: true, faded: new Set(S.form.zones.map((z) => z.id)) }, { fields: true }),
   right: eventPanel('form', 'field:num', ALL_OVER),
 }));
-// The «+» of a scene row lists every event the scene can have; the added ones are unavailable.
-add('reactions-add', 'Р1', 'реакции: добавить', state({
-  id: 'reactions-add', left: rLeft({}, { sceneSel: 'form' }),
-  center: sceneCenter('form', { fields: true }, { fields: true }), right: scenePanel('form', { over: ALL_OVER }),
-  overlay: `<div style="position:fixed;left:286px;top:calc(var(--wf-nav-offset) + 300px);z-index:50">${addEventMenu('form', ALL_OVER)}</div>`,
+// The «Реакции» tab lists every event of a scene (owner, 2026-12-12, decision 28 revised): an event without reactions is
+// a muted row; a click opens it empty, «Добавить реакцию» in the properties of a source leads here too.
+const EMPTY_EV = { 'field:topic': { onCommit: { branches: [{ effects: [] }], otherwise: null } } };
+add('reactions-add', 'Р1', 'реакции: событие без реакций', state({
+  id: 'reactions-add', left: rLeft({ scene: 'form', source: 'field:topic' }),
+  center: sceneCenter('form', { selField: 'topic', fields: true, faded: new Set(S.form.zones.map((z) => z.id)) }, { fields: true }),
+  right: eventPanel('form', 'field:topic', EMPTY_EV),
 }));
-
 const POLY = [[0, 264], [346, 264], [346, 324], [0, 324]];
 // Four vertices are set; the fifth is only the pointer: the dashed segment is not a vertex yet, the contour is open, so
 // there is no line from the last vertex to the first, and the fill takes in the pointer (owner, 2026-10-19).

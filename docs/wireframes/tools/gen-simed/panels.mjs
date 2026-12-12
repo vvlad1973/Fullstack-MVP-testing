@@ -10,7 +10,7 @@ import {
   ROOT, S, V, endOf, endsOf, MEDIA, ZONE_ROUTES, ROUTES as MAP_ROUTES, SCENE_TITLE, FT, FD, IMG, zt, ic, btn, ibtn, seg, tag, sel, inp, area, ff, sw, swBare, xywh,
   row, col, grow, txt, acc, accItem, grid, kpi, card, esc, OT, OPERATIONS,
 } from './lib.mjs';
-import { phead, STAGES, node } from './shell.mjs';
+import { phead, STAGES, node, fieldIcon } from './shell.mjs';
 import { deviceProps } from './devices.mjs';
 import { RULES_BLOCK } from './inspector.mjs';
 import { LOOK, colorRow, textToggles, fontMenu } from './look.mjs';
@@ -165,7 +165,7 @@ ${ff('Положение в сценарии', col(`<!--wf-stage-row-->${row(`${
 ${startFinale(id)}
 ${failRow}
 ${trapRow}`, 2))}
-${ff('Реакции', reactionsLink(id, `scene:${id}`, o.over))}`;
+${ff('Реакции', reactionsLink(id, `scene:${id}`, o.over), { desc: 'Здесь — реакции на вход в сцену. Реакции зон, клавиш и полей — в их свойствах или во вкладке «Реакции»' })}`;
 }
 
 /**
@@ -594,7 +594,7 @@ export function reactionOf(sceneId, source, over = {}) {
     const fid = source.slice(6);
     const p = (sc.fields ?? []).find((x) => x.field === fid);
     const on = over[source]?.onCommit ?? p?.onCommit;
-    return on ? { kind: 'field', title: `${{ choice: 'Выбор в', check: 'Отметка' }[FD[fid]?.kind] ?? 'Ввод в'} «${FT[fid]}»`, branches: on.branches, otherwise: on.otherwise ?? [] } : null;
+    return on ? { kind: 'field', title: fieldEventTitle(fid), branches: on.branches, otherwise: on.otherwise ?? [] } : null;
   }
   const a0 = [...(sc.zones ?? []).map((z) => ({ ...z, kind: 'zone' })), ...(sc.keys ?? []).map((k) => ({ ...k, kind: 'key' }))].find((x) => x.id === source);
   if (!a0) return null;
@@ -746,7 +746,17 @@ export function reactionsTree(o = {}) {
   const scenes = Object.keys(S).map((id) => {
     const evs = eventsOf(id, o.over);
     const open = sel.scene === id || o.sceneSel === id;
-    const kids = evs.map((e) => node({
+    // Every event of the scene is listed (owner, 2026-12-12, decision 28 revised), grouped as in the scene: entering,
+    // zones, keys, fields. An event without reactions is a muted row «нет реакций»; a click opens it to add some.
+    const has = new Map(evs.map((e) => [e.source, e]));
+    const sc = S[id];
+    const empty = (src, title) => node({
+      label: `<span style="color:var(--ou-fg-muted)">${title}</span>`, icon: 'zap', meta: 'нет реакций',
+      sel: sel.scene === id && sel.source === src,
+    });
+    const evNode = (src, title) => (has.has(src) ? evNodes(has.get(src)) : empty(src, title));
+    const groupNode = (label, icon, items) => (items.length ? node({ label, icon, open: true, meta: `${items.filter(([src]) => has.has(src)).length} из ${items.length}`, kids: items.map(([src, t]) => evNode(src, t)).join('') }) : '');
+    const evNodes = (e) => node({
       // «+» of an event adds a branch (decision 31): every event can have several.
       label: e.title, icon: 'zap', sel: sel.scene === id && sel.source === e.source, open: true,
       kids: e.rows.map((r) => {
@@ -758,29 +768,30 @@ export function reactionsTree(o = {}) {
         }
         return node({ label: `<span class="tb-simed-rx">${r.cond ? `<span>${mark}${r.cond}</span>` : ''}${acts}</span>` });
       }).join(''),
-    })).join('');
+    });
+    const kids = [
+      evNode(`scene:${id}`, 'Вход на сцену'),
+      groupNode('Зоны', 'mouse-pointer-click', (sc.zones ?? []).map((z) => [z.id, `${ACT[z.action ?? 'click']} «${zt(z.id)}»`])),
+      groupNode('Клавиши', 'keyboard', (sc.keys ?? []).map((k) => [k.id, k.keys])),
+      groupNode('Поля', 'text-cursor-input', (sc.fields ?? []).filter((x) => x.editable).map((x) => [`field:${x.field}`, fieldEventTitle(x.field)])),
+    ].join('');
+    // No «+» on a scene row: every event is already in the tree.
     return node({
       label: SCENE_TITLE[id], thumb: IMG(S[id].elements[0].media), meta: evs.length ? String(evs.length) : '',
-      open: open && !!kids, sel: o.sceneSel === id, canAdd: true, kids: open ? kids : (evs.length ? ' ' : ''),
+      open, sel: o.sceneSel === id, noAdd: true, kids: open ? kids : ' ',
     });
   }).join('');
   return `<ul class="ou-tree ou-tree--guides ou-tree--compact" role="tree" aria-label="Реакции сценария">${scenes}</ul>`;
 }
 
 /**
- * The «+» menu of a scene in the «Реакции» tab: every event the scene can have; added ones are unavailable.
- * @param {string} sceneId
- * @param {Record<string, object>} [over]
+ * Name of the event of a field placement, by the field kind: a text field is typed into, a choice is chosen, a check
+ * box is ticked.
+ * @param {string} fid field id
  * @returns {string}
  */
-export function addEventMenu(sceneId, over = {}) {
-  const added = new Set(eventsOf(sceneId, over).map((e) => e.source));
-  const sc = S[sceneId];
-  const item = (icon, title, source) => `<button type="button" class="ou-menu__item${added.has(source) ? ' is-disabled' : ''}" role="menuitem"${added.has(source) ? ' aria-disabled="true"' : ''}><span class="ou-menu__item-ico">${ic(icon, 16)}</span><span class="ou-menu__item-text"><span class="ou-menu__item-title">${title}</span></span>${added.has(source) ? '<span class="ou-menu__item-meta">добавлено</span>' : ''}</button>`;
-  const zones = (sc.zones ?? []).map((z) => item('mouse-pointer-click', `${ACT[z.action ?? 'click']} «${zt(z.id)}»`, z.id)).join('');
-  const keys = (sc.keys ?? []).map((k) => item('keyboard', k.keys, k.id)).join('');
-  const fields = (sc.fields ?? []).filter((p) => p.editable).map((p) => item('text-cursor-input', `Ввод в «${FT[p.field]}»`, `field:${p.field}`)).join('');
-  return `<div class="ou-menu ou-menu--sm" role="menu" aria-label="Добавить реакцию">${item('log-in', 'Вход на сцену', `scene:${sceneId}`)}${zones ? `<div class="ou-menu__divider"></div><div class="ou-menu__label">Зоны</div>${zones}` : ''}${keys ? `<div class="ou-menu__label">Сочетания клавиш</div>${keys}` : ''}${fields ? `<div class="ou-menu__divider"></div><div class="ou-menu__label">Поля</div>${fields}` : ''}</div>`;
+export function fieldEventTitle(fid) {
+  return `${{ choice: 'Выбор в', check: 'Отметка' }[FD[fid]?.kind] ?? 'Ввод в'} «${FT[fid]}»`;
 }
 
 /**
@@ -940,6 +951,7 @@ export function reactionsLink(sceneId, source, over = {}, errMsg = '') {
   const go = source.startsWith('scene:') ? 'end' : source.startsWith('field:') ? 'field-commit' : isKey ? 'reactions' : 'zone-cond';
   const items = evs.map((e) => row(`${ic('zap', 14)}${txt(e.title, 'body-s')}${grow}${ibtn('arrow-right', 'Открыть во вкладке «Реакции»', { s: 'xs', go })}`)).join('');
   const msg = errMsg ? `<div class="ou-formfield__msg ou-formfield__msg--error">${errMsg}</div>` : '';
+  // From the properties the event is known (owner, 2026-12-12): «Добавить реакцию» opens it in the tab, still empty.
   return col(`${items || txt('Реакций нет', 'body-s')}${msg}${evs.length ? '' : btn('Добавить реакцию', { v: 'ghost', s: 's', icon: 'plus', go: 'reactions-add' })}`, 1);
 }
 
