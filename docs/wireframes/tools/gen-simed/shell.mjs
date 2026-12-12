@@ -35,22 +35,39 @@ const errWord = (n) => {
  * @param {number} [o.warn] warnings count
  * @param {boolean} [o.empty] nothing to check or save yet
  * @param {boolean} [o.noCanvas] the center has no scene canvas, so the toolbar has no zoom (the context goes with the center)
- * @param {boolean} [o.dirty] unsaved edits
+ * @param {'ok'|'dirty'|'fresh'|'unpublished'|'offline'} [o.save] save and publication state (decision 102): «ok» saved and
+ *   published; «dirty» unsaved edits; «fresh» a new scenario never saved nor published; «unpublished» saved but not
+ *   published; «offline» no connection to the server
  * @returns {string}
  */
 export function header(o = {}) {
-  const { sub = 'Контрольный · Монитор WUXGA · 16 сцен', mode = 'scene', err = 0, warn = 2, empty, save = err ? 'errors' : 'ok', runGo = 'run', menu, runMenu, devices = DEVICES.slice(0, 1), devicesOpen, noCanvas } = o;
+  const { sub = 'Контрольный · Монитор WUXGA · 16 сцен', mode = 'scene', err = 0, warn = 2, empty, save = 'ok', runGo = 'run', menu, runMenu, devices = DEVICES.slice(0, 1), devicesOpen, noCanvas } = o;
   // The device to run on: a select right of «Тестовый прогон», in every state with that button; the button just runs
   // (owner, 2026-10-18). With one device the select shows it and offers nothing else.
   const runDevice = devices && devices.length
     ? `<span style="position:relative;display:inline-flex;--ou-select-min-width:var(--wf-size-150)">${sel(devices[0].title, devices.map((d) => d.title), { label: 'Устройство прогона' })}${devicesOpen ? `<div class="ou-menu ou-menu--sm" role="listbox" aria-label="Устройство прогона" style="position:absolute;left:0;top:calc(100% + var(--ou-space-1));z-index:50;white-space:nowrap">${devices.map((d, i) => `<button type="button" class="ou-menu__item${i === 0 ? ' is-selected' : ''}" role="option" aria-selected="${i === 0}"><span class="ou-menu__item-ico">${ic(d.icon, 16)}</span><span class="ou-menu__item-text"><span class="ou-menu__item-title">${d.title}</span></span><span class="ou-menu__item-meta">${d.size}</span></button>`).join('')}</div>` : ''}</span>`
     : '';
-  // «Сохранить» is the only way edits reach the question and the tests (owner, 2026-10-18); the automatic write is an
-  // autocopy against lost work and is not called saving.
-  const saveText = { ok: [ic('cloud-check', 16), 'Сохранено · 14:05'], dirty: [ic('circle-dot', 16), 'Есть несохранённые изменения · участники видят версию от 14:05'], errors: [ic('circle-dot', 16), 'Есть несохранённые изменения, сохранить мешают ошибки · участники видят версию от 14:05'], offline: [ic('cloud-off', 16), 'Нет связи: сохранить нельзя, изменения в автокопии этого браузера'], draft: [ic('circle-dot', 16), 'Есть несохранённые изменения'], fresh: [ic('circle-dot', 16), 'Есть несохранённые изменения'] }[save];
-  const saveHint = { ok: 'Изменений нет', dirty: 'Сохранить (Ctrl+S)', errors: 'Исправьте ошибки, чтобы сохранить', offline: 'Нет связи с сервером', draft: 'Сохранить (Ctrl+S)', fresh: 'Исправьте ошибки, чтобы сохранить' }[save];
+  // Decision 102 (2026-12-12, replaces decision 37): «Сохранить» writes the draft and works always, errors included, so the
+  // author can stop at any moment; «Опубликовать» turns the saved draft into the version the tests deliver and needs a
+  // scenario without errors. The automatic write between saves stays an autocopy against lost work.
+  const saveText = {
+    ok: [ic('cloud-check', 16), 'Сохранено · 14:05 · опубликовано · 14:05'],
+    dirty: [ic('circle-dot', 16), 'Есть несохранённые изменения'],
+    fresh: [ic('circle-dot', 16), 'Есть несохранённые изменения · не опубликовано'],
+    unpublished: [ic('cloud-upload', 16), 'Сохранено · 14:30 · не опубликовано — участники видят версию от 14:05'],
+    offline: [ic('cloud-off', 16), 'Нет связи: сохранить нельзя, изменения в автокопии этого браузера'],
+  }[save];
+  const canSave = save === 'dirty' || save === 'fresh';
+  const saveHint = canSave ? 'Сохранить (Ctrl+S)' : (save === 'offline' ? 'Нет связи с сервером' : 'Изменений нет');
   // «Сохранить» is the first button of the toolbar, an icon only (owner, 2026-10-19); the hint says why it is disabled.
-  const saveBtn = ibtn('save', 'Сохранить', { s: 'l', dis: !(save === 'dirty' || save === 'draft') }).replace('title="Сохранить"', `title="${saveHint}"`);
+  const saveBtn = ibtn('save', 'Сохранить', { s: 'l', dis: !canSave }).replace('title="Сохранить"', `title="${saveHint}"`);
+  // «Опубликовать» publishes what lies on the server: it is open only for a saved, unpublished draft without errors.
+  const canPublish = save === 'unpublished' && !err;
+  const publishHint = canPublish ? 'Опубликовать (Ctrl+Shift+S)'
+    : (save === 'unpublished' || save === 'fresh') && err ? 'Исправьте ошибки, чтобы опубликовать'
+      : save === 'fresh' || save === 'dirty' ? 'Сначала сохраните изменения' : save === 'offline' ? 'Нет связи с сервером' : 'Неопубликованных изменений нет';
+  // An icon like «Сохранить»: a labelled button pushed the toolbar past the window at 1536 px.
+  const publishBtn = ibtn('upload', 'Опубликовать', { s: 'l', dis: !canPublish }).replace('title="Опубликовать"', `title="${publishHint}"`);
   const checks = `<span class="ou-stack ou-stack--row ou-stack--ai-center ou-stack--gap-1">${ibtn('bug', 'Проверки', { s: 'l', go: 'checks' }).replace('<button ', err ? '<button style="color:var(--ou-error-default)" ' : (warn ? '<button style="color:var(--ou-warning-default)" ' : '<button style="color:var(--ou-fg-subtle)" '))}${err ? tag(String(err), 'error') : ''}${warn ? tag(String(warn), 'warning') : ''}</span>`;
   const errBtn = `<button type="button" class="ou-btn ou-btn--ghost ou-btn--s" onclick="showState(null,'checks')"><span class="ou-btn__ico">${ic('circle-x', 14)}</span><span>${err ? `${err} ${errWord(err)}` : 'Ошибок нет'}</span></button>`;
   const warnBtn = `<button type="button" class="ou-btn ou-btn--ghost ou-btn--s" onclick="showState(null,'checks')"><span class="ou-btn__ico">${ic('triangle-alert', 14)}</span><span>${warn ? `${warn} предупр.` : 'Предупреждений нет'}</span></button>`;
@@ -69,7 +86,7 @@ export function header(o = {}) {
   return `<nav class="tb-simed-menubar" aria-label="Меню редактора">${menus}</nav>
 <!--wf-status:${encodeURIComponent(status)}-->
 <div class="tb-simed-toolbar" role="toolbar" aria-label="Панель инструментов">
-  ${group(saveBtn)}
+  ${group(`${saveBtn}${publishBtn}`)}
   ${vsep}
   ${group(`${ibtn('undo-2', 'Отменить (Ctrl+Z)', { s: 'l', dis: empty })}${ibtn('redo-2', 'Повторить (Ctrl+Shift+Z)', { s: 'l', dis: true })}`)}
   ${vsep}
