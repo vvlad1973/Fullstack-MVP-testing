@@ -597,6 +597,30 @@ describe("DELETE /api/analytics/filters/:id — удалить сохранён�
   });
 });
 
+describe("DELETE /api/analytics/slices/:id — удалить сохранённый срез (FR-07v)", () => {
+  const del = (id: string) => request(makeApp()).delete(`/api/analytics/slices/${id}`).set("x-test-user", "u-owner");
+
+  it("удаляет срез владельца", async () => {
+    storageMock.getSlice.mockResolvedValue({ id: "s1", kind: "slice", testId: "t1", createdBy: "u-owner" });
+    storageMock.deleteSlice.mockResolvedValue(true);
+
+    const res = await del("s1");
+
+    expect(res.status).toBe(204);
+    expect(storageMock.getSlice).toHaveBeenCalledWith("s1", "u-owner");
+    expect(storageMock.deleteSlice).toHaveBeenCalledWith("s1", "u-owner");
+  });
+
+  it("фильтр этой ручкой не удаляется, чужой и несуществующий — 404", async () => {
+    storageMock.getSlice.mockResolvedValue({ id: "f1", kind: "filter", testId: null, createdBy: "u-owner" });
+    expect((await del("f1")).status).toBe(404);
+
+    storageMock.getSlice.mockResolvedValue(undefined);
+    expect((await del("nope")).status).toBe(404);
+    expect(storageMock.deleteSlice).not.toHaveBeenCalled();
+  });
+});
+
 describe("GET /api/analytics/slices/compare — сравнение «Результат и темы» (FR-07)", () => {
   const compare = (query: string) =>
     request(makeApp()).get(`/api/analytics/slices/compare?${query}`).set("x-test-user", "u-owner");

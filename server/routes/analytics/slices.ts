@@ -692,6 +692,31 @@ router.post("/slices", requirePermission("analytics.read"), async (req: Request,
 });
 
 /**
+ * DELETE /api/analytics/slices/:id — удалить сохранённый срез владельца (FR-07v).
+ *
+ * Удаляется только запись среза — его имя и условия. Прохождения и их результаты не трогаются:
+ * срез хранит условия отбора, а не прохождения (FR-07d). Только СРЕЗ: фильтр удаляется своей
+ * ручкой `DELETE /filters/:id`, хотя лежит в той же таблице. Чужой, несуществующий и фильтр
+ * отвечают одинаково — 404, как у фильтров. Область теста проверяется так же, как при правке (Э3).
+ */
+router.delete("/slices/:id", requirePermission("analytics.read"), async (req: Request, res: Response) => {
+  try {
+    const ownerId = req.currentUser?.id ?? "";
+    const existing = await storage.getSlice(req.params.id, ownerId);
+    if (!existing || existing.kind !== "slice") return res.status(404).json({ error: "Срез не найден" });
+    if (existing.testId) {
+      const denied = await denyOutsideTest(req, existing.testId);
+      if (denied) return res.status(denied.status).json({ error: denied.error });
+    }
+    await storage.deleteSlice(req.params.id, ownerId);
+    res.status(204).end();
+  } catch (error) {
+    logger.error("Delete slice error: " + (error as Error).message);
+    res.status(500).json({ error: "Failed to delete slice" });
+  }
+});
+
+/**
  * PUT /api/analytics/slices/:id — поправить имя и условия среза (FR-07b).
  *
  * Без правки срез приходилось пересобирать заново: уйти в реестр, набрать условия, сохранить

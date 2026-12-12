@@ -148,6 +148,18 @@ describe("SliceCompare — выбор срезов", () => {
     expect(screen.queryByText("Итоги прохождения")).toBeNull();
   });
 
+  // FR-07v: a slice deleted on the list may still sit in a slot of the tab. The slot must read
+  // «— не выбран —» rather than keep an id nobody can see, and the comparison must not ask for it.
+  it("shows a slot of a deleted slice as empty and does not compare it", async () => {
+    list = SLICES.filter(slice => slice.id !== "s2");
+    render(<Compare initial={["s1", "s2"]} />);
+
+    expect(await screen.findByText("Выберите второй срез")).toBeTruthy();
+    const triggers = screen.getAllByRole("button", { name: /Сохранённый срез/ });
+    expect(triggers[1].textContent).toContain("— не выбран —");
+    expect(fetchMock.mock.calls.some(([url]) => String(url).includes("/slices/compare"))).toBe(false);
+  });
+
   it("tells where slices come from when there is nothing to compare with", async () => {
     list = [SLICES[0]];
     render(<Compare initial={["whole", null]} />);

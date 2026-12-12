@@ -117,7 +117,9 @@ export function SliceSlots<T extends SlotSlice>({
                   size="s"
                   label="Сохранённый срез"
                   hint={slice && replacedRule(slice.conditions, attempts)}
-                  value={id ?? ""}
+                  // A slice deleted on the list (FR-07v) may still sit in the slot: it reads as
+                  // empty, the comparison already skips an id it cannot find.
+                  value={slice ? slice.id : ""}
                   onChange={value => onSlotsChange(slots.map((item, at) =>
                     (at === index ? (String(value) === "" ? null : String(value)) : item)))}
                   options={[

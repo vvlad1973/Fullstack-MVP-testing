@@ -373,7 +373,7 @@ describe("SliceList — меню «⋯» строки среза", () => {
     expect(screen.getByRole("separator")).toBeTruthy();
   });
 
-  it("сохранённый срез: «Изменить условия» есть, «Сохранить как срез» — нет", async () => {
+  it("сохранённый срез: «Изменить условия» и «Удалить срез…» есть, «Сохранить как срез» — нет", async () => {
     render(
       <SliceList testId="t1" onOpenRegistry={vi.fn()} onOpenTestAnalytics={vi.fn()} onCompare={vi.fn()} />,
     );
@@ -386,6 +386,7 @@ describe("SliceList — меню «⋯» строки среза", () => {
       "Сравнить с другим срезом",
       "Изменить условия",
       "Выгрузить прохождения",
+      "Удалить срез…",
     ]);
   });
 
@@ -490,6 +491,92 @@ describe("SliceList — меню «⋯» строки среза", () => {
     expect(JSON.parse(String((put![1] as RequestInit).body)).conditions).toEqual(
       expect.objectContaining({ testIds: ["t1"], groupIds: ["g1"] }),
     );
+  });
+
+  // FR-07v, эскиз `approved/analytics-slice-delete.html`: удаляется только сохранённый срез, и
+  // только после подтверждения; прохождения при этом не трогаются — это говорит окно.
+  describe("«Удалить срез…» (FR-07v)", () => {
+    /** Ответы: список срезов, DELETE — с данным исходом. */
+    function serve(deleteOk: boolean) {
+      fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
+        if (init?.method === "DELETE") {
+          return deleteOk
+            ? { ok: true, status: 204, json: async () => ({}) }
+            : { ok: false, status: 500, json: async () => ({ error: "Failed to delete slice" }) };
+        }
+        if (String(url).startsWith("/api/analytics/slices?")) return answer([SLICE]);
+        return { ok: true, json: async () => [] };
+      });
+    }
+
+    const deletes = () => fetchMock.mock.calls
+      .filter(([, init]) => (init as RequestInit | undefined)?.method === "DELETE");
+
+    it("у среза по оси пункта нет", async () => {
+      fetchMock.mockResolvedValue(answer([AXIS_ROW]));
+      render(<SliceList testId="t1" axis="group" />);
+
+      await openRowMenu("Розница");
+
+      expect(screen.queryByRole("menuitem", { name: "Удалить срез…" })).toBeNull();
+    });
+
+    it("спрашивает подтверждение с именем среза и тем, что прохождения останутся", async () => {
+      serve(true);
+      render(<SliceList testId="t1" />);
+
+      await openRowMenu("Отдел продаж");
+      await userEvent.click(screen.getByRole("menuitem", { name: "Удалить срез…" }));
+
+      const dialog = await screen.findByRole("dialog");
+      expect(within(dialog).getByText("Удалить срез «Отдел продаж»?")).toBeTruthy();
+      expect(within(dialog).getByText(
+        "Срез исчезнет из списка и из сравнения. Прохождения и их результаты останутся.",
+      )).toBeTruthy();
+      expect(deletes()).toHaveLength(0);
+    });
+
+    it("«Отмена» ничего не удаляет", async () => {
+      serve(true);
+      render(<SliceList testId="t1" />);
+
+      await openRowMenu("Отдел продаж");
+      await userEvent.click(screen.getByRole("menuitem", { name: "Удалить срез…" }));
+      await userEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Отмена" }));
+
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+      expect(deletes()).toHaveLength(0);
+    });
+
+    it("«Удалить» удаляет срез, закрывает окно и перечитывает список", async () => {
+      serve(true);
+      render(<SliceList testId="t1" />);
+
+      await openRowMenu("Отдел продаж");
+      await userEvent.click(screen.getByRole("menuitem", { name: "Удалить срез…" }));
+      const dialog = await screen.findByRole("dialog");
+      const before = callsTo("/api/analytics/slices?").length;
+
+      await userEvent.click(within(dialog).getByRole("button", { name: "Удалить" }));
+
+      await waitFor(() => expect(callsTo("/api/analytics/slices?").length).toBe(before + 1));
+      expect(deletes().map(([url]) => String(url))).toEqual(["/api/analytics/slices/s1"]);
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    });
+
+    it("сбой удаления говорит в окне и окно не закрывает", async () => {
+      serve(false);
+      render(<SliceList testId="t1" />);
+
+      await openRowMenu("Отдел продаж");
+      await userEvent.click(screen.getByRole("menuitem", { name: "Удалить срез…" }));
+      const dialog = await screen.findByRole("dialog");
+
+      await userEvent.click(within(dialog).getByRole("button", { name: "Удалить" }));
+
+      expect(await within(dialog).findByText("Не удалось удалить срез. Попробуйте ещё раз.")).toBeTruthy();
+      expect(screen.getByRole("dialog")).toBeTruthy();
+    });
   });
 
   it("правка сохранённого среза не теряет оргусловия (FR-06b)", async () => {

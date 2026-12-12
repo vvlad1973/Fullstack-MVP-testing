@@ -22,13 +22,17 @@
  * перехода кнопками с именем среза в подписи вылезали за правый край таблицы, а действий у среза
  * больше двух. Порядок пунктов — как в эскизе: сначала куда перейти, потом что сделать со срезом.
  *
+ * Удаление сохранённого среза (FR-07v, эскиз approved/analytics-slice-delete.html) — последний
+ * пункт меню, отделённый чертой и окрашенный как опасный, и только после подтверждения: окно
+ * говорит, что прохождения и их результаты останутся, исчезнет лишь сам срез.
+ *
  * Э3.2 (эскиз approved/e3-test-and-question.html): один компонент — два вида. Без оси это
  * «Сохранённые срезы» теста: под названием — условия среза, колонок «Назначено» и «Начато» нет.
  * С осью — разбивка «Результаты по …» на «Обзоре» теста, в выборке с условиями уровня теста.
  */
 import { useEffect, useRef, useState } from "react";
 
-import { MoreHorizontal } from "lucide-react";
+import { MoreHorizontal, Trash2 } from "lucide-react";
 
 import {
   Button,
@@ -152,6 +156,8 @@ interface SliceRowMenuProps {
   onEdit?: (anchor: HTMLElement | null) => void;
   onSave?: () => void;
   onExport: () => void;
+  /** Удаление сохранённого среза; у среза по оси его нет — удалять там нечего. */
+  onDelete?: () => void;
 }
 
 /**
@@ -161,7 +167,7 @@ interface SliceRowMenuProps {
  * срез по оси» читателю ничего не даёт — у среза по оси просто другие действия.
  */
 function SliceRowMenu({
-  name, onOpenRegistry, onOpenTestAnalytics, onCompare, onEdit, onSave, onExport,
+  name, onOpenRegistry, onOpenTestAnalytics, onCompare, onEdit, onSave, onExport, onDelete,
 }: SliceRowMenuProps) {
   const anchor = useRef<HTMLSpanElement>(null);
   return (
@@ -187,6 +193,12 @@ function SliceRowMenu({
         <MenuDivider />
         {onSave && <MenuItem onClick={onSave}>Сохранить как срез</MenuItem>}
         <MenuItem onClick={onExport}>Выгрузить прохождения</MenuItem>
+        {onDelete && <MenuDivider />}
+        {onDelete && (
+          <MenuItem danger icon={<Trash2 size={16} aria-hidden="true" />} onClick={onDelete}>
+            Удалить срез…
+          </MenuItem>
+        )}
       </MenuTrigger>
     </span>
   );
@@ -265,6 +277,9 @@ export function SliceList({
    * гонял бы запрос по кругу.
    */
   const [exporting, setExporting] = useState<RegistryFilter | null>(null);
+  /** Сохранённый срез, удаление которого ждёт подтверждения. */
+  const [deleting, setDeleting] = useState<SliceRow | null>(null);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
 
   useEffect(() => {
     let alive = true;
@@ -414,6 +429,27 @@ export function SliceList({
     setReloads(value => value + 1);
   };
 
+  /**
+   * Удалить подтверждённый срез (FR-07v). Окно закрывается только после ответа сервера: при сбое
+   * оно остаётся открытым и говорит об этом, иначе читатель решил бы, что срез удалён.
+   */
+  const confirmDelete = async () => {
+    const target = deleting;
+    if (!target) return;
+    setDeleteError(null);
+    try {
+      const response = await fetch(`/api/analytics/slices/${encodeURIComponent(target.id)}`, {
+        method: "DELETE",
+        credentials: "include",
+      });
+      if (!response.ok) throw new Error(String(response.status));
+      setDeleting(null);
+      setReloads(value => value + 1);
+    } catch {
+      setDeleteError("Не удалось удалить срез. Попробуйте ещё раз.");
+    }
+  };
+
   if (failed) {
     return <Text tone="error">Не удалось загрузить срезы. Обновите страницу.</Text>;
   }
@@ -529,6 +565,7 @@ export function SliceList({
               ? () => { setSaveError(null); setSaveName(row.name); setSaving(row); }
               : undefined}
             onExport={() => setExporting(exportFilterOf(row))}
+            onDelete={saved ? () => { setDeleteError(null); setDeleting(row); } : undefined}
           />
         );
       },
@@ -643,6 +680,23 @@ export function SliceList({
           />
           {saveError && <Text tone="error">{saveError}</Text>}
         </Stack>
+      </ModalDialog>
+
+      {/* Удаление среза (FR-07v): только после подтверждения, прохождения остаются. */}
+      <ModalDialog
+        open={deleting !== null}
+        onClose={() => setDeleting(null)}
+        size="s"
+        title={`Удалить срез «${deleting?.name ?? ""}»?`}
+        description="Срез исчезнет из списка и из сравнения. Прохождения и их результаты останутся."
+        footer={
+          <>
+            <Button variant="ghost" size="m" onClick={() => setDeleting(null)}>Отмена</Button>
+            <Button variant="destructive" size="m" onClick={() => void confirmDelete()}>Удалить</Button>
+          </>
+        }
+      >
+        {deleteError && <Text tone="error">{deleteError}</Text>}
       </ModalDialog>
 
       {/* Выгрузка отдаёт ТО, ЧТО В СТРОКЕ (FR-04): условия среза плюс рамка расчёта. */}
