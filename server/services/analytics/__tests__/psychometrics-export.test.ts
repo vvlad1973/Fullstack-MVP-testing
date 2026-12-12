@@ -10,7 +10,7 @@ import {
   MATRIX_NOT_GRADED,
   itemsSheet,
   matrixIdentitiesOf,
-  matrixQuestionsSheet,
+  matrixQuestionHeaders,
   matrixSheet,
   sampleHeader,
   testSheet,
@@ -265,35 +265,19 @@ describe("matrixIdentitiesOf", () => {
   });
 });
 
-describe("matrixQuestionsSheet", () => {
-  const info = new Map([
-    ["q1", { prompt: "Первый", topicName: "Пароли", typeName: "Один ответ" }],
-    ["q2", { prompt: "Второй", topicName: "Почта", typeName: "Несколько ответов" }],
-  ]);
-
-  it("перечисляет ровно колонки матрицы в том же порядке", () => {
-    const withNeutral = [...RESPONSES, fact({ respondentId: "A", questionId: "q3", scoreRatio: null })];
-    const matrix = matrixSheet(CTX, withNeutral, PSYCHOMETRICS.sample);
-    const columns = matrix.find(row => row[0] === "Идентификатор LMS")!.slice(3);
-
-    const rows = matrixQuestionsSheet(CTX, withNeutral, PSYCHOMETRICS.sample, info);
-    const head = rows.findIndex(row => row[0] === "№");
-    const body = rows.slice(head + 1);
-
-    expect(rows[head]).toEqual(["№", "Идентификатор", "Тема", "Тип", "Текст вопроса", "Оценивается"]);
-    expect(body.map(row => row[1])).toEqual(columns);
-    expect(body[0]).toEqual([1, "q1", "Пароли", "Один ответ", "Первый", "да"]);
-    // q3 is unknown to the list and never graded: id only, and the NG mark explained.
-    expect(body[2]).toEqual([3, "q3", "", "", "", "нет (NG)"]);
+describe("matrix question headers", () => {
+  it("подписывает колонки текстами вопросов, а не идентификаторами", () => {
+    const texts = new Map([["q1", "Первый"], ["q2", "Второй"]]);
+    const rows = matrixSheet(CTX, RESPONSES, PSYCHOMETRICS.sample, IDS, texts);
+    expect(rows.find(row => row[0] === "Идентификатор LMS")).toEqual(
+      ["Идентификатор LMS", "ФИО", "external_id", "Первый", "Второй"],
+    );
+    expect(rows.some(row => String(row[0] ?? "").includes("подписаны текстами вопросов"))).toBe(true);
   });
 
-  it("несёт шапку выборки, как каждый лист", () => {
-    const rows = matrixQuestionsSheet(CTX, RESPONSES, PSYCHOMETRICS.sample, info);
-    expect(rows[0]).toEqual(["Тест: Сертификация"]);
-  });
-
-  it("матрица ссылается на лист «Вопросы»", () => {
-    const rows = matrixSheet(CTX, RESPONSES, PSYCHOMETRICS.sample);
-    expect(rows.some(row => String(row[0] ?? "").includes("на листе «Вопросы»"))).toBe(true);
+  it("одинаковые тексты различает номером, неизвестный текст оставляет идентификатором", () => {
+    const texts = new Map([["q1", "Пароль"], ["q2", "Пароль"], ["q4", "Пароль"]]);
+    expect(matrixQuestionHeaders(["q1", "q2", "q3", "q4"], texts))
+      .toEqual(["Пароль", "Пароль (2)", "q3", "Пароль (3)"]);
   });
 });

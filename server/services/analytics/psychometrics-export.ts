@@ -225,6 +225,7 @@ export function testSheet(ctx: ExportContext, psychometrics: TestPsychometrics):
  * @param responses answers of the selection
  * @param sample the sample summary printed in the header
  * @param identities identifiers by passage; a passage absent here gets empty identifier cells
+ * @param questionTexts plain text by question — the header of its column (see {@link matrixQuestionHeaders})
  * @returns rows of the sheet
  */
 export function matrixSheet(
@@ -232,13 +233,14 @@ export function matrixSheet(
   responses: readonly ResponseFact[],
   sample: TestPsychometrics["sample"],
   identities: ReadonlyMap<string, MatrixIdentity> = new Map(),
+  questionTexts: ReadonlyMap<string, string> = new Map(),
 ): Cell[][] {
   const rows: Cell[][] = sampleHeader(ctx, sample);
   rows.push([
     `Обозначения: ${MATRIX_NOT_DELIVERED} — вопрос не выдавался; `
     + `${MATRIX_NOT_GRADED} — ответ не оценивается (нет эталона); число — доля балла от 0 до 1`,
   ]);
-  rows.push(["Колонки вопросов — их идентификаторы; тексты и темы — на листе «Вопросы»"]);
+  rows.push(["Колонки вопросов подписаны текстами вопросов"]);
   rows.push([
     "Строка — прохождение. Участник: идентификатор в LMS (learner_id), ФИО так, как оно пришло "
     + "из выгрузки LMS или записано в учётной записи, external_id выгрузки",
@@ -260,7 +262,7 @@ export function matrixSheet(
     row.answers.set(response.questionId, response);
   }
 
-  rows.push([...MATRIX_IDENTITY_HEADERS, ...questionIds]);
+  rows.push([...MATRIX_IDENTITY_HEADERS, ...matrixQuestionHeaders(questionIds, questionTexts)]);
   const sortKey = (who: MatrixIdentity) => `${who.name}\u0000${who.lmsId}\u0000${who.externalId}`;
   const ordered = [...passages.values()].sort((a, b) =>
     sortKey(a.who).localeCompare(sortKey(b.who)) || a.at - b.at);
@@ -318,8 +320,6 @@ export function matrixIdentitiesOf(
 /**
  * Columns of the answer matrix: every question someone answered, in one stable order.
  *
- * Shared by the matrix and its question list, so a column and its row in the list never drift.
- *
  * @param responses answers of the selection
  * @returns question ids, sorted
  */
@@ -327,52 +327,26 @@ export function matrixQuestionIds(responses: readonly ResponseFact[]): string[] 
   return [...new Set(responses.map(r => r.questionId))].sort();
 }
 
-/** What the question list of the matrix prints about one question. */
-export interface MatrixQuestionInfo {
-  /** Plain text of the question, without markup. */
-  prompt: string;
-  topicName: string;
-  /** Type in words. */
-  typeName: string;
-}
-
 /**
- * Sheet «Вопросы» of the answer matrix: what each column of the matrix is.
+ * Headers of the question columns: the text of each question, as the reader of the file knows it.
  *
- * Without it the matrix is answers to questions known only by their UUID, and the companion
- * psychometric report is a separate file nobody sends along. Rows are EXACTLY the columns of the
- * matrix, in the same order; a question never answered is not here, as it is not there. The
- * correct answers are deliberately absent: the file leaves the system, and the answer key of a
- * test is its secret, while the cells already hold the score ratio.
+ * Two questions may read the same (a copy in another topic); a header must still name ONE column,
+ * so a repeated text gets its number among the repeats: «Текст (2)». A question whose text is
+ * unknown (deleted since) keeps its identifier — an empty header would leave the column nameless.
  *
- * @param ctx conditions of the export
- * @param responses answers of the selection — the same the matrix is built from
- * @param sample the sample summary printed in the header
- * @param infoById text, topic and type by question; a question absent here keeps its id only
- * @returns rows of the sheet
+ * @param questionIds columns of the matrix, in order
+ * @param questionTexts plain text by question
+ * @returns one header per column
  */
-export function matrixQuestionsSheet(
-  ctx: ExportContext,
-  responses: readonly ResponseFact[],
-  sample: TestPsychometrics["sample"],
-  infoById: ReadonlyMap<string, MatrixQuestionInfo>,
-): Cell[][] {
-  // A question is graded when at least one answer to it carries a score: exactly the cells that
-  // are numbers, not NG, in the matrix.
-  const graded = new Set(responses.filter(r => r.scoreRatio !== null).map(r => r.questionId));
-
-  const rows: Cell[][] = sampleHeader(ctx, sample);
-  rows.push(["№", "Идентификатор", "Тема", "Тип", "Текст вопроса", "Оценивается"]);
-  matrixQuestionIds(responses).forEach((questionId, index) => {
-    const info = infoById.get(questionId);
-    rows.push([
-      index + 1,
-      questionId,
-      info?.topicName ?? "",
-      info?.typeName ?? "",
-      info?.prompt ?? "",
-      graded.has(questionId) ? "да" : `нет (${MATRIX_NOT_GRADED})`,
-    ]);
+export function matrixQuestionHeaders(
+  questionIds: readonly string[],
+  questionTexts: ReadonlyMap<string, string>,
+): string[] {
+  const seen = new Map<string, number>();
+  return questionIds.map(questionId => {
+    const text = questionTexts.get(questionId)?.trim() || questionId;
+    const count = (seen.get(text) ?? 0) + 1;
+    seen.set(text, count);
+    return count === 1 ? text : `${text} (${count})`;
   });
-  return rows;
 }
