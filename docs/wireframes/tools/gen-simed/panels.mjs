@@ -146,7 +146,16 @@ export function startFinale(id, o = {}) {
 export function scenePanel(id, o = {}) {
   const sc = S[id];
   const end = endOf(id);
-  const traps = MAP_ROUTES.some((r) => (r.fails ?? []).some((f) => f.scene === id));
+  const trapRoutes = MAP_ROUTES.filter((r) => (r.fails ?? []).some((f) => f.scene === id));
+  // Facts set elsewhere are «name — value» rows with a link to where they are set (owner, 2026-12-12), not disabled
+  // switches: a switch promises a click that changes something.
+  const goto = (label, to) => `<a class="tb-simed-goto" href="#" onclick="showState(null,'${to}');return false">${label}${ic('arrow-right', 14)}</a>`;
+  const fact = (label, value) => row(`${txt(label, 'body-s tone-muted')}${grow}${value}`);
+  const entryFail = endsOf(id).find((x) => x.kind === 'fail' && x.source === 'scene');
+  const failRow = fact('Провал при входе', end === 'fail' ? goto(entryFail?.error ? `«${entryFail.error}»` : 'есть', 'end') : txt('нет', 'body-s'));
+  // A trap is named by itself, its route follows in muted text (owner, 2026-12-12): the route is not the trap.
+  const traps = trapRoutes.flatMap((r) => r.fails.filter((f) => f.scene === id).map((f) => col(`<div class="ou-text ou-text--body-s">${goto(`«${f.label}»`, 'scene-ms-fail').replace('class="tb-simed-goto"', 'class="tb-simed-goto" style="display:inline"').replace('<svg', ' <svg style="vertical-align:-2px"')}</div>${txt(`маршрут «${r.title.replace(/«/g, '„').replace(/»/g, '“')}»`, 'caption tone-muted')}`, 0)));
+  const trapRow = traps.length ? col(`${txt('Ловушки маршрутов', 'body-s tone-muted')}${traps.join('')}`, 1) : fact('Ловушки маршрутов', txt('нет', 'body-s'));
   // No «Конец прогона» on the scene (owner, 2026-10-18): a run ends by the reaction «Завершить прогон» or «Провал».
   return `${phead('Монитор WUXGA › Сцена', SCENE_TITLE[id])}
 ${ff('Название', inp(SCENE_TITLE[id], { label: 'Название' }))}
@@ -154,8 +163,8 @@ ${ff('Идентификатор', inp(id, { label: 'Идентификатор'
 ${ff('Размер сцены', txt('1920 × 1200', 'body-s'), { desc: 'Размер задаёт устройство «Монитор WUXGA»; здесь он только показан' })}
 ${ff('Положение в сценарии', col(`<!--wf-stage-row-->${row(`${txt('Этап', 'body-s tone-muted')}${grow}${txt(STAGES.find((st) => st.scenes.includes(id))?.title ?? 'вне этапов', 'body-s')}`)}<!--/wf-stage-row-->
 ${startFinale(id)}
-${sw('Провал при входе', end === 'fail', { dis: true })}
-${sw('Есть условия провала (ловушки)', traps, { dis: true })}`, 2), { desc: 'Провал при входе и ловушки только показаны: провал задают реакции входа, ловушки — маршруты' })}
+${failRow}
+${trapRow}`, 2))}
 ${ff('Реакции', reactionsLink(id, `scene:${id}`, o.over))}`;
 }
 
@@ -226,8 +235,8 @@ export function elementPanel(sceneId, elId, o = {}) {
 ${ff('Изображение', `<div class="ou-file"><div class="ou-file__thumb ou-file__thumb--img"><img class="tb-simed-thumb" src="${IMG(e.media)}" alt="" /></div><div class="ou-file__main"><div class="ou-file__name">${m.file.replace('media/', '').replace(/\.[^.]+$/, '')}</div><div class="ou-file__meta">${m.w} × ${m.h}</div></div></div>${row(`${btn('Заменить', { v: 'secondary', s: 's', icon: 'replace', go: 'replace-menu' })}${btn('Вырезать фрагмент', { v: 'ghost', s: 's', icon: 'crop', go: 'fragment-menu' })}`, 'ou-stack--wrap')}`)}
 ${o.after ?? ''}
 ${ff('Место и размер', xywh([e.x, e.y, e.w ?? m.w, e.h ?? m.h]))}
-${sw('Прокручивается внутри рамки', !!e.scroll)}
 ${sw('Скрыто', !!e.hidden, { desc: 'Скрытый элемент не виден участнику, пока его не покажет реакция' })}
+${sw('Тень', !!e.shadow, { desc: 'Окно или меню поверх скриншота отбрасывает тень. Какую — задаёт «Вид информационной системы › Тень элементов»' })}
 <h3 class="ou-text ou-text--heading-s">Что на него влияет</h3>
 ${affectsSection(sceneId, elId, !!e.hidden, o.over, { noSwitch: true })}`;
 }
@@ -925,7 +934,11 @@ ${btn('Добавить условие', { v: 'ghost', s: 's', icon: 'plus' })}`
  */
 export function reactionsLink(sceneId, source, over = {}, errMsg = '') {
   const evs = eventsOf(sceneId, over).filter((e) => e.source === source);
-  const items = evs.map((e) => row(`${ic('zap', 14)}${txt(e.title, 'body-s')}${grow}${ibtn('arrow-right', 'Открыть во вкладке «Реакции»', { s: 'xs', go: 'reactions' })}`)).join('');
+  // The arrow leads to the sample of the «Реакции» tab for this kind of source (owner, 2026-12-12): a zone to a click
+  // with a condition, a key binding to a key, a field to a commit, a scene to its entering.
+  const isKey = (S[sceneId]?.keys ?? []).some((k) => k.id === source);
+  const go = source.startsWith('scene:') ? 'end' : source.startsWith('field:') ? 'field-commit' : isKey ? 'reactions' : 'zone-cond';
+  const items = evs.map((e) => row(`${ic('zap', 14)}${txt(e.title, 'body-s')}${grow}${ibtn('arrow-right', 'Открыть во вкладке «Реакции»', { s: 'xs', go })}`)).join('');
   const msg = errMsg ? `<div class="ou-formfield__msg ou-formfield__msg--error">${errMsg}</div>` : '';
   return col(`${items || txt('Реакций нет', 'body-s')}${msg}${evs.length ? '' : btn('Добавить реакцию', { v: 'ghost', s: 's', icon: 'plus', go: 'reactions-add' })}`, 1);
 }

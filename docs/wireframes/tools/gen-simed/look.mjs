@@ -26,6 +26,8 @@ export const LOOK = {
   font: 'Golos Text', fallback: 'Arial', size: '24', color: '#111827', pad: '20',
   border: '#B8BDC6', bg: '#FFFFFF', borderFocus: '#7C3AED', bgFocus: '#FFFFFF', width: '2',
   caret: '#111827', selBg: '#EDE9FE', selFg: '#4C1D95', ring: '#7C3AED', ringW: '3', ringGap: '2',
+  // Shadow of elements with «Тень» (decision 109): one for the scenario, as windows of one system cast alike.
+  shadow: '#000000', shadowAlpha: '25', shadowX: '0', shadowY: '8', shadowBlur: '24',
 };
 
 /**
@@ -71,9 +73,12 @@ ${two(ff('Толщина рамки, px', inp(LOOK.width, { label: 'Толщин
   const selection = col(two(c('Заливка', LOOK.selBg), c('Текст', LOOK.selFg)), 4);
   const ring = col(`${c('Цвет', LOOK.ring)}
 ${two(ff('Толщина, px', inp(LOOK.ringW, { label: 'Толщина рамки фокуса' })), ff('Отступ от зоны, px', inp(LOOK.ringGap, { label: 'Отступ рамки фокуса от зоны' })))}`, 4);
+  const shadow = col(`${two(c('Цвет', LOOK.shadow), ff('Непрозрачность, %', inp(LOOK.shadowAlpha, { label: 'Непрозрачность тени' })))}
+${two(ff('Смещение по X, px', inp(LOOK.shadowX, { label: 'Смещение тени по X' })), ff('Смещение по Y, px', inp(LOOK.shadowY, { label: 'Смещение тени по Y' })))}
+${ff('Размытие, px', inp(LOOK.shadowBlur, { label: 'Размытие тени' }), { desc: 'Тень отбрасывают элементы с включённой «Тенью» — окна и меню поверх скриншота' })}`, 4);
   const back = look ? undefined : 'look';
   return `${phead('Сценарий', 'Вид информационной системы')}
-${acc(`${accItem('Текст поля', text, { open: look, go: back })}${accItem('Рамка и фон поля', frame, { open: look, go: back })}${accItem('Выделение строки и пункта меню', selection, { open: look, go: back })}${accItem('Рамка фокуса плеера', ring, { open: look, go: back })}${accItem('Шрифты', fontsBody({ rejected: o.rejected }), { open: !look, sub: '1 семейство · 2 начертания', go: look ? 'look-fonts' : undefined })}`)}`;
+${acc(`${accItem('Текст поля', text, { open: look, go: back })}${accItem('Рамка и фон поля', frame, { open: look, go: back })}${accItem('Выделение строки и пункта меню', selection, { open: look, go: back })}${accItem('Рамка фокуса плеера', ring, { open: look, go: back })}${accItem('Тень элементов', shadow, { open: look, go: back })}${accItem('Шрифты', fontsBody({ rejected: o.rejected }), { open: !look, sub: '1 семейство · 2 начертания', go: look ? 'look-fonts' : undefined })}`)}`;
 }
 
 /**

@@ -24,6 +24,20 @@ export const ACCEPTED = Object.freeze({
   'insert-place-scene': '2026-12-12', // 3.10
   'insert-place-stage': '2026-12-12', // 3.11
   'menu-scenario': '2026-12-12', // 3.12
+  'scene': '2026-12-12', // 4.1
+  'zone': '2026-12-12', // 4.2
+  'polygon': '2026-12-12', // 4.3
+  'element': '2026-12-12', // 4.4
+  'element-affects': '2026-12-12', // 4.5
+  'zone-element': '2026-12-12', // 4.6
+  'polygon-edit': '2026-12-12', // 4.7
+  'polygon-vertex-drag': '2026-12-12', // 4.8
+  'polygon-vertex-min': '2026-12-12', // 4.9
+  'polygon-vertex-menu': '2026-12-12', // 4.10
+  'element-delete': '2026-12-12', // 4.11
+  'canvas-menu-object': '2026-12-12', // 4.12
+  'canvas-menu-empty': '2026-12-12', // 4.13
+  'polygon-edge-menu': '2026-12-12', // 4.14
   'checks': '2026-12-12', // 13.1
   'checks-clean': '2026-12-12', // 13.2
   'save-dirty': '2026-12-12', // 13.3

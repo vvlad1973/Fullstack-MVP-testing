@@ -194,6 +194,8 @@ function focusOverlay() {
   return { nums, extra };
 }
 
+// The dialog of «Входящие · удалить?» casts the shadow of the IS look (decision 109, owner 2026-12-12).
+S['list-delete'].elements.find((e) => e.id === 'dialog').shadow = true;
 const STATES = [];
 /**
  * Label-value pairs.
@@ -488,12 +490,31 @@ add('canvas-menu-empty', 'Р1', 'холст: меню пустого места'
   center: sceneCenter('list', {}, { status: 'Сцена «Входящие» · правый клик по пустому месту · Esc — закрыть меню' }),
   right: scenePanel('list'), overlay: CM_EMPTY,
 }));
+// Right click on a side of the selected polygon (decision 80, extended 2026-12-12): «Добавить вершину» puts a vertex at
+// the clicked point of the side, then the usual object menu of the zone (decision 104).
+const EDGE_AT = [POLY_DONE[0][0] + (POLY_DONE[1][0] - POLY_DONE[0][0]) / 3, POLY_DONE[0][1] + (POLY_DONE[1][1] - POLY_DONE[0][1]) / 3].map(Math.round);
+const EDGE_MENU = cmAt([724, 245], `Контур: ${POLY_NAME}`, [
+  cmItem('plus', 'Добавить вершину'), cmDiv,
+  cmItem('scissors', 'Вырезать', { meta: 'Ctrl+X' }), cmItem('copy', 'Копировать', { meta: 'Ctrl+C' }),
+  cmItem('clipboard-paste', 'Вставить', { meta: 'Ctrl+V' }), cmItem('copy-plus', 'Дублировать', { meta: 'Ctrl+D' }), cmDiv,
+  `<button type="button" class="ou-menu__item" role="menuitemcheckbox" aria-checked="false"><span class="ou-menu__check">${ic('check', 14)}</span><span class="ou-menu__item-text"><span class="ou-menu__item-title">Скрыто</span></span><span class="ou-menu__item-meta"></span></button>`,
+  cmItem('link', 'Привязать к элементу', { sub: true }), cmDiv,
+  cmItem('zap', 'Реакции…', { go: 'zone-cond' }), cmDiv,
+  cmItem('trash-2', 'Удалить', { meta: 'Delete', danger: true }),
+].join(''));
+add('polygon-edge-menu', 'Р1', 'многоугольник: меню контура', state({
+  id: 'polygon-edge-menu', left: polyTree(),
+  center: sceneCenter('list', { faded: new Set(S.list.zones.map((z) => z.id)), extra: `${polyEdit(POLY_DONE)}<span class="tb-simed-handle tb-simed-handle--mid is-active" style="${pct(EDGE_AT)}"></span>` },
+    { drawn: 1, status: `Сторона 1–2 · правый клик — меню контура · Esc — закрыть меню` }),
+  right: polyPanel(POLY_DONE), overlay: EDGE_MENU,
+}));
 add('element-affects', 'Р1', 'элемент: что на него влияет', state({
   id: 'element-affects', left: left(tree({ sel: { scene: 'form', kind: 'el', id: 'save-error' } })),
   center: sceneCenter('form', { selEl: 'save-error', showHidden: true, fields: true }, { fields: true }),
   right: elementPanel('form', 'save-error', { over: SAVE_OVER }),
 }));
-add('element', 'Р1', 'элемент: прокрутка — шаг 10', state({
+// Scrolling is drawn as a whole by the wireframes of step 10, not as a lone switch here (owner, 2026-12-12).
+add('element', 'Р1', 'элемент', state({
   id: 'element', left: left(tree({ sel: { scene: 'list-menu', kind: 'el', id: 'menu' } })),
   center: sceneCenter('list-menu', { selEl: 'menu', faded: new Set(S['list-menu'].zones.map((z) => z.id)) }),
   right: elementPanel('list-menu', 'menu'),
@@ -1708,7 +1729,7 @@ const notes = `<div id="wf-docs" class="wf-state"><div class="wf-docs">
 const SECTIONS = [
   ['Начало', ['empty', 'empty-loaded']],
   ['Окно и дерево', ['panels-hidden', 'pane-collapsed', 'tree-add', 'tree-menu', 'tree-drag', 'menu-file', 'menu-edit', 'menu-view', 'menu-insert', 'insert-place-scene', 'insert-place-stage', 'menu-scenario']],
-  ['Холст', ['scene', 'zone', 'polygon', 'element', 'element-affects', 'zone-element', 'polygon-edit', 'polygon-vertex-drag', 'polygon-vertex-min', 'polygon-vertex-menu', 'element-delete', 'canvas-menu-object', 'canvas-menu-empty']],
+  ['Холст', ['scene', 'zone', 'polygon', 'element', 'element-affects', 'zone-element', 'polygon-edit', 'polygon-vertex-drag', 'polygon-vertex-min', 'polygon-vertex-menu', 'element-delete', 'canvas-menu-object', 'canvas-menu-empty', 'polygon-edge-menu']],
   ['Поля', ['field-def', 'field-def-choice', 'field-option-delete', 'field-def-check', 'field', 'field-choice', 'field-check', 'field-list', 'field-pick']],
   ['Реакции', ['reactions-add', 'zone-cond', 'reactions-kinds', 'reactions-add-case', 'reactions-edit-fx', 'reactions', 'field-commit', 'reactions-choice', 'reactions-hover', 'end-finish', 'end', 'end-cond', 'reactions-op', 'reactions-op-new']],
   ['Клавиатура', ['key', 'focus-order', 'menu-bar', 'group', 'menu-pick', 'cost', 'menu-desc', 'menu-context']],
@@ -1920,6 +1941,9 @@ const html = `<!doctype html>
     .tb-simed-problems .ou-grid__table tbody td { padding: var(--ou-space-1) var(--ou-space-3); }
     .tb-simed-goto { display: inline-flex; align-items: center; gap: var(--ou-space-1); color: var(--ou-accent-default); text-decoration: none; }
     .tb-simed-goto:hover { text-decoration: underline; }
+    .tb-simed-phead__ico { display: inline-flex; flex: none; color: var(--ou-fg-muted); }
+    /* LOOK.shadow at the canvas scale (about 0.28), a bit stronger so the wireframe shows it at review zoom. */
+    .tb-simed-el--shadow { box-shadow: 0 3px 10px rgb(0 0 0 / 35%); }
     .wf-runplayer { border: var(--wf-border-w) solid var(--ou-border-soft); border-radius: var(--ou-radius-m); overflow: hidden; background: var(--ou-bg-elevated); }
     .wf-runplayer__bar { display: flex; align-items: center; gap: var(--ou-space-4); padding: var(--ou-space-4) var(--ou-space-6); border-bottom: var(--wf-border-w) solid var(--ou-border-soft); }
     .wf-runplayer__bar > * { flex: none; }

@@ -538,7 +538,8 @@ export function canvas(sceneId, o = {}) {
     const own = placed.filter((p) => hostOf(p) === i).map(fieldFrame).join('');
     if (e.hidden && !showHidden && e.id !== o.selEl) return own;
     const m = MEDIA[e.media];
-    const cls = `tb-simed-el${e.id === o.selEl ? ' is-selected' : ''}${e.hidden ? ' is-hidden-el' : ''}`;
+    // «Тень» of an element (decision 109): the look of the shadow is one for the scenario, the element only turns it on.
+    const cls = `tb-simed-el${e.id === o.selEl ? ' is-selected' : ''}${e.hidden ? ' is-hidden-el' : ''}${e.shadow ? ' tb-simed-el--shadow' : ''}`;
     const inner = `<img class="${cls}" src="${IMG(e.media)}" alt="" style="${box(e.x, e.y, e.w ?? m.w, e.h ?? m.h)}" />`;
     return `${e.id === o.selEl ? `${inner}<span style="${box(e.x, e.y, e.w ?? m.w, e.h ?? m.h)}">${HANDLES}</span>` : inner}${i === 0 ? patch : ''}${own}`;
   }).join('');

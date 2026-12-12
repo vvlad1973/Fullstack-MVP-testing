@@ -359,14 +359,27 @@ export function dock(o = {}) {
 }
 
 /**
- * Right-panel heading: parent path and object title.
+ * Icon of the object kind by the last step of the panel path, the same icon the tree gives the object. The title of an
+ * object named after a button of the system («+ Создать») then reads as a name, not as a command (owner, 2026-12-12).
+ * Kinds the tree draws without an icon (the scenario root, a milestone) get none.
+ */
+const KIND_ICON = {
+  Зона: 'mouse-pointer-click', Элемент: 'image', Сцена: 'app-window', 'Поле на сцене': 'text-cursor-input', Поля: 'text-cursor-input',
+  'Сочетание клавиш': 'keyboard', 'Место меню': 'square-menu', Меню: 'square-menu', Операции: 'list-checks', Маршруты: 'route',
+  Этапы: 'layers', Цель: 'target', Устройства: 'monitor-smartphone', Провал: 'circle-x', Финал: 'circle-stop',
+};
+
+/**
+ * Right-panel heading: parent path and object title, with the icon of the object kind before the title.
  * @param {string} parent
  * @param {string} title
  * @param {string} [actions] extra actions markup
  * @returns {string}
  */
 export function phead(parent, title, actions = '') {
-  return `<div class="ou-stack ou-stack--gap-1">${txt(parent, 'caption tone-muted')}${row(`<h2 class="ou-text ou-text--heading-s">${title}</h2>${grow}${actions}${ibtn('ellipsis', 'Действия')}`)}</div>`;
+  const kind = KIND_ICON[parent.split(' › ').pop()];
+  const icon = kind ? `<span class="tb-simed-phead__ico" role="img" aria-hidden="true">${ic(kind, 20)}</span>` : '';
+  return `<div class="ou-stack ou-stack--gap-1">${txt(parent, 'caption tone-muted')}${row(`${icon}<h2 class="ou-text ou-text--heading-s">${title}</h2>${grow}${actions}${ibtn('ellipsis', 'Действия')}`)}</div>`;
 }
 
 /**
