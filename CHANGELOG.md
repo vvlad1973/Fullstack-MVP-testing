@@ -1,5 +1,19 @@
 # Changelog
 
+## [2.67.0](https://github.com/vvlad1973/Fullstack-MVP-testing/compare/v2.66.0...v2.67.0)
+
+### Features
+
+- **feat**(formulas): рендер формул на MathJax 4 (2026-12-12) [`fad88136273b7fefa485d90d2e9b2b7ff3ffa8c6`](https://github.com/vvlad1973/Fullstack-MVP-testing/commit/fad88136273b7fefa485d90d2e9b2b7ff3ffa8c6)
+  mathjax-full 3 заменён на @mathjax/src 4 и шрифтовое расширение стрелок mhchem. Набор расширений TeX тот же, перенос строчной формулы выключен, рендер остался синхронным. Повторное сохранение вопроса и импорт книги сохраняют уже сохранённые SVG для неизменной записи, чтобы хеш содержимого не сдвигался (PRD-57 FR-07).
+
+- **feat**(analytics): матрица ответов подписана всеми идентификаторами участника (2026-12-12) [`f9f48b26650bfee8eb0db5acf47ec813d51346f6`](https://github.com/vvlad1973/Fullstack-MVP-testing/commit/f9f48b26650bfee8eb0db5acf47ec813d51346f6)
+  Строку матрицы открывают три колонки: «Идентификатор LMS», «ФИО» (как в реестре: имя из карточки или ФИО из выгрузки LMS, если импорт его сохранил) и «external_id». Неизвестное — пустая ячейка, внутренний идентификатор системы не выводится. ФИО отдаётся, если оно уже есть в системе (PRD-66 FR-54d заменяет FR-54c).
+
+### Documentation
+
+- **docs**(analytics): идентификаторы участника в матрице — сравнение с конкурентом (2026-12-12) [`f17de3e7d189f50cbb31f6725012d868bbf71461`](https://github.com/vvlad1973/Fullstack-MVP-testing/commit/f17de3e7d189f50cbb31f6725012d868bbf71461)
+
 ## [2.66.0](https://github.com/vvlad1973/Fullstack-MVP-testing/compare/v2.65.0...v2.66.0)
 
 ### Features
