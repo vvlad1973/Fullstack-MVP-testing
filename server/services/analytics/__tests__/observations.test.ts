@@ -56,24 +56,35 @@ function lmsAttempt(over: Record<string, unknown> = {}) {
   };
 }
 
-describe("toObservation — exportKey, the key the customer holds", () => {
-  const keyed = new Map([[USER_ID, { name: "Морозова Анна", externalKey: "TAB-042" }]]);
+describe("toObservation — identity, how the customer recognises the participant", () => {
+  const keyed = new Map([[USER_ID, { name: "Морозова Анна", externalKey: "TAB-042", lmsLearnerId: "L-77" }]]);
 
-  it("an imported passage is keyed by the external_id of its export, even over the account's key", () => {
+  it("an import without anonymisation: the name column of the file, which holds the LMS id here", () => {
+    // As on the stand: the customer put 185543 where the full name was, and imported without
+    // anonymisation; the account is an external one named after the file.
+    const row = lmsAttempt({ origin: "import", userId: null, lmsUserName: "185543", participantKey: "9d88a899" });
+    expect(toObservation.lms(row, { users, packages, gradedTest: true }).identity)
+      .toEqual({ lmsId: null, name: "185543", externalId: "9d88a899" });
+  });
+
+  it("telemetry: cmi.learner_id comes before the account's learner id", () => {
+    expect(toObservation.lms(lmsAttempt({ lmsUserId: "cmi-5" }), { users: keyed, packages, gradedTest: true }).identity)
+      .toEqual({ lmsId: "cmi-5", name: "Морозова Анна", externalId: "TAB-042" });
+  });
+
+  it("a web attempt takes everything from the account", () => {
+    expect(toObservation.web(webAttempt(), { users: keyed, gradedTest: true }).identity)
+      .toEqual({ lmsId: "L-77", name: "Морозова Анна", externalId: "TAB-042" });
+  });
+
+  it("the external_id of the export wins over the account's key", () => {
     const row = lmsAttempt({ origin: "import", participantKey: "ext-0b1f" });
-    expect(toObservation.lms(row, { users: keyed, packages, gradedTest: true }).exportKey).toBe("ext-0b1f");
+    expect(toObservation.lms(row, { users: keyed, packages, gradedTest: true }).identity?.externalId).toBe("ext-0b1f");
   });
 
-  it("a web attempt and telemetry take the account's external key", () => {
-    expect(toObservation.web(webAttempt(), { users: keyed, gradedTest: true }).exportKey).toBe("TAB-042");
-    expect(toObservation.lms(lmsAttempt(), { users: keyed, packages, gradedTest: true }).exportKey)
-      .toBe("TAB-042");
-  });
-
-  it("no key anywhere gives null, not the internal id", () => {
-    expect(toObservation.web(webAttempt(), { users, gradedTest: true }).exportKey).toBeNull();
-    expect(toObservation.lms(lmsAttempt({ userId: null }), { users, packages, gradedTest: true }).exportKey)
-      .toBeNull();
+  it("nothing known gives empty identifiers, never the internal id", () => {
+    const identity = toObservation.lms(lmsAttempt({ userId: null }), { users, packages, gradedTest: true }).identity;
+    expect(identity).toEqual({ lmsId: null, name: null, externalId: null });
   });
 });
 

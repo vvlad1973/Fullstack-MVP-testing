@@ -209,48 +209,49 @@ export function testSheet(ctx: ExportContext, psychometrics: TestPsychometrics):
  * второе — ноль. Свести их к пустой ячейке значило бы воспроизвести ровно тот дефект разбора,
  * который трек и чинил: задание, которого человек не видел, считалось бы проваленным.
  *
- * A row is a PASSAGE: with every attempt in the selection a person has several rows under the same
- * key, oldest first. Keyed by the person, a later attempt would overwrite the earlier answers.
+ * A row is a PASSAGE: with every attempt in the selection a person has several rows with the same
+ * identifiers, oldest first. Keyed by the person, a later attempt would overwrite the earlier answers.
  *
- * Строка подписана псевдонимным ключом респондента, а не ФИО, независимо от настройки
- * обезличивания импорта (FR-54c): выгрузка уходит из системы, и имя в ней — это персональные
- * данные, уехавшие вместе с файлом.
+ * A row is signed with EVERY identifier the system knows of the participant, side by side: the
+ * learner id in the LMS, the name as the registry shows it (for an LMS export imported without
+ * anonymisation this is the name column of the file, where customers put the LMS identifier) and
+ * the `external_id`. The file is joined with the customer's own data by whichever of them the
+ * customer holds. The internal account id is NOT printed: outside the system it identifies nothing.
  *
- * The key is the one the customer holds (see {@link matrixLabelsOf}): the `external_id` of the LMS
- * export, then the account's external key. The internal identifier is printed only where a passage
- * has neither — a file is joined with the customer's own data by this column.
+ * Decision of the owner 2026-12-12: the name column replaces FR-54c's «pseudonym only». An
+ * anonymised import stores no name, so the column carries only what the import was told to keep.
  *
  * @param ctx conditions of the export
  * @param responses answers of the selection
  * @param sample the sample summary printed in the header
- * @param labels row signature by passage; a passage absent here is signed with its respondent id
+ * @param identities identifiers by passage; a passage absent here gets empty identifier cells
  * @returns rows of the sheet
  */
 export function matrixSheet(
   ctx: ExportContext,
   responses: readonly ResponseFact[],
   sample: TestPsychometrics["sample"],
-  labels: ReadonlyMap<string, string> = new Map(),
+  identities: ReadonlyMap<string, MatrixIdentity> = new Map(),
 ): Cell[][] {
   const rows: Cell[][] = sampleHeader(ctx, sample);
   rows.push([
     `Обозначения: ${MATRIX_NOT_DELIVERED} — вопрос не выдавался; `
     + `${MATRIX_NOT_GRADED} — ответ не оценивается (нет эталона); число — доля балла от 0 до 1`,
   ]);
-  rows.push(["Колонки — идентификаторы вопросов; их тексты и темы — на листе «Вопросы»"]);
+  rows.push(["Колонки вопросов — их идентификаторы; тексты и темы — на листе «Вопросы»"]);
   rows.push([
-    "Идентификатор — external_id из выгрузки LMS, иначе внешний ключ пользователя; "
-    + "внутренний идентификатор системы — только там, где нет ни того, ни другого",
+    "Строка — прохождение. Участник: идентификатор в LMS (learner_id), ФИО так, как оно пришло "
+    + "из выгрузки LMS или записано в учётной записи, external_id выгрузки",
   ]);
   rows.push([]);
 
   const questionIds = matrixQuestionIds(responses);
-  const passages = new Map<string, { label: string; at: number; answers: Map<string, ResponseFact> }>();
+  const passages = new Map<string, { who: MatrixIdentity; at: number; answers: Map<string, ResponseFact> }>();
   for (const response of responses) {
     let row = passages.get(response.observationId);
     if (!row) {
       row = {
-        label: labels.get(response.observationId) ?? response.respondentId ?? "Не опознан",
+        who: identities.get(response.observationId) ?? NO_IDENTITY,
         at: response.occurredAt.getTime(),
         answers: new Map<string, ResponseFact>(),
       };
@@ -259,11 +260,15 @@ export function matrixSheet(
     row.answers.set(response.questionId, response);
   }
 
-  rows.push(["Идентификатор", ...questionIds]);
-  const ordered = [...passages.values()].sort((a, b) => a.label.localeCompare(b.label) || a.at - b.at);
-  for (const { label, answers } of ordered) {
+  rows.push([...MATRIX_IDENTITY_HEADERS, ...questionIds]);
+  const sortKey = (who: MatrixIdentity) => `${who.name}\u0000${who.lmsId}\u0000${who.externalId}`;
+  const ordered = [...passages.values()].sort((a, b) =>
+    sortKey(a.who).localeCompare(sortKey(b.who)) || a.at - b.at);
+  for (const { who, answers } of ordered) {
     rows.push([
-      label,
+      who.lmsId,
+      who.name,
+      who.externalId,
       ...questionIds.map(questionId => {
         const fact = answers.get(questionId);
         if (!fact) return MATRIX_NOT_DELIVERED;
@@ -275,21 +280,37 @@ export function matrixSheet(
   return rows;
 }
 
+/** Headers of the identifier columns that open every row of the matrix. */
+export const MATRIX_IDENTITY_HEADERS = ["Идентификатор LMS", "ФИО", "external_id"] as const;
+
+/** Identifier cells of one matrix row; an unknown identifier is an empty cell. */
+export interface MatrixIdentity {
+  lmsId: string;
+  name: string;
+  externalId: string;
+}
+
+const NO_IDENTITY: MatrixIdentity = { lmsId: "", name: "", externalId: "" };
+
 /**
- * Row signature of each passage of the answer matrix: the key the customer holds.
- *
- * A passage without such a key is left out, and {@link matrixSheet} signs it with its respondent
- * id — the internal identifier, or the LMS learner id of unlinked telemetry.
+ * Identifier cells of each passage of the answer matrix.
  *
  * @param observations passages of the selection
- * @returns signature by passage id
+ * @returns identifiers by passage id
  */
-export function matrixLabelsOf(
-  observations: ReadonlyArray<{ id: string; exportKey?: string | null }>,
-): Map<string, string> {
-  const out = new Map<string, string>();
-  for (const observation of observations) {
-    if (observation.exportKey) out.set(observation.id, observation.exportKey);
+export function matrixIdentitiesOf(
+  observations: ReadonlyArray<{
+    id: string;
+    identity?: { lmsId: string | null; name: string | null; externalId: string | null };
+  }>,
+): Map<string, MatrixIdentity> {
+  const out = new Map<string, MatrixIdentity>();
+  for (const { id, identity } of observations) {
+    out.set(id, {
+      lmsId: identity?.lmsId ?? "",
+      name: identity?.name ?? "",
+      externalId: identity?.externalId ?? "",
+    });
   }
   return out;
 }

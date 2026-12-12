@@ -50,13 +50,10 @@ export interface Observation {
    */
   participantId: string | null;
   /**
-   * The participant's key as the customer knows it — what a file leaving the system is signed with.
-   *
-   * An imported passage carries the `external_id` of its export (`participant_key`); otherwise the
-   * hand-set `users.external_key` of the linked account. `null` — the passage has neither, and the
-   * file falls back to `participantId`. Absent when the profiles were not read.
+   * The participant's identifiers as the customer knows them — the columns a file leaving the
+   * system is signed with (the answer matrix). Absent when the profiles were not read.
    */
-  exportKey?: string | null;
+  identity?: ParticipantIdentity;
   /** Группа, проставленная импортом. Членство пользователя в группах разрешается отдельно. */
   groupId: string | null;
   startedAt: Date;
@@ -109,6 +106,8 @@ export interface ObservationUser {
   name: string | null;
   /** `users.external_key`: the key an LMS import matches this person against (PRD-54). */
   externalKey?: string | null;
+  /** `users.lms_learner_id`: the learner id of this person in the LMS (PRD-54 BR-54-31). */
+  lmsLearnerId?: string | null;
   organization?: string | null;
   unit?: string | null;
   position?: string | null;
@@ -265,6 +264,45 @@ export function lmsDurationOf(row: {
   return row.origin === "import" && duration === 0 ? null : duration;
 }
 
+/**
+ * How the customer can recognise a participant: every identifier the system knows, side by side.
+ *
+ * None of them is the internal account id — outside the system that id means nothing.
+ */
+export interface ParticipantIdentity {
+  /** Learner id in the LMS: `cmi.learner_id` of telemetry, else `users.lms_learner_id`. */
+  lmsId: string | null;
+  /**
+   * The name as the registry shows it. For an LMS export imported without anonymisation it is the
+   * name column of the file — which is where customers put the LMS identifier (`185543`).
+   */
+  name: string | null;
+  /** `external_id` of the export (`participant_key`), else `users.external_key`. */
+  externalId: string | null;
+}
+
+/** The registry label of a participant nobody could identify: not a name, so not printed. */
+const UNKNOWN_PARTICIPANT = "Неизвестный участник";
+
+/**
+ * Identifiers of a passage.
+ *
+ * @param own what the passage itself carries
+ * @param profile the linked account, if read
+ * @param participant the registry label
+ */
+function identityOf(
+  own: { lmsId?: string | null; externalId?: string | null },
+  profile: ObservationUser | undefined,
+  participant: string,
+): ParticipantIdentity {
+  return {
+    lmsId: own.lmsId?.trim() || profile?.lmsLearnerId?.trim() || null,
+    name: participant === UNKNOWN_PARTICIPANT ? null : participant,
+    externalId: own.externalId || profile?.externalKey || null,
+  };
+}
+
 export const toObservation = {
   /** Веб-попытка (`attempts`). */
   web(row: WebAttemptRow, ctx: ObservationContext): Observation {
@@ -290,18 +328,20 @@ export const toObservation = {
     const pronounced = finished && (adaptive || hasPronouncedVerdict(ctx.gradedTest, gradedPoints));
     const passed = pronounced ? result?.overallPassed ?? null : null;
 
+    const participant = attemptParticipant(
+      { userId: row.userId, participantKey: null, lmsUserName: null },
+      ctx.users,
+    );
+
     return {
       id: row.id,
       source: "web",
       testId: row.testId,
       userId: row.userId,
-      participant: attemptParticipant(
-        { userId: row.userId, participantKey: null, lmsUserName: null },
-        ctx.users,
-      ),
+      participant,
       participantKey: null,
       participantId: row.userId,
-      exportKey: ctx.users.get(row.userId)?.externalKey ?? null,
+      identity: identityOf({}, ctx.users.get(row.userId), participant),
       groupId: null,
       startedAt: row.startedAt,
       finishedAt: row.finishedAt,
@@ -331,19 +371,21 @@ export const toObservation = {
     const scored = finished && (adaptive || !nothingToGrade(possiblePoints));
     const pronounced = finished && (adaptive || hasPronouncedVerdict(ctx.gradedTest, possiblePoints));
     const passed = pronounced ? row.resultPassed ?? null : null;
+    const participant = attemptParticipant(row, ctx.users);
 
     return {
       id: row.id,
       source: row.origin,
       testId: attemptTestId(row, ctx.packages),
       userId: row.userId,
-      participant: attemptParticipant(row, ctx.users),
+      participant,
       participantKey: row.participantKey,
       participantId: row.userId ?? row.participantKey ?? row.lmsUserId ?? null,
-      // The key of the export file wins over the account's own: it is exactly what the customer
-      // holds, even when the account was linked by `lms_learner_id` and carries another key.
-      exportKey: row.participantKey
-        ?? (row.userId ? ctx.users.get(row.userId)?.externalKey ?? null : null),
+      identity: identityOf(
+        { lmsId: row.lmsUserId, externalId: row.participantKey },
+        row.userId ? ctx.users.get(row.userId) : undefined,
+        participant,
+      ),
       groupId: row.groupId,
       startedAt: row.startedAt,
       finishedAt: row.finishedAt,
@@ -615,7 +657,8 @@ async function normalise(
   // Профиль несёт и оргполя: у веба они единственный источник, у LMS — запасной (OQ-04).
   const users = new Map<string, ObservationUser>(
     userRows.filter((u): u is NonNullable<typeof u> => !!u).map(u => [u.id, {
-      name: u.name, externalKey: u.externalKey, organization: u.organization, unit: u.unit, position: u.position,
+      name: u.name, externalKey: u.externalKey, lmsLearnerId: u.lmsLearnerId,
+      organization: u.organization, unit: u.unit, position: u.position,
     }]),
   );
 

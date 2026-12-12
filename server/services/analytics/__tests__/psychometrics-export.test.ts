@@ -9,7 +9,7 @@ import {
   MATRIX_NOT_DELIVERED,
   MATRIX_NOT_GRADED,
   itemsSheet,
-  matrixLabelsOf,
+  matrixIdentitiesOf,
   matrixQuestionsSheet,
   matrixSheet,
   sampleHeader,
@@ -176,43 +176,62 @@ describe("testSheet", () => {
   });
 });
 
-describe("matrixSheet", () => {
-  it("строит таблицу «респондент × задание» с долями балла", () => {
-    const rows = matrixSheet(CTX, RESPONSES, PSYCHOMETRICS.sample);
-    const header = rows.find(row => row[0] === "Идентификатор")!;
-    const a = rows.find(row => row[0] === "A")!;
+/** Who passed: A is an import with the LMS id in its name column, B a web user, C and D unknown. */
+const IDS = matrixIdentitiesOf([
+  { id: "obs-A", identity: { lmsId: null, name: "185543", externalId: "9d88a899" } },
+  { id: "obs-B", identity: { lmsId: "L-77", name: "Морозова Анна", externalId: "TAB-042" } },
+  { id: "obs-C", identity: { lmsId: null, name: null, externalId: null } },
+  { id: "obs-D" },
+]);
 
-    expect(header).toEqual(["Идентификатор", "q1", "q2"]);
-    expect(a).toEqual(["A", 1, 1]);
+/** Body rows of the matrix, after its header row. */
+function bodyOf(rows: ReturnType<typeof matrixSheet>) {
+  return rows.slice(rows.findIndex(row => row[0] === "Идентификатор LMS") + 1);
+}
+
+describe("matrixSheet", () => {
+  it("строит таблицу «прохождение × задание» с долями балла", () => {
+    const rows = matrixSheet(CTX, RESPONSES, PSYCHOMETRICS.sample, IDS);
+    const header = rows.find(row => row[0] === "Идентификатор LMS")!;
+    const a = rows.find(row => row[1] === "185543")!;
+
+    expect(header).toEqual(["Идентификатор LMS", "ФИО", "external_id", "q1", "q2"]);
+    expect(a).toEqual(["", "185543", "9d88a899", 1, 1]);
+  });
+
+  it("подписывает строку всеми идентификаторами, какие есть, и не печатает внутренний", () => {
+    const rows = bodyOf(matrixSheet(CTX, RESPONSES, PSYCHOMETRICS.sample, IDS));
+
+    expect(rows.find(row => row[0] === "L-77")!.slice(0, 3)).toEqual(["L-77", "Морозова Анна", "TAB-042"]);
+    // C and D are known by nothing: empty cells, not their respondent ids.
+    expect(rows.filter(row => row.slice(0, 3).every(cell => cell === ""))).toHaveLength(2);
+    expect(rows.flat()).not.toContain("C");
+    expect(rows.flat()).not.toContain("D");
   });
 
   it("«не выдавалось» и «выдано, ответа нет» кодируются РАЗНЫМИ значениями (FR-54a)", () => {
     // Свести их к пустой ячейке значило бы воспроизвести тот самый дефект разбора: задание,
     // которого человек не видел, считалось бы проваленным.
-    const rows = matrixSheet(CTX, RESPONSES, PSYCHOMETRICS.sample);
-    const c = rows.find(row => row[0] === "C")!;
+    const ids = matrixIdentitiesOf([
+      { id: "obs-C", identity: { lmsId: null, name: "C", externalId: null } },
+      { id: "obs-D", identity: { lmsId: null, name: "D", externalId: null } },
+    ]);
+    const rows = matrixSheet(CTX, RESPONSES, PSYCHOMETRICS.sample, ids);
+    const c = rows.find(row => row[1] === "C")!;
 
-    expect(c[1]).toBe(0.5);
-    expect(c[2]).toBe(MATRIX_NOT_DELIVERED);
+    expect(c[3]).toBe(0.5);
+    expect(c[4]).toBe(MATRIX_NOT_DELIVERED);
     // У D задание выдано и провалено — это ноль, а не «не выдавалось».
-    const d = rows.find(row => row[0] === "D")!;
-    expect(d[2]).toBe(0);
+    expect(rows.find(row => row[1] === "D")![4]).toBe(0);
   });
 
   it("измерительный ответ помечается своим кодом", () => {
     const withNeutral = [...RESPONSES, fact({ respondentId: "A", questionId: "q3", scoreRatio: null })];
-    const rows = matrixSheet(CTX, withNeutral, PSYCHOMETRICS.sample);
-    const header = rows.find(row => row[0] === "Идентификатор")!;
-    const a = rows.find(row => row[0] === "A")!;
+    const rows = matrixSheet(CTX, withNeutral, PSYCHOMETRICS.sample, IDS);
+    const header = rows.find(row => row[0] === "Идентификатор LMS")!;
+    const a = rows.find(row => row[1] === "185543")!;
 
     expect(a[header.indexOf("q3")]).toBe(MATRIX_NOT_GRADED);
-  });
-
-  it("строка подписана ключом респондента, а не именем (FR-54c)", () => {
-    const rows = matrixSheet(CTX, RESPONSES, PSYCHOMETRICS.sample);
-    const names = rows.map(row => String(row[0] ?? ""));
-    expect(names).toContain("A");
-    expect(names.some(n => n.includes("Иванов"))).toBe(false);
   });
 
   it("gives every passage a row of its own: a repeated attempt does not overwrite the first", () => {
@@ -222,39 +241,27 @@ describe("matrixSheet", () => {
         respondentId: "A", observationId: "a-second", questionId: "q1", scoreRatio: 0,
         occurredAt: new Date("2026-09-25T10:00:00Z"),
       }),
-      fact({ respondentId: null as never, observationId: "anon", questionId: "q1", scoreRatio: 1 }),
     ];
-    const rows = matrixSheet(CTX, repeated, PSYCHOMETRICS.sample);
+    const ids = new Map([...IDS, ["a-second", IDS.get("obs-A")!]]);
+    const rows = matrixSheet(CTX, repeated, PSYCHOMETRICS.sample, ids);
 
-    expect(rows.filter(row => row[0] === "A")).toEqual([["A", 1, 1], ["A", 0, MATRIX_NOT_DELIVERED]]);
-    expect(rows.filter(row => row[0] === "Не опознан")).toHaveLength(1);
+    expect(rows.filter(row => row[1] === "185543")).toEqual([
+      ["", "185543", "9d88a899", 1, 1],
+      ["", "185543", "9d88a899", 0, MATRIX_NOT_DELIVERED],
+    ]);
   });
 
-  it("несёт легенду обозначений", () => {
+  it("несёт легенду обозначений и состава строки", () => {
     const rows = matrixSheet(CTX, RESPONSES, PSYCHOMETRICS.sample);
     expect(rows.some(row => String(row[0] ?? "").includes("Обозначения"))).toBe(true);
-  });
-
-  it("подписывает строку ключом заказчика, а внутренний идентификатор оставляет запасным", () => {
-    // A — импорт с external_id, B — веб с внешним ключом учётной записи, C и D — ключа нет.
-    const labels = matrixLabelsOf([
-      { id: "obs-A", exportKey: "ext-0b1f" },
-      { id: "obs-B", exportKey: "TAB-042" },
-      { id: "obs-C", exportKey: null },
-      { id: "obs-D" },
-    ]);
-    const rows = matrixSheet(CTX, RESPONSES, PSYCHOMETRICS.sample, labels);
-    const names = rows.slice(rows.findIndex(row => row[0] === "Идентификатор") + 1).map(row => row[0]);
-
-    expect(names).toEqual(["C", "D", "ext-0b1f", "TAB-042"]);
-    expect(rows.some(row => String(row[0] ?? "").startsWith("Идентификатор — external_id"))).toBe(true);
+    expect(rows.some(row => String(row[0] ?? "").startsWith("Строка — прохождение"))).toBe(true);
   });
 });
 
-describe("matrixLabelsOf", () => {
-  it("берёт только прохождения, у которых есть ключ", () => {
-    const labels = matrixLabelsOf([{ id: "a", exportKey: "k" }, { id: "b", exportKey: "" }, { id: "c" }]);
-    expect([...labels]).toEqual([["a", "k"]]);
+describe("matrixIdentitiesOf", () => {
+  it("даёт каждому прохождению три ячейки; неизвестное — пустая строка", () => {
+    expect(IDS.get("obs-D")).toEqual({ lmsId: "", name: "", externalId: "" });
+    expect(IDS.get("obs-B")).toEqual({ lmsId: "L-77", name: "Морозова Анна", externalId: "TAB-042" });
   });
 });
 
@@ -267,7 +274,7 @@ describe("matrixQuestionsSheet", () => {
   it("перечисляет ровно колонки матрицы в том же порядке", () => {
     const withNeutral = [...RESPONSES, fact({ respondentId: "A", questionId: "q3", scoreRatio: null })];
     const matrix = matrixSheet(CTX, withNeutral, PSYCHOMETRICS.sample);
-    const columns = matrix.find(row => row[0] === "Идентификатор")!.slice(1);
+    const columns = matrix.find(row => row[0] === "Идентификатор LMS")!.slice(3);
 
     const rows = matrixQuestionsSheet(CTX, withNeutral, PSYCHOMETRICS.sample, info);
     const head = rows.findIndex(row => row[0] === "№");

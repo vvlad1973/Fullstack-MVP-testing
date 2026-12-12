@@ -36,7 +36,7 @@ import {
 } from "../../services/analytics/psychometrics";
 import {
   itemsSheet,
-  matrixLabelsOf,
+  matrixIdentitiesOf,
   matrixQuestionIds,
   matrixQuestionsSheet,
   matrixSheet,
@@ -537,7 +537,7 @@ router.get(
       addAoaSheet(
         workbook,
         "Матрица ответов",
-        matrixSheet(ctx, responses, psychometrics.sample, matrixLabelsOf(observations)),
+        matrixSheet(ctx, responses, psychometrics.sample, matrixIdentitiesOf(observations)),
       );
       addAoaSheet(
         workbook,
