@@ -68,7 +68,8 @@ export function fieldDefPanel(id) {
   const def = FD[id] ?? {};
   if (def.kind === 'choice' || def.kind === 'check') return choiceDefPanel(id);
   return `${phead('Сценарий › Поля', FT[id])}
-${two(ff('Название', inp(FT[id], { label: 'Название' })), ff('Идентификатор', inp(id, { label: 'Идентификатор' })))}
+${ff('Название', inp(FT[id], { label: 'Название' }))}
+${ff('Идентификатор', inp(id, { label: 'Идентификатор' }))}
 ${ff('Вид поля', seg(['Текст', 'Флажок', 'Выбор'], { check: 1, choice: 2 }[FD[id]?.kind] ?? 0, { stretch: true, label: 'Вид поля' }), { desc: KIND_NOTE })}
 ${acc(accItem('Верное значение', `${RULES_BLOCK}${txt(READERS[id] ?? '', 'caption tone-muted')}`, { open: true }))}
 ${faultSwitch(true, true)}
@@ -149,7 +150,8 @@ export function operationPanel(id, o = {}) {
     : `${txt('Ни одна реакция не отмечает операцию', 'body-s tone-muted')}${msg}`;
   const goal = used ? txt(`«${OT[id]}: выполнена» — критичная, вес 1`, 'body-s') : txt('Не участвует', 'body-s tone-muted');
   return `${phead('Сценарий › Операции', OT[id])}
-${two(ff('Название', inp(OT[id], { label: 'Название' })), ff('Идентификатор', inp(id, { label: 'Идентификатор' })))}
+${ff('Название', inp(OT[id], { label: 'Название' }))}
+${ff('Идентификатор', inp(id, { label: 'Идентификатор' }))}
 ${ff('Где отмечается', `<div class="ou-stack ou-stack--gap-0">${where}</div>`, { desc: 'Отмечает реакция «Отметить операцию» в ветке события сцены' })}
 ${ff('В условиях цели', goal)}
 ${txt(used ? 'Операция в условиях цели должна отмечаться на каждом устройстве, иначе цель там не выполнить' : 'Операцию можно объявить и нигде не задействовать — это не ошибка', 'caption tone-muted')}
@@ -189,7 +191,8 @@ function choiceDefPanel(id) {
     ? sel(v == null ? 'не задано' : labelOf(v), [...(unset ? ['не задано'] : []), ...def.options.map((o) => o.label)], { label })
     : seg(unset ? ['да', 'нет', 'не задано'] : ['да', 'нет'], v == null ? 2 : v === 'да' ? 0 : 1, { label }));
   return `${phead('Сценарий › Поля', FT[id])}
-${two(ff('Название', inp(FT[id], { label: 'Название' })), ff('Идентификатор', inp(id, { label: 'Идентификатор' })))}
+${ff('Название', inp(FT[id], { label: 'Название' }))}
+${ff('Идентификатор', inp(id, { label: 'Идентификатор' }))}
 ${ff('Вид поля', seg(['Текст', 'Флажок', 'Выбор'], choice ? 2 : 1, { stretch: true, label: 'Вид поля' }), { desc: KIND_NOTE })}
 ${options}
 ${ff('Начальное значение', pick(def.initial, 'Начальное значение'))}

@@ -149,7 +149,11 @@ const WARN_I = `<span role="img" aria-label="Предупреждение" title
  * @param {string[][]} rows
  * @returns {string}
  */
-const problems = (rows) => grid(['', 'Что не так', 'Где'], rows, { cols: ['var(--wf-size-36)', '', ''] });
+// A compact list, as the problems panel of an IDE (owner, 2026-12-12): rows are dense, the place is a link with an arrow,
+// not a button — it leads to the place, it does not act.
+const toGoto = (c) => c.replace(/<button type="button" class="ou-btn ou-btn--ghost ou-btn--s"( onclick="[^"]*")?><span>([\s\S]*?)<\/span><\/button>/g,
+  (_, on = '', label) => `<a class="tb-simed-goto" href="#"${on ? on.replace(/\)"$/, ');return false"') : ' onclick="return false"'}>${label}${ic('arrow-right', 14)}</a>`);
+const problems = (rows) => grid(['', 'Что не так', 'Где'], rows.map((r) => r.map(toGoto)), { cols: ['var(--wf-size-36)', '', ''] });
 // Only checks of subsection 2.6 of the spec (owner, 2026-10-19). The goal checks «Отправить на согласование:
 // выполнена», but no reaction marks that operation (decision 86) — so no route can pass every goal check either.
 const ROUTE_GOAL_ERR = (r) => [ERR_I, `Маршрут «${r.title.replace(/«/g, '„').replace(/»/g, '“')}» не доходит до финала так, чтобы прошли все проверки цели`, btn(`Маршруты › ${r.title}`, { v: 'ghost', s: 's', go: 'routes' })];
@@ -1912,6 +1916,10 @@ const html = `<!doctype html>
     .wf-simed__docklist:has(> .ou-grid) { display: flex; flex-direction: column; gap: var(--ou-space-1); overflow: hidden; }
     .wf-simed__docklist > .ou-grid { flex: 1; min-height: 0; display: flex; flex-direction: column; }
     .wf-simed__docklist > .ou-grid > .ou-grid__scroll { max-height: none; }
+    .tb-simed-problems .ou-grid__th { padding: var(--ou-space-1) var(--ou-space-3); }
+    .tb-simed-problems .ou-grid__table tbody td { padding: var(--ou-space-1) var(--ou-space-3); }
+    .tb-simed-goto { display: inline-flex; align-items: center; gap: var(--ou-space-1); color: var(--ou-accent-default); text-decoration: none; }
+    .tb-simed-goto:hover { text-decoration: underline; }
     .wf-runplayer { border: var(--wf-border-w) solid var(--ou-border-soft); border-radius: var(--ou-radius-m); overflow: hidden; background: var(--ou-bg-elevated); }
     .wf-runplayer__bar { display: flex; align-items: center; gap: var(--ou-space-4); padding: var(--ou-space-4) var(--ou-space-6); border-bottom: var(--wf-border-w) solid var(--ou-border-soft); }
     .wf-runplayer__bar > * { flex: none; }

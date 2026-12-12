@@ -23,4 +23,12 @@ export const ACCEPTED = Object.freeze({
   'insert-place-scene': '2026-12-12', // 3.10
   'insert-place-stage': '2026-12-12', // 3.11
   'menu-scenario': '2026-12-12', // 3.12
+  'checks': '2026-12-12', // 13.1
+  'checks-clean': '2026-12-12', // 13.2
+  'save-dirty': '2026-12-12', // 13.3
+  'save-close': '2026-12-12', // 13.4
+  'save-revert': '2026-12-12', // 13.5
+  'restore': '2026-12-12', // 13.6
+  'conflict': '2026-12-12', // 13.7
+  'save-unpublished': '2026-12-12', // 13.8
 });
