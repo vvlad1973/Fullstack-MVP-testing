@@ -49,6 +49,14 @@ export interface Observation {
    * выглядела бы как ноль людей.
    */
   participantId: string | null;
+  /**
+   * The participant's key as the customer knows it — what a file leaving the system is signed with.
+   *
+   * An imported passage carries the `external_id` of its export (`participant_key`); otherwise the
+   * hand-set `users.external_key` of the linked account. `null` — the passage has neither, and the
+   * file falls back to `participantId`. Absent when the profiles were not read.
+   */
+  exportKey?: string | null;
   /** Группа, проставленная импортом. Членство пользователя в группах разрешается отдельно. */
   groupId: string | null;
   startedAt: Date;
@@ -99,6 +107,8 @@ export interface Observation {
 /** Что аналитика берёт из профиля участника. */
 export interface ObservationUser {
   name: string | null;
+  /** `users.external_key`: the key an LMS import matches this person against (PRD-54). */
+  externalKey?: string | null;
   organization?: string | null;
   unit?: string | null;
   position?: string | null;
@@ -291,6 +301,7 @@ export const toObservation = {
       ),
       participantKey: null,
       participantId: row.userId,
+      exportKey: ctx.users.get(row.userId)?.externalKey ?? null,
       groupId: null,
       startedAt: row.startedAt,
       finishedAt: row.finishedAt,
@@ -329,6 +340,10 @@ export const toObservation = {
       participant: attemptParticipant(row, ctx.users),
       participantKey: row.participantKey,
       participantId: row.userId ?? row.participantKey ?? row.lmsUserId ?? null,
+      // The key of the export file wins over the account's own: it is exactly what the customer
+      // holds, even when the account was linked by `lms_learner_id` and carries another key.
+      exportKey: row.participantKey
+        ?? (row.userId ? ctx.users.get(row.userId)?.externalKey ?? null : null),
       groupId: row.groupId,
       startedAt: row.startedAt,
       finishedAt: row.finishedAt,
@@ -600,7 +615,7 @@ async function normalise(
   // Профиль несёт и оргполя: у веба они единственный источник, у LMS — запасной (OQ-04).
   const users = new Map<string, ObservationUser>(
     userRows.filter((u): u is NonNullable<typeof u> => !!u).map(u => [u.id, {
-      name: u.name, organization: u.organization, unit: u.unit, position: u.position,
+      name: u.name, externalKey: u.externalKey, organization: u.organization, unit: u.unit, position: u.position,
     }]),
   );
 

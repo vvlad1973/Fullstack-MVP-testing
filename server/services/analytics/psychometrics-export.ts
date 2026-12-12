@@ -215,16 +215,31 @@ export function testSheet(ctx: ExportContext, psychometrics: TestPsychometrics):
  * Строка подписана псевдонимным ключом респондента, а не ФИО, независимо от настройки
  * обезличивания импорта (FR-54c): выгрузка уходит из системы, и имя в ней — это персональные
  * данные, уехавшие вместе с файлом.
+ *
+ * The key is the one the customer holds (see {@link matrixLabelsOf}): the `external_id` of the LMS
+ * export, then the account's external key. The internal identifier is printed only where a passage
+ * has neither — a file is joined with the customer's own data by this column.
+ *
+ * @param ctx conditions of the export
+ * @param responses answers of the selection
+ * @param sample the sample summary printed in the header
+ * @param labels row signature by passage; a passage absent here is signed with its respondent id
+ * @returns rows of the sheet
  */
 export function matrixSheet(
   ctx: ExportContext,
   responses: readonly ResponseFact[],
   sample: TestPsychometrics["sample"],
+  labels: ReadonlyMap<string, string> = new Map(),
 ): Cell[][] {
   const rows: Cell[][] = sampleHeader(ctx, sample);
   rows.push([
     `Обозначения: ${MATRIX_NOT_DELIVERED} — вопрос не выдавался; `
     + `${MATRIX_NOT_GRADED} — ответ не оценивается (нет эталона); число — доля балла от 0 до 1`,
+  ]);
+  rows.push([
+    "Идентификатор — external_id из выгрузки LMS, иначе внешний ключ пользователя; "
+    + "внутренний идентификатор системы — только там, где нет ни того, ни другого",
   ]);
   rows.push([]);
 
@@ -234,7 +249,7 @@ export function matrixSheet(
     let row = passages.get(response.observationId);
     if (!row) {
       row = {
-        label: response.respondentId ?? "Не опознан",
+        label: labels.get(response.observationId) ?? response.respondentId ?? "Не опознан",
         at: response.occurredAt.getTime(),
         answers: new Map<string, ResponseFact>(),
       };
@@ -243,7 +258,7 @@ export function matrixSheet(
     row.answers.set(response.questionId, response);
   }
 
-  rows.push(["Респондент", ...questionIds]);
+  rows.push(["Идентификатор", ...questionIds]);
   const ordered = [...passages.values()].sort((a, b) => a.label.localeCompare(b.label) || a.at - b.at);
   for (const { label, answers } of ordered) {
     rows.push([
@@ -257,4 +272,23 @@ export function matrixSheet(
     ]);
   }
   return rows;
+}
+
+/**
+ * Row signature of each passage of the answer matrix: the key the customer holds.
+ *
+ * A passage without such a key is left out, and {@link matrixSheet} signs it with its respondent
+ * id — the internal identifier, or the LMS learner id of unlinked telemetry.
+ *
+ * @param observations passages of the selection
+ * @returns signature by passage id
+ */
+export function matrixLabelsOf(
+  observations: ReadonlyArray<{ id: string; exportKey?: string | null }>,
+): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const observation of observations) {
+    if (observation.exportKey) out.set(observation.id, observation.exportKey);
+  }
+  return out;
 }

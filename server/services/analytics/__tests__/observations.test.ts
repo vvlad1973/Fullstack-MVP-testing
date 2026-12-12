@@ -56,6 +56,27 @@ function lmsAttempt(over: Record<string, unknown> = {}) {
   };
 }
 
+describe("toObservation — exportKey, the key the customer holds", () => {
+  const keyed = new Map([[USER_ID, { name: "Морозова Анна", externalKey: "TAB-042" }]]);
+
+  it("an imported passage is keyed by the external_id of its export, even over the account's key", () => {
+    const row = lmsAttempt({ origin: "import", participantKey: "ext-0b1f" });
+    expect(toObservation.lms(row, { users: keyed, packages, gradedTest: true }).exportKey).toBe("ext-0b1f");
+  });
+
+  it("a web attempt and telemetry take the account's external key", () => {
+    expect(toObservation.web(webAttempt(), { users: keyed, gradedTest: true }).exportKey).toBe("TAB-042");
+    expect(toObservation.lms(lmsAttempt(), { users: keyed, packages, gradedTest: true }).exportKey)
+      .toBe("TAB-042");
+  });
+
+  it("no key anywhere gives null, not the internal id", () => {
+    expect(toObservation.web(webAttempt(), { users, gradedTest: true }).exportKey).toBeNull();
+    expect(toObservation.lms(lmsAttempt({ userId: null }), { users, packages, gradedTest: true }).exportKey)
+      .toBeNull();
+  });
+});
+
 describe("toObservation — web and telemetry describe one passage the same way", () => {
   it("gives a web attempt and its telemetry twin the same observation", () => {
     const fromWeb = toObservation.web(webAttempt(), { users, gradedTest: true });

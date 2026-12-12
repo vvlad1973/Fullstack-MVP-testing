@@ -9,6 +9,7 @@ import {
   MATRIX_NOT_DELIVERED,
   MATRIX_NOT_GRADED,
   itemsSheet,
+  matrixLabelsOf,
   matrixSheet,
   sampleHeader,
   testSheet,
@@ -177,10 +178,10 @@ describe("testSheet", () => {
 describe("matrixSheet", () => {
   it("строит таблицу «респондент × задание» с долями балла", () => {
     const rows = matrixSheet(CTX, RESPONSES, PSYCHOMETRICS.sample);
-    const header = rows.find(row => row[0] === "Респондент")!;
+    const header = rows.find(row => row[0] === "Идентификатор")!;
     const a = rows.find(row => row[0] === "A")!;
 
-    expect(header).toEqual(["Респондент", "q1", "q2"]);
+    expect(header).toEqual(["Идентификатор", "q1", "q2"]);
     expect(a).toEqual(["A", 1, 1]);
   });
 
@@ -200,7 +201,7 @@ describe("matrixSheet", () => {
   it("измерительный ответ помечается своим кодом", () => {
     const withNeutral = [...RESPONSES, fact({ respondentId: "A", questionId: "q3", scoreRatio: null })];
     const rows = matrixSheet(CTX, withNeutral, PSYCHOMETRICS.sample);
-    const header = rows.find(row => row[0] === "Респондент")!;
+    const header = rows.find(row => row[0] === "Идентификатор")!;
     const a = rows.find(row => row[0] === "A")!;
 
     expect(a[header.indexOf("q3")]).toBe(MATRIX_NOT_GRADED);
@@ -231,5 +232,27 @@ describe("matrixSheet", () => {
   it("несёт легенду обозначений", () => {
     const rows = matrixSheet(CTX, RESPONSES, PSYCHOMETRICS.sample);
     expect(rows.some(row => String(row[0] ?? "").includes("Обозначения"))).toBe(true);
+  });
+
+  it("подписывает строку ключом заказчика, а внутренний идентификатор оставляет запасным", () => {
+    // A — импорт с external_id, B — веб с внешним ключом учётной записи, C и D — ключа нет.
+    const labels = matrixLabelsOf([
+      { id: "obs-A", exportKey: "ext-0b1f" },
+      { id: "obs-B", exportKey: "TAB-042" },
+      { id: "obs-C", exportKey: null },
+      { id: "obs-D" },
+    ]);
+    const rows = matrixSheet(CTX, RESPONSES, PSYCHOMETRICS.sample, labels);
+    const names = rows.slice(rows.findIndex(row => row[0] === "Идентификатор") + 1).map(row => row[0]);
+
+    expect(names).toEqual(["C", "D", "ext-0b1f", "TAB-042"]);
+    expect(rows.some(row => String(row[0] ?? "").startsWith("Идентификатор — external_id"))).toBe(true);
+  });
+});
+
+describe("matrixLabelsOf", () => {
+  it("берёт только прохождения, у которых есть ключ", () => {
+    const labels = matrixLabelsOf([{ id: "a", exportKey: "k" }, { id: "b", exportKey: "" }, { id: "c" }]);
+    expect([...labels]).toEqual([["a", "k"]]);
   });
 });

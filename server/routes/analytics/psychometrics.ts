@@ -36,6 +36,7 @@ import {
 } from "../../services/analytics/psychometrics";
 import {
   itemsSheet,
+  matrixLabelsOf,
   matrixSheet,
   testSheet,
   type ExportContext,
@@ -425,7 +426,7 @@ async function collectForExport(req: Request, testId: string) {
   const filter = readTestFilterQuery(req, testId);
   const scope = await analyticsScope(req);
   const { grade, questionById } = await buildGrader(testId);
-  const { responses } = await loadResponseMatrix(filter, scope, grade);
+  const { responses, observations } = await loadResponseMatrix(filter, scope, grade);
   const test = await storage.getTest(testId);
 
   const ctx: ExportContext = {
@@ -446,7 +447,7 @@ async function collectForExport(req: Request, testId: string) {
     poolQuestionIds: (await loadDeliveryPool(testId)).questionIds,
   });
 
-  return { ctx, psychometrics, responses, questionById };
+  return { ctx, psychometrics, responses, observations, questionById };
 }
 
 /** Исход словами — теми же, что в окне фильтра. */
@@ -518,10 +519,14 @@ router.get(
   async (req: Request, res: Response) => {
     try {
       const testId = req.params.testId;
-      const { ctx, psychometrics, responses } = await collectForExport(req, testId);
+      const { ctx, psychometrics, responses, observations } = await collectForExport(req, testId);
 
       const workbook = new ExcelJS.Workbook();
-      addAoaSheet(workbook, "Матрица ответов", matrixSheet(ctx, responses, psychometrics.sample));
+      addAoaSheet(
+        workbook,
+        "Матрица ответов",
+        matrixSheet(ctx, responses, psychometrics.sample, matrixLabelsOf(observations)),
+      );
 
       await sendWorkbook(res, workbook, fileName("response_matrix", ctx.testTitle));
     } catch (error) {
