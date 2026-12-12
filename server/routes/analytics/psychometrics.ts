@@ -37,9 +37,12 @@ import {
 import {
   itemsSheet,
   matrixLabelsOf,
+  matrixQuestionIds,
+  matrixQuestionsSheet,
   matrixSheet,
   testSheet,
   type ExportContext,
+  type MatrixQuestionInfo,
 } from "../../services/analytics/psychometrics-export";
 import { questionPresentation } from "../../services/analytics/question-presentation";
 import { computeScalePsychometrics } from "../../services/analytics/scale-psychometrics";
@@ -48,7 +51,7 @@ import { loadDeliveryPool } from "../../services/delivery-pool";
 import { addAoaSheet, workbookToBuffer } from "../../utils/excel";
 import { hasOwnExternalIdFormat } from "../../utils/crypto";
 import type { ObservationFilter, ObservationOutcome } from "../../services/analytics/observations";
-import { analyticsScope } from "./helpers";
+import { analyticsScope, formatQuestionType } from "./helpers";
 import { listOf, readTestFilterQuery } from "./observation-query";
 import {
   buildGrader,
@@ -521,11 +524,26 @@ router.get(
       const testId = req.params.testId;
       const { ctx, psychometrics, responses, observations } = await collectForExport(req, testId);
 
+      // The question list: the same words as the table of the screen — a blank is «______».
+      const topics = new Map((await storage.getTopics()).map(topic => [topic.id, topic.name]));
+      const questionRows = await storage.getQuestionsByIds(matrixQuestionIds(responses));
+      const infoById = new Map<string, MatrixQuestionInfo>(questionRows.map(q => [q.id, {
+        prompt: plainPromptOf({ ...q, prompt: renderBlanksText(questionLabel(q), { mode: "dash" }) }),
+        topicName: topics.get(q.topicId) ?? "",
+        typeName: formatQuestionType(q.type),
+      }]));
+
       const workbook = new ExcelJS.Workbook();
       addAoaSheet(
         workbook,
         "Матрица ответов",
         matrixSheet(ctx, responses, psychometrics.sample, matrixLabelsOf(observations)),
+      );
+      addAoaSheet(
+        workbook,
+        "Вопросы",
+        matrixQuestionsSheet(ctx, responses, psychometrics.sample, infoById),
+        [6, 38, 28, 22, 80, 14],
       );
 
       await sendWorkbook(res, workbook, fileName("response_matrix", ctx.testTitle));

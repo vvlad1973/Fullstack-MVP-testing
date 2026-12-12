@@ -237,13 +237,14 @@ export function matrixSheet(
     `Обозначения: ${MATRIX_NOT_DELIVERED} — вопрос не выдавался; `
     + `${MATRIX_NOT_GRADED} — ответ не оценивается (нет эталона); число — доля балла от 0 до 1`,
   ]);
+  rows.push(["Колонки — идентификаторы вопросов; их тексты и темы — на листе «Вопросы»"]);
   rows.push([
     "Идентификатор — external_id из выгрузки LMS, иначе внешний ключ пользователя; "
     + "внутренний идентификатор системы — только там, где нет ни того, ни другого",
   ]);
   rows.push([]);
 
-  const questionIds = [...new Set(responses.map(r => r.questionId))].sort();
+  const questionIds = matrixQuestionIds(responses);
   const passages = new Map<string, { label: string; at: number; answers: Map<string, ResponseFact> }>();
   for (const response of responses) {
     let row = passages.get(response.observationId);
@@ -291,4 +292,66 @@ export function matrixLabelsOf(
     if (observation.exportKey) out.set(observation.id, observation.exportKey);
   }
   return out;
+}
+
+/**
+ * Columns of the answer matrix: every question someone answered, in one stable order.
+ *
+ * Shared by the matrix and its question list, so a column and its row in the list never drift.
+ *
+ * @param responses answers of the selection
+ * @returns question ids, sorted
+ */
+export function matrixQuestionIds(responses: readonly ResponseFact[]): string[] {
+  return [...new Set(responses.map(r => r.questionId))].sort();
+}
+
+/** What the question list of the matrix prints about one question. */
+export interface MatrixQuestionInfo {
+  /** Plain text of the question, without markup. */
+  prompt: string;
+  topicName: string;
+  /** Type in words. */
+  typeName: string;
+}
+
+/**
+ * Sheet «Вопросы» of the answer matrix: what each column of the matrix is.
+ *
+ * Without it the matrix is answers to questions known only by their UUID, and the companion
+ * psychometric report is a separate file nobody sends along. Rows are EXACTLY the columns of the
+ * matrix, in the same order; a question never answered is not here, as it is not there. The
+ * correct answers are deliberately absent: the file leaves the system, and the answer key of a
+ * test is its secret, while the cells already hold the score ratio.
+ *
+ * @param ctx conditions of the export
+ * @param responses answers of the selection — the same the matrix is built from
+ * @param sample the sample summary printed in the header
+ * @param infoById text, topic and type by question; a question absent here keeps its id only
+ * @returns rows of the sheet
+ */
+export function matrixQuestionsSheet(
+  ctx: ExportContext,
+  responses: readonly ResponseFact[],
+  sample: TestPsychometrics["sample"],
+  infoById: ReadonlyMap<string, MatrixQuestionInfo>,
+): Cell[][] {
+  // A question is graded when at least one answer to it carries a score: exactly the cells that
+  // are numbers, not NG, in the matrix.
+  const graded = new Set(responses.filter(r => r.scoreRatio !== null).map(r => r.questionId));
+
+  const rows: Cell[][] = sampleHeader(ctx, sample);
+  rows.push(["№", "Идентификатор", "Тема", "Тип", "Текст вопроса", "Оценивается"]);
+  matrixQuestionIds(responses).forEach((questionId, index) => {
+    const info = infoById.get(questionId);
+    rows.push([
+      index + 1,
+      questionId,
+      info?.topicName ?? "",
+      info?.typeName ?? "",
+      info?.prompt ?? "",
+      graded.has(questionId) ? "да" : `нет (${MATRIX_NOT_GRADED})`,
+    ]);
+  });
+  return rows;
 }

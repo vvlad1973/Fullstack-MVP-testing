@@ -10,6 +10,7 @@ import {
   MATRIX_NOT_GRADED,
   itemsSheet,
   matrixLabelsOf,
+  matrixQuestionsSheet,
   matrixSheet,
   sampleHeader,
   testSheet,
@@ -254,5 +255,38 @@ describe("matrixLabelsOf", () => {
   it("берёт только прохождения, у которых есть ключ", () => {
     const labels = matrixLabelsOf([{ id: "a", exportKey: "k" }, { id: "b", exportKey: "" }, { id: "c" }]);
     expect([...labels]).toEqual([["a", "k"]]);
+  });
+});
+
+describe("matrixQuestionsSheet", () => {
+  const info = new Map([
+    ["q1", { prompt: "Первый", topicName: "Пароли", typeName: "Один ответ" }],
+    ["q2", { prompt: "Второй", topicName: "Почта", typeName: "Несколько ответов" }],
+  ]);
+
+  it("перечисляет ровно колонки матрицы в том же порядке", () => {
+    const withNeutral = [...RESPONSES, fact({ respondentId: "A", questionId: "q3", scoreRatio: null })];
+    const matrix = matrixSheet(CTX, withNeutral, PSYCHOMETRICS.sample);
+    const columns = matrix.find(row => row[0] === "Идентификатор")!.slice(1);
+
+    const rows = matrixQuestionsSheet(CTX, withNeutral, PSYCHOMETRICS.sample, info);
+    const head = rows.findIndex(row => row[0] === "№");
+    const body = rows.slice(head + 1);
+
+    expect(rows[head]).toEqual(["№", "Идентификатор", "Тема", "Тип", "Текст вопроса", "Оценивается"]);
+    expect(body.map(row => row[1])).toEqual(columns);
+    expect(body[0]).toEqual([1, "q1", "Пароли", "Один ответ", "Первый", "да"]);
+    // q3 is unknown to the list and never graded: id only, and the NG mark explained.
+    expect(body[2]).toEqual([3, "q3", "", "", "", "нет (NG)"]);
+  });
+
+  it("несёт шапку выборки, как каждый лист", () => {
+    const rows = matrixQuestionsSheet(CTX, RESPONSES, PSYCHOMETRICS.sample, info);
+    expect(rows[0]).toEqual(["Тест: Сертификация"]);
+  });
+
+  it("матрица ссылается на лист «Вопросы»", () => {
+    const rows = matrixSheet(CTX, RESPONSES, PSYCHOMETRICS.sample);
+    expect(rows.some(row => String(row[0] ?? "").includes("на листе «Вопросы»"))).toBe(true);
   });
 });
