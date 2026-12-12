@@ -610,7 +610,7 @@ export async function importQuestionRows(
 
       // PRD-57 FR-07: запас готовых формул — как у редактора. Кладётся ПОСЛЕ хеша: хеш
       // описывает содержимое, которое написал автор, а запас — производная от него.
-      dataJson = withFormulas(dataJson, prompt);
+      dataJson = withFormulas(dataJson, prompt, existing?.dataJson);
 
       // Обновление по ID если указан.
       if (rowId) {

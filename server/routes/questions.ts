@@ -632,7 +632,7 @@ router.put(
         // PRD-57 FR-07: готовые SVG формул кладутся В ЗАДАНИЕ. Требование прямое: при
         // переносе теста между установками картинка едет вместе с вопросом, а не
         // пересчитывается на приёмнике — иначе её вид зависит от версии библиотеки там.
-        dataJson: withFormulas(normalizeQuestionData(storedDataJson), canonicalEdit ?? ""),
+        dataJson: withFormulas(normalizeQuestionData(storedDataJson), canonicalEdit ?? "", existing.dataJson),
         correctJson,
         difficulty,
         mediaUrl,
