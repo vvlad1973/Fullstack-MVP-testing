@@ -10,8 +10,6 @@
  * @type {Readonly<Record<string, string>>}
  */
 export const ACCEPTED = Object.freeze({
-  empty: '2026-12-12', // 2.1
-  'empty-loaded': '2026-12-12', // 2.2
   'panels-hidden': '2026-10-19', // 3.1
   'pane-collapsed': '2026-12-12', // 3.2
   'tree-add': '2026-12-12', // 3.3
@@ -70,9 +68,6 @@ export const ACCEPTED = Object.freeze({
   'menu-desc': '2026-12-12', // 7.7
   'menu-context': '2026-12-12', // 7.8
   'menu-frame-edit': '2026-12-12', // 7.9
-  'scenario': '2026-12-12', // 8.1
-  'scenario-settings': '2026-12-12', // 8.2
-  'scenario-settings-research': '2026-12-12', // 8.3
   'goal-check': '2026-12-12', // 8.4
   'research': '2026-12-12', // 8.5
   'stage': '2026-12-12', // 8.6
@@ -110,7 +105,6 @@ export const ACCEPTED = Object.freeze({
   'scene-ms-enter': '2026-12-12', // 10.16
   'scene-ms': '2026-12-12', // 10.17
   'scene-ms-link': '2026-12-12', // 10.18
-  'scene-ms-fail': '2026-12-12', // 10.19
   'scene-ms-menu': '2026-12-12', // 10.20
   'scene-ms-menu-folded': '2026-12-12', // 10.21
   'map-link-action': '2026-12-12', // 10.22
@@ -133,7 +127,6 @@ export const ACCEPTED = Object.freeze({
   'images-drag': '2026-12-12', // 12.2
   'library': '2026-12-12', // 12.3
   'upload-drop': '2026-12-12', // 12.4
-  'upload': '2026-12-12', // 12.5
   'library-view': '2026-12-12', // 12.6
   'library-small': '2026-12-12', // 12.7
   'library-menu': '2026-12-12', // 12.8
@@ -148,8 +141,27 @@ export const ACCEPTED = Object.freeze({
   'checks-clean': '2026-12-12', // 13.2
   'save-dirty': '2026-12-12', // 13.3
   'save-close': '2026-12-12', // 13.4
-  'save-revert': '2026-12-12', // 13.5
   'restore': '2026-12-12', // 13.6
   'conflict': '2026-12-12', // 13.7
   'save-unpublished': '2026-12-12', // 13.8
+  'tree-menu-zone': '2026-12-12', // 3.13
+  'tree-menu-field': '2026-12-12', // 3.15
+  'tree-menu-route': '2026-12-12', // 3.16
+  'menu-help': '2026-12-12', // 3.17
+  'field-new': '2026-12-12', // 5.10
+  'library-move': '2026-12-12', // 12.16
+  'replace-done': '2026-12-12', // 12.17
+  'load-confirm': '2026-12-12', // 13.9
+  'load-error': '2026-12-12', // 13.10
+  'scenario': '2026-12-12', // 8.1
+  'scene-ms-fail': '2026-12-12', // 10.19
+  'save-revert': '2026-12-12', // 13.5
+  'empty': '2026-12-12', // 2.1
+  'empty-loaded': '2026-12-12', // 2.2
+  'upload': '2026-12-12', // 12.5
+  'tree-menu-element': '2026-12-12', // 3.14
+  'keys-help': '2026-12-12', // 3.18
+  'canvas-menu-element': '2026-12-12', // 4.15
+  'scenario-settings': '2026-12-12', // 8.2
+  'scenario-settings-research': '2026-12-12', // 8.3
 });

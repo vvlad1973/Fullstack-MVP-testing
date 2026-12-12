@@ -51,13 +51,17 @@ export function scenarioPanel(o = {}) {
   const costs = [['Клик', '1'], ['Двойной клик', '1'], ['Правый клик', '1'], ['Наведение', '0,5'], ['Перетаскивание', '1,5'], ['Клавиши, Enter на зоне', '0,5'], ['Шаг фокуса', '0,5'], ['Фиксация поля', '1']];
   const time = two(ff('Норма', inp('2:30', { label: 'Норма времени' })), ff('Лимит', inp('5:00', { label: 'Лимит', ph: 'без лимита' })));
   const all = o.open === 'all';
-  const learner = col(`${sw('Подсказки, если застрял', true)}${HINT_STALLS}${sw('Счётчик действий', false)}${sw('Счётчик ошибок', false)}${sw('Счётчик лишних шагов', false)}${o.research ? DONE_BUTTON : ''}`, 1);
+  const learner = col(`${sw('Подсказки, если застрял', true)}${HINT_STALLS}${sw('Счётчик действий', false, { desc: 'Участник видит число принятых действий' })}${sw('Счётчик ошибок', false, { desc: 'Отказы системы и неверные значения. Клик мимо зон — не ошибка, он в лишних шагах' })}${sw('Счётчик лишних шагов', false, { desc: 'Шаги без продвижения: промахи, действия без вехи, возврат на пройденную веху, закрытие меню. Без маршрутов недоступен' })}${o.research ? DONE_BUTTON : ''}`, 1);
+  // The pass threshold of the «Эффективность» axis (owner, 2026-12-12; v2-design, «Порог прохождения по эффективности»):
+  // the author sets a share, the editor reads it as a cost against the optimum of the routes.
+  const efficiency = ff('Порог эффективности', inp('0,7', { label: 'Порог эффективности', ph: 'нет', w: 'var(--wf-size-100)' }), { desc: 'Прогон с эффективностью ниже порога не засчитывается в тесте. Оптимум сейчас 10,5 шага: при пороге 0,7 — не дороже 15 шагов. Пусто — порога нет' });
   const costGrid = grid(['Действие', 'Шагов'], costs.map(([a, v]) => [a, inp(v, { label: a, w: 'var(--wf-size-72)' })]), { center: [1] });
   return `${phead('Сценарий', 'Регистрация входящего письма')}
 ${ff('Название', inp('Регистрация входящего письма', { label: 'Название' }))}
 ${ff('Задание участнику', area('Зарегистрируйте входящее письмо от ООО «Ромашка» с номером ВХ-1183 и темой «Запрос коммерческого предложения», исполнитель — Петрова.', { label: 'Задание', rows: 4 }))}
 ${ff('Вид сценария', seg(['Контрольный', 'Исследовательский'], o.research ? 1 : 0, { stretch: true, label: 'Вид' }))}
-${acc(`${accItem('Время', time, { open: all || o.open === 'time' })}${accItem('Участнику', learner, { open: all || o.open === 'learner' })}${accItem('Стоимость действий', costGrid, { open: all || o.open === 'cost' })}`)}`;
+${two(ff('Система', inp('СЭД', { label: 'Система', ph: 'название системы' }), { desc: 'Видна в сводке сценария в вопросе' }), ff('Язык системы', sel('Русский', ['Русский', 'English'], { label: 'Язык системы' })))}
+${acc(`${accItem('Время', time, { open: all || o.open === 'time' })}${accItem('Участнику', learner, { open: all || o.open === 'learner' })}${accItem('Стоимость действий', costGrid, { open: all || o.open === 'cost' })}${accItem('Эффективность', efficiency, { open: all || o.open === 'efficiency' })}`)}`;
 }
 
 /**
