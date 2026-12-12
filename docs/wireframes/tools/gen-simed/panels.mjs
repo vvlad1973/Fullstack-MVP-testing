@@ -12,7 +12,7 @@ import {
 } from './lib.mjs';
 import { phead, STAGES, node, fieldIcon } from './shell.mjs';
 import { deviceProps } from './devices.mjs';
-import { RULES_BLOCK } from './inspector.mjs';
+import { RULES_BLOCK, HINT_STALLS, DONE_BUTTON } from './inspector.mjs';
 import { LOOK, colorRow, textToggles, fontMenu } from './look.mjs';
 
 const SCENE_OPTS = Object.values(SCENE_TITLE);
@@ -564,7 +564,7 @@ ${grid(['', 'Этап', 'Сцен', ''], rows, { center: [2] })}`, 4);
     const costs = [['Клик, правый, двойной', '1'], ['Наведение', '0,5'], ['Перетаскивание', '1,5'], ['Сочетание клавиш, Enter на зоне', '0,5'], ['Шаг фокуса: Tab, стрелка', '0,5'], ['Фиксация поля', '1']];
     body = col(`
 <section class="ou-formsection"><h3 class="ou-formsection__title">Время</h3><div class="ou-formsection__body"><div class="ou-formgroup ou-formgroup--two" style="grid-template-columns:repeat(2,minmax(0,1fr))">${ff('Норма', inp('2:30', { s: 'm', label: 'Норма' }))}${ff('Лимит', inp('5:00', { s: 'm', label: 'Лимит', ph: 'без лимита' }))}</div></div></section>
-<section class="ou-formsection"><h3 class="ou-formsection__title">Участнику</h3><div class="ou-formsection__body">${col(`${row(`${sw('Подсказки, если застрял', true)}${grow}${inp('3', { label: 'После шагов без продвижения', affix: 'после', w: 'var(--wf-size-120)' })}`)}${sw('Счётчик действий', false)}${sw('Счётчик ошибок', false)}${sw('Счётчик лишних шагов', false)}${o.research ? sw('Кнопка «Я закончил»', true) : ''}`, 1)}</div></section>
+<section class="ou-formsection"><h3 class="ou-formsection__title">Участнику</h3><div class="ou-formsection__body">${col(`${sw('Подсказки, если застрял', true)}${HINT_STALLS}${sw('Счётчик действий', false)}${sw('Счётчик ошибок', false)}${sw('Счётчик лишних шагов', false)}${o.research ? DONE_BUTTON : ''}`, 1)}</div></section>
 <section class="ou-formsection"><h3 class="ou-formsection__title">Стоимость действий</h3><div class="ou-formsection__body">${grid(['Действие', 'Шагов', 'Умолчание системы'], costs.map(([a, v]) => [a, inp(v, { label: a, w: 'var(--wf-size-72)' }), v]), { center: [1, 2] })}</div></section>
 <section class="ou-formsection"><h3 class="ou-formsection__title">Эффективность</h3><div class="ou-formsection__body">${ff('Оценка прогона вне маршрутов', inp('', { s: 'm', label: 'Оценка вне маршрутов', ph: 'по оптимуму', w: 'var(--wf-size-200)' }))}</div></section>`, 6);
   }

@@ -842,11 +842,6 @@ add('research', 'Р2', 'исследовательский: финал', state({
   left: left(tree({ sel: { scene: 'done', kind: 'scene' }, stages: true, research: true, focus: true })),
   center: sceneCenter('done'), right: eventPanel('done', 'scene:done', ALL_OVER, { editFx: 0, research: true }),
 }));
-add('research-zone', 'Р2', 'исследовательский: зона без роли', state({
-  id: 'research-zone', head: r2head({ sub: 'Исследовательский · Монитор WUXGA · 16 сцен · 2 финала' }),
-  left: left(tree({ sel: { scene: 'list', kind: 'zone', id: 'list-create' }, stages: true, research: true, focus: true })),
-  center: sceneCenter('list', { selZone: 'list-create', free: true }), right: zonePanel('list', 'list-create', { research: true, r2: true }),
-}));
 add('stage', 'Р2', 'этап', state({
   id: 'stage', head: r2head(), left: left(tree({ sel: { kind: 'stage', id: 'reg' }, stages: true, focus: true })),
   center: sceneCenter('form', { fields: true }, { fields: true }), right: stagePanel('reg'),
@@ -1741,7 +1736,7 @@ const SECTIONS = [
   ['Поля', ['field-def', 'field-def-choice', 'field-option-delete', 'field-def-check', 'field', 'field-choice', 'field-check', 'field-list', 'field-pick']],
   ['Реакции', ['reactions-add', 'zone-cond', 'reactions-kinds', 'reactions-add-case', 'reactions-edit-fx', 'reactions', 'field-commit', 'reactions-choice', 'reactions-hover', 'end-finish', 'end', 'end-cond', 'reactions-op', 'reactions-op-new']],
   ['Клавиатура', ['key', 'focus-order', 'menu-bar', 'group', 'menu-pick', 'cost', 'menu-desc', 'menu-context', 'menu-frame-edit']],
-  ['Сценарий и цель', ['scenario', 'scenario-settings', 'scenario-settings-research', 'goal-check', 'research', 'research-zone', 'stage', 'look', 'look-pick', 'look-fonts', 'look-font-pick', 'look-font-custom', 'field-inherit', 'operation-def', 'goal-check-multi', 'goal']],
+  ['Сценарий и цель', ['scenario', 'scenario-settings', 'scenario-settings-research', 'goal-check', 'research', 'stage', 'look', 'look-pick', 'look-fonts', 'look-font-pick', 'look-font-custom', 'field-inherit', 'operation-def', 'goal-check-multi', 'goal']],
   ['Устройства', ['device', 'variant', 'devices', 'devices-two', 'scene-mirror', 'paste-recalc', 'paste-clear']],
   ['Маршруты и карта', ['routes', 'route-new', 'route-edit', 'route-pick', 'map', 'map-select', 'map-link-sel', 'map-link', 'map-link-menu', 'map-opt', 'map-zoom', 'map-routes-off', 'scene-ms', 'scene-ms-place', 'scene-ms-draw', 'scene-ms-enter', 'scene-ms-link', 'scene-ms-fail', 'scene-ms-menu', 'scene-ms-menu-folded', 'map-link-action', 'scene-ms-all', 'scene-ms-final', 'scene-ms-key', 'scene-ms-final-event']],
   ['Прогон', ['run-device', 'run', 'run-done', 'run-axes', 'run-research', 'route-record', 'run-context']],

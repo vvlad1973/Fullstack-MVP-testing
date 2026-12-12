@@ -27,6 +27,15 @@ const READERS = {
  * @param {boolean} on the switch is on
  * @returns {string}
  */
+/**
+ * When the hint shows (owner, 2026-12-12): the count of steps without progress, with what such a step is, so the number
+ * reads without the specification (decision 98).
+ */
+export const HINT_STALLS = ff('Подсказка после шагов без продвижения подряд', inp('3', { label: 'Подсказка после шагов без продвижения подряд', w: 'var(--wf-size-72)' }), { desc: 'Шаг без продвижения — действие, которое не засчитало веху маршрута: промах, лишний шаг, отказ системы, уход с маршрута. Tab и прокрутка не считаются. Счётчик сбрасывают пройденная веха и закрытая подсказка' });
+
+/** The «Я закончил» button of a research scenario, with what it does (owner, 2026-12-12). */
+export const DONE_BUTTON = sw('Кнопка «Я закончил»', true, { desc: 'Кнопка на панели плеера: участник сам заявляет, что задание выполнено, — прогон завершается с исходом «Закончил сам». Выключена — прогон кончается только финалом, лимитом времени или «Выйти досрочно»' });
+
 const faultSwitch = (has, on) => sw('Неверный ввод — сбой', has && on, { dis: !has, desc: has ? 'Неверное значение при фиксации — сбой: штраф точности, шаг без продвижения. Выключен — значение судят только проверка цели, вехи и ветки' : 'Нужно верное значение' });
 
 /** Two fields side by side, DS form group that can shrink. */
@@ -42,7 +51,7 @@ export function scenarioPanel(o = {}) {
   const costs = [['Клик', '1'], ['Двойной клик', '1'], ['Правый клик', '1'], ['Наведение', '0,5'], ['Перетаскивание', '1,5'], ['Клавиши, Enter на зоне', '0,5'], ['Шаг фокуса', '0,5'], ['Фиксация поля', '1']];
   const time = two(ff('Норма', inp('2:30', { label: 'Норма времени' })), ff('Лимит', inp('5:00', { label: 'Лимит', ph: 'без лимита' })));
   const all = o.open === 'all';
-  const learner = col(`${sw('Подсказки, если застрял', true)}${ff('Показывать после шагов без продвижения', inp('3', { label: 'После шагов без продвижения', w: 'var(--wf-size-72)' }), { desc: 'Подряд, пока не засчитана веха маршрута. Шаги фокуса и прокрутка не считаются' })}${sw('Счётчик действий', false)}${sw('Счётчик ошибок', false)}${sw('Счётчик лишних шагов', false)}${o.research ? sw('Кнопка «Я закончил»', true) : ''}`, 1);
+  const learner = col(`${sw('Подсказки, если застрял', true)}${HINT_STALLS}${sw('Счётчик действий', false)}${sw('Счётчик ошибок', false)}${sw('Счётчик лишних шагов', false)}${o.research ? DONE_BUTTON : ''}`, 1);
   const costGrid = grid(['Действие', 'Шагов'], costs.map(([a, v]) => [a, inp(v, { label: a, w: 'var(--wf-size-72)' })]), { center: [1] });
   return `${phead('Сценарий', 'Регистрация входящего письма')}
 ${ff('Название', inp('Регистрация входящего письма', { label: 'Название' }))}
@@ -109,12 +118,12 @@ ${join}
 ${btn('Добавить условие', { v: 'ghost', s: 's', icon: 'plus' })}
 ${sw('Критичная', !!c.critical)}
 ${ff('Вес', inp(String(c.weight), { label: 'Вес', w: 'var(--wf-size-120)' }))}
-${txt(`Вес всех проверок ${total} · проверки одни для всех устройств и судятся в момент финала · финал «Монитор WUXGA» — вход на сцену «Документ зарегистрирован»`, 'body-s tone-muted')}`;
+${txt(`Вес всех проверок ${total} · проверки одни для всех устройств и выполняются в момент финала · финал «Монитор WUXGA» — вход на сцену «Документ зарегистрирован»`, 'body-s tone-muted')}`;
 }
 
 /**
  * The node «Цель» (decisions 86, 89): what the tree does not show — how the outcome is decided, the weights in total,
- * where each device's finale is and so where the checks are judged. The checks themselves are the node's children in the
+ * where each device's finale is and so where the checks run («Проверка достижения»). The checks themselves are the node's children in the
  * tree and are not repeated here (decision 21).
  * @returns {string}
  */
@@ -125,9 +134,9 @@ export function goalPanel() {
   const rest = checks.filter((x) => !x.critical);
   const finale = `<div class="tb-simed-routescene" onclick="showState(null,'scene-ms-final')" role="button" tabindex="0"><span class="tb-simed-routescene__ico">${ic('monitor', 14)}</span>${txt('Монитор WUXGA: вход на сцену «Документ зарегистрирован»', 'body-s')}${grow}${ic('chevron-right', 14)}</div>`;
   return `${phead('Сценарий', 'Цель')}
-${ff('Исход прогона', col(`${txt('Все проверки прошли — успех', 'body-s')}${txt('Не прошли только некритичные — частичный успех', 'body-s')}${txt('Не прошла критичная — провал', 'body-s')}`, 1), { desc: 'Проверки судятся в момент финала. «Провал» по реакции заканчивает прогон сразу, без проверок' })}
+${ff('Исход прогона', col(`${txt('Все проверки прошли — успех', 'body-s')}${txt('Не прошли только некритичные — частичный успех', 'body-s')}${txt('Не прошла критичная — провал', 'body-s')}`, 1), { desc: 'Проверки выполняются в момент финала. «Провал» по реакции заканчивает прогон сразу, без проверок' })}
 ${ff('Проверки', kvRows([['Всего', `${checks.length} · вес ${sum(checks)}`], ['Критичные', `${crit.length} · вес ${sum(crit)}`], ['Некритичные', `${rest.length} · вес ${sum(rest)}`]]), { desc: 'При частичном успехе балл — доля веса прошедших проверок. Засчитывать ли частичное выполнение, решают настройки оценки теста' })}
-${ff('Где судятся', `<div class="ou-stack ou-stack--gap-0">${finale}</div>`, { desc: 'Финал у каждого устройства свой — сцена, на которой стоят его реакции «Завершить прогон»; проверки одни для всех' })}`;
+${ff('Проверка достижения', `<div class="ou-stack ou-stack--gap-0">${finale}</div>`, { desc: 'Достижение цели проверяется, когда прогон доходит до финала устройства — сцены, на которой стоят его реакции «Завершить прогон». Финал у каждого устройства свой, проверки одни для всех' })}`;
 }
 
 /** Label and value rows, two columns. */

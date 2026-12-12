@@ -4,7 +4,7 @@
  * tree on the left, tiles with large previews of the current folder in the centre, the selected image's
  * properties on the right, and a preview window (double click or Space) with fit, zoom and ← → paging.
  */
-import { MEDIA, S, SCENE_TITLE, IMG, ic, btn, ibtn, row, grow, txt, sel, inp } from './lib.mjs';
+import { MEDIA, S, SCENE_TITLE, IMG, ic, btn, ibtn, row, col, grow, txt, sel, inp } from './lib.mjs';
 import { phead } from './shell.mjs';
 
 /** Readable names of the images (media `title`): what tiles, lists and file names on disk show. */
@@ -78,7 +78,7 @@ export const VIEWS = [['xl', 'Огромные значки'], ['l', 'Крупн
  * 2026-10-18, decision 50). While files
  * load it shows the progress and «Отменить загрузку»; when the upload is over it sums up what was loaded and, for a
  * new scenario, how many scenes were made, and closes with ×. Refused files live only here, each with its reason and
- * «Выбрать другой файл»: they are not images, so the library shows neither tiles nor rows for them.
+ * an icon button «Выбрать другой файл»: they are not images, so the library shows neither tiles nor rows for them.
  * @param {{folder?: string, uploads: {name: string, kb: string, pct?: number, err?: string}[], done?: number, scenes?: number, formats?: string}} o
  *   the open folder (absent — the library root); the files; the number loaded once the upload is over; scenes made;
  *   the accepted formats and limits shown when nothing was refused (absent — those of images)
@@ -88,7 +88,10 @@ export function uploadReport(o) {
   const refused = o.uploads.filter((u) => u.err);
   const loading = o.uploads.length - refused.length;
   const files = (n) => (n % 10 === 1 && n % 100 !== 11 ? 'файл' : n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 12 || n % 100 > 14) ? 'файла' : 'файлов');
-  const list = refused.map((u) => row(`${txt(`${u.name} — ${u.kb}, ${u.err.charAt(0).toLowerCase()}${u.err.slice(1)}`, 'body-s')}<button type="button" class="ou-banner__link">Выбрать другой файл</button>`)).join('');
+  // A refused file is two lines — the name, then the size and the reason muted — and an icon button (owner,
+  // 2026-12-12): a text link squeezed the reason into three lines in a narrow panel.
+  const reason = (u) => [u.kb, `${u.err.charAt(0).toLowerCase()}${u.err.slice(1)}`].filter(Boolean).join(' · ');
+  const list = col(refused.map((u) => row(`${col(`${txt(u.name, 'body-s')}${txt(reason(u), 'caption tone-muted')}`, 0)}${grow}${ibtn('upload', 'Выбрать другой файл', { s: 'xs' })}`)).join(''), 2);
   const over = o.done !== undefined;
   const title = over
     ? `Загружено ${o.done}${o.scenes !== undefined ? `, создано сцен ${o.scenes}` : ''}${refused.length ? `. Не загружено ${refused.length} ${files(refused.length)}` : ''}`

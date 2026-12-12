@@ -70,6 +70,21 @@ export const ACCEPTED = Object.freeze({
   'menu-desc': '2026-12-12', // 7.7
   'menu-context': '2026-12-12', // 7.8
   'menu-frame-edit': '2026-12-12', // 7.9
+  'scenario': '2026-12-12', // 8.1
+  'scenario-settings': '2026-12-12', // 8.2
+  'scenario-settings-research': '2026-12-12', // 8.3
+  'goal-check': '2026-12-12', // 8.4
+  'research': '2026-12-12', // 8.5
+  'stage': '2026-12-12', // 8.6
+  'look': '2026-12-12', // 8.7
+  'look-pick': '2026-12-12', // 8.8
+  'look-fonts': '2026-12-12', // 8.9
+  'look-font-pick': '2026-12-12', // 8.10
+  'look-font-custom': '2026-12-12', // 8.11
+  'field-inherit': '2026-12-12', // 8.12
+  'operation-def': '2026-12-12', // 8.13
+  'goal-check-multi': '2026-12-12', // 8.14
+  'goal': '2026-12-12', // 8.15
   'checks': '2026-12-12', // 13.1
   'checks-clean': '2026-12-12', // 13.2
   'save-dirty': '2026-12-12', // 13.3
