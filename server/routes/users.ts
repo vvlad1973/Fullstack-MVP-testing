@@ -4,8 +4,22 @@ import { config, appBaseUrl } from "../config";
 import { storage } from "../storage";
 import { requirePermission } from "../middleware/auth";
 import { respondWorkbookReadError } from "../middleware/upload";
-import { getEffectiveRoles, isSuperadmin } from "../services/access";
-import { validateRoleChange, isStoredRole, type StoredRole } from "@shared/access";
+import {
+  CREDENTIALS_PROTECTED,
+  isReservedEmail,
+  isSuperadmin,
+  RESERVED_EMAIL,
+} from "../services/access";
+import {
+  effectiveRoles,
+  isStoredRole,
+  mayManageCredentials,
+  ROLES,
+  validateRoleChange,
+  type StoredRole,
+} from "@shared/access";
+import type { User } from "@shared/schema";
+import { hashEmail } from "../utils/crypto";
 import { sendInviteEmail } from "../email";
 import { isDeletedUser } from "@shared/users/deleted-user";
 import {
@@ -129,6 +143,37 @@ export function toUserResponse<T extends { passwordHash?: unknown; emailHash?: u
   return visible;
 }
 
+/** Whether the acting user is a superadmin. */
+function actorIsSuperadmin(req: Request): boolean {
+  return (req.effectiveRoles ?? []).includes(ROLES.SUPERADMIN);
+}
+
+/**
+ * Whether the password, address and status of the account are closed to the reader (FIX-002).
+ * Goes out with the account, so the screen disables exactly what the server would refuse.
+ *
+ * @param req Request of the reader; its effective roles come from the permission gate.
+ * @param user Account being shown or changed.
+ * @param storedRoles Stored roles of that account.
+ */
+function credentialsLocked(req: Request, user: User, storedRoles: readonly StoredRole[]): boolean {
+  return !mayManageCredentials({
+    actorRoles: req.effectiveRoles ?? [],
+    targetRoles: effectiveRoles(storedRoles, isSuperadmin(user)),
+  });
+}
+
+/**
+ * Refuse a change of a protected account's password, address or status.
+ *
+ * @returns `true` when the answer has been sent and the handler must stop.
+ */
+async function refusedAsProtected(req: Request, res: Response, target: User): Promise<boolean> {
+  if (!credentialsLocked(req, target, await storage.getUserRoles(target.id))) return false;
+  res.status(403).json(CREDENTIALS_PROTECTED);
+  return true;
+}
+
 const router = Router();
 
 // GET /api/users - Список пользователей
@@ -139,7 +184,7 @@ router.get("/", requirePermission("users.read"), async (req, res) => {
       users.map(async (user) => {
         const groups = await storage.getUserGroups(user.id);
         const roles = await storage.getUserRoles(user.id);
-        return { ...toUserResponse(user), roles, groups };
+        return { ...toUserResponse(user), roles, groups, credentialsLocked: credentialsLocked(req, user, roles) };
       })
     );
     res.json(usersWithGroups);
@@ -240,7 +285,8 @@ router.get("/:id", requirePermission("users.read"), rejectDeletedTarget, async (
       return res.status(404).json({ error: "User not found" });
     }
     const groups = await storage.getUserGroups(user.id);
-    res.json({ ...toUserResponse(user), roles: await storage.getUserRoles(user.id), groups });
+    const roles = await storage.getUserRoles(user.id);
+    res.json({ ...toUserResponse(user), roles, groups, credentialsLocked: credentialsLocked(req, user, roles) });
   } catch (error) {
     logger.error("Get user error: " + (error as Error).message);
     res.status(500).json({ error: "Failed to get user" });
@@ -311,6 +357,12 @@ router.post("/", requirePermission("users.create"), async (req, res) => {
     const existingUser = await storage.getUserByEmail(email);
     if (existingUser) {
       return res.status(400).json({ error: "User with this email already exists" });
+    }
+
+    // FIX-002: an external participant never gets a superadmin address, whoever asks: it signs in
+    // by a link sent around, and the address would make that link a superadmin's.
+    if (isReservedEmail(email) && (external || !actorIsSuperadmin(req))) {
+      return res.status(403).json(RESERVED_EMAIL);
     }
 
     // Org fields and linking keys (org-structure plan, task 1): allowed for an
@@ -484,8 +536,13 @@ router.put("/:id", requirePermission("users.manage"), rejectDeletedTarget, async
       return res.status(404).json({ error: "User not found" });
     }
 
-    // Проверяем уникальность email если он меняется
-    if (email && email !== existingUser.email) {
+    // The form sends the address on every save, so a change is told by the hash: the stored one is
+    // case-insensitive, and the same address in another case is neither a change nor a conflict.
+    if (email && hashEmail(email) !== existingUser.emailHash) {
+      if (await refusedAsProtected(req, res, existingUser)) return;
+      if (isReservedEmail(email) && !actorIsSuperadmin(req)) {
+        return res.status(403).json(RESERVED_EMAIL);
+      }
       const userWithEmail = await storage.getUserByEmail(email);
       if (userWithEmail) {
         return res.status(400).json({ error: "Email already in use" });
@@ -562,6 +619,8 @@ router.post("/:id/reset-password", requirePermission("users.manage"), rejectDele
       return res.status(404).json({ error: "User not found" });
     }
 
+    if (await refusedAsProtected(req, res, user)) return;
+
     await storage.updateUserPassword(user.id, newPassword);
     await storage.updateUser(user.id, { mustChangePassword: true });
     audit.passwordReset(user.id);
@@ -580,6 +639,7 @@ router.post("/:id/deactivate", requirePermission("users.manage"), rejectDeletedT
       return res.status(404).json({ error: "User not found" });
     }
 
+    if (await refusedAsProtected(req, res, user)) return;
     if (isSuperadmin(user)) {
       return res.status(400).json({ error: "Cannot deactivate a superadmin account" });
     }
@@ -600,6 +660,8 @@ router.post("/:id/activate", requirePermission("users.manage"), rejectDeletedTar
     if (!user) {
       return res.status(404).json({ error: "User not found" });
     }
+
+    if (await refusedAsProtected(req, res, user)) return;
 
     await storage.activateUser(user.id);
     audit.userActivate(user.id);
@@ -866,6 +928,14 @@ router.post("/bulk-preview", requirePermission("users.create"), upload.single("f
       const validRole = role === "author" ? "author" : "learner";
       const existing = await storage.getUserByEmail(email);
 
+      // FIX-002: a superadmin address nobody holds yet is not handed out by a list.
+      if (!existing && isReservedEmail(email) && !actorIsSuperadmin(req)) {
+        return {
+          idx, email, name, role: validRole, groupName, groupId: null, groupFound: false,
+          status: "error", error: RESERVED_EMAIL.error,
+        };
+      }
+
       // Э6 (2026-10-02): a new row with a role above the uploader's ceiling is an error IN THE
       // PREVIEW, not a surprise in the import report — a manager sees it before anything is written.
       // An existing account's roles are never touched by a list, so only new rows are checked.
@@ -1044,6 +1114,12 @@ router.post("/bulk-import", requirePermission("users.create"), async (req, res) 
         });
         if (!rowCeiling.ok) {
           errors.push(`${row.email}: ${rowCeiling.reason ?? "role not allowed"}`);
+          continue;
+        }
+
+        // The rows come back from the browser, so the preview's verdict is checked again.
+        if (isReservedEmail(row.email) && !actorIsSuperadmin(req)) {
+          errors.push(`${row.email}: ${RESERVED_EMAIL.error}`);
           continue;
         }
 

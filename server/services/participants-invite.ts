@@ -11,6 +11,7 @@
  * operator confirms rows carrying the very statuses the run acts on.
  */
 import { readWorkbookFromBuffer, sheetToObjects } from "../utils/excel";
+import { isReservedEmail, RESERVED_EMAIL } from "./access";
 import { deliverAssignmentLink, resolveAssignmentTokenExpiry } from "./assignment-link";
 import type { IStorage } from "../storage";
 import type { User } from "@shared/schema";
@@ -216,7 +217,14 @@ export async function classifyParticipants(
     }
 
     const user = await ctx.storage.getUserByEmail(row.email);
-    if (!user) return { ...row, status: "new", userId: null };
+    if (!user) {
+      // FIX-002: an invited participant is created without a superadmin, so a superadmin address
+      // nobody holds yet must not become an account here.
+      if (isReservedEmail(row.email)) {
+        return { ...row, status: "error", userId: null, error: RESERVED_EMAIL.error };
+      }
+      return { ...row, status: "new", userId: null };
+    }
     if (isBlockedStatus(user.status)) {
       return { ...row, status: "error", userId: user.id, error: "Учётная запись деактивирована" };
     }
@@ -371,6 +379,9 @@ async function resolveParticipant(
     }
     return { user: existing, created: false };
   }
+
+  // Checked again after the preview: the confirmed rows come back from the browser.
+  if (isReservedEmail(row.email)) throw new Error(RESERVED_EMAIL.error);
 
   const user = await ctx.storage.createUser({
     ...org,

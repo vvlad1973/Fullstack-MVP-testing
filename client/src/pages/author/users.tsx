@@ -91,6 +91,11 @@ interface User {
   unit?: string | null;
   position?: string | null;
   status: "pending" | "active" | "inactive";
+  /**
+   * FIX-002: password, address and blocking of this account are closed to the reader (it is an
+   * administrator's or a superadmin's). The server decides; absent means open.
+   */
+  credentialsLocked?: boolean;
   mustChangePassword: boolean;
   gdprConsent: boolean;
   lastLoginAt: string | null;
@@ -110,12 +115,22 @@ class LinkingKeyConflict extends Error {
   }
 }
 
+/** A refusal whose reason the server has already put into words for the person at the screen. */
+class ExplainedRefusal extends Error {}
+
+/** Refusal codes of the users API that carry such a text. */
+const EXPLAINED_CODES: readonly unknown[] = ["reserved_email", "credentials_protected"];
+
+/** Why a menu item of an account with locked credentials is dead. */
+const LOCKED_META = "Только суперадминистратор";
+
 /** Throw the right error for a refused user save. */
 async function refusalOf(res: Response, fallback: string): Promise<Error> {
   const body = await res.json().catch(() => ({}));
   if (res.status === 409 && (body.field === "lmsLearnerId" || body.field === "externalKey")) {
     return new LinkingKeyConflict(body.field, body.error ?? fallback);
   }
+  if (EXPLAINED_CODES.includes(body.code) && body.error) return new ExplainedRefusal(body.error);
   return new Error(body.error || fallback);
 }
 
@@ -280,8 +295,8 @@ export default function UsersPage() {
       resetForm();
       toast({ tone: "success", title: t.users.userCreated, description: t.users.userCreatedDescription });
       // The account exists either way, so this is a second, weaker signal: the
-      // letter that WAS asked for never left (SMTP off — the link is in the
-      // server log, and the row menu can re-send it).
+      // letter that WAS asked for never left (the row menu can re-send it, or set
+      // a password by hand).
       if (variables.sendInvite && !data.inviteSent) {
         toast({
           tone: "warning",
@@ -299,9 +314,11 @@ export default function UsersPage() {
       toast({
         tone: "error",
         title: t.common.error,
-        description: error.message === "User with this email already exists"
-          ? t.users.emailAlreadyExists
-          : t.users.failedToCreate,
+        description: error instanceof ExplainedRefusal
+          ? error.message
+          : error.message === "User with this email already exists"
+            ? t.users.emailAlreadyExists
+            : t.users.failedToCreate,
       });
     },
   });
@@ -353,9 +370,11 @@ export default function UsersPage() {
       toast({
         tone: "error",
         title: t.common.error,
-        description: error.message === "User with this email already exists"
-          ? t.users.emailAlreadyExists
-          : t.users.failedToUpdate,
+        description: error instanceof ExplainedRefusal
+          ? error.message
+          : error.message === "User with this email already exists"
+            ? t.users.emailAlreadyExists
+            : t.users.failedToUpdate,
       });
     },
   });
@@ -763,8 +782,8 @@ export default function UsersPage() {
           <MenuItem
             icon={<KeyRound size={16} />}
             title={t.users.resetPassword}
-            meta={u.isExternal ? "У внешнего участника пароля нет" : undefined}
-            disabled={u.isExternal}
+            meta={u.isExternal ? "У внешнего участника пароля нет" : u.credentialsLocked ? LOCKED_META : undefined}
+            disabled={u.isExternal || u.credentialsLocked}
             onClick={() => openResetPasswordDialog(u)}
           />
           {/* Only a never-signed-in account: the letter carries a password-setup
@@ -799,9 +818,22 @@ export default function UsersPage() {
           )}
           <MenuDivider />
           {u.status === "inactive" ? (
-            <MenuItem icon={<UserCheck size={16} />} onClick={() => activateUserMutation.mutate(u.id)}>{t.users.activate}</MenuItem>
+            <MenuItem
+              icon={<UserCheck size={16} />}
+              title={t.users.activate}
+              meta={u.credentialsLocked ? LOCKED_META : undefined}
+              disabled={u.credentialsLocked}
+              onClick={() => activateUserMutation.mutate(u.id)}
+            />
           ) : (
-            <MenuItem danger icon={<UserX size={16} />} onClick={() => openDeactivateDialog(u)}>{t.users.deactivate}</MenuItem>
+            <MenuItem
+              danger
+              icon={<UserX size={16} />}
+              title={t.users.deactivate}
+              meta={u.credentialsLocked ? LOCKED_META : undefined}
+              disabled={u.credentialsLocked}
+              onClick={() => openDeactivateDialog(u)}
+            />
           )}
           {/* Deletion (design 2026-12-23): last, after its own divider, superadmin only. The own
               row keeps the item, dead, with the reason — like «Сбросить пароль» of an external
@@ -1186,6 +1218,12 @@ export default function UsersPage() {
             required={Boolean(selectedUser?.email)}
             type="email"
             fullWidth
+            disabled={selectedUser?.credentialsLocked}
+            hint={
+              selectedUser?.credentialsLocked
+                ? "Адрес администратора меняет только суперадминистратор"
+                : undefined
+            }
             value={formData.email}
             onChange={(e) => setFormData({ ...formData, email: e.target.value })}
           />

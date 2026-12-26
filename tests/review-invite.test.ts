@@ -29,6 +29,10 @@ const { storageMock, emailMock } = vi.hoisted(() => ({
 }));
 
 vi.mock("../server/email", () => emailMock);
+vi.mock("../server/superadmin", async () => {
+  const { hashEmail } = await vi.importActual<typeof import("../server/utils/crypto")>("../server/utils/crypto");
+  return { isSuperadminEmailHash: (h: string) => h === hashEmail("root@x.test"), superadminEmails: () => [] };
+});
 vi.mock("../server/logger", () => ({ logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } }));
 
 import { inviteReviewers } from "../server/services/review-invite";
@@ -85,6 +89,13 @@ describe("inviteReviewers", () => {
       expect.objectContaining({ email: "new@x.test", isExternal: true, passwordHash: null, status: "pending" }),
     );
     expect(storageMock.setUserRoles).toHaveBeenCalledWith("new-user", ["learner"], "author-1");
+  });
+
+  it("закреплённый адрес суперадминистратора: учётка не заводится, строка в отказах, остальные идут", async () => {
+    const report = await run([{ email: "Root@x.test" }, { email: "expert@x.test" }]);
+    expect(storageMock.createUser).toHaveBeenCalledTimes(1);
+    expect(report.failed).toEqual([{ email: "Root@x.test", reason: expect.stringContaining("закреплён") }]);
+    expect(report.invited).toBe(1);
   });
 
   it("существующую учётку не переводит во внешние — обратного пути нет", async () => {

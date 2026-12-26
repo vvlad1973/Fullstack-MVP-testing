@@ -4,6 +4,7 @@ import { describe, it, expect } from "vitest";
 import {
   assignableRoles,
   canAssignRole,
+  mayManageCredentials,
   validateRoleChange,
   ROLES,
 } from "@shared/access";
@@ -157,5 +158,32 @@ describe("validateRoleChange", () => {
       requestedRoles: [ROLES.AUTHOR, ROLES.MANAGER],
     });
     expect(res.ok).toBe(true);
+  });
+});
+
+/**
+ * FIX-002: whoever sets the password or the address of an account owns it, so the accounts whose
+ * roles an administrator may not touch must not be reachable through their credentials either.
+ */
+describe("mayManageCredentials", () => {
+  it("superadmin may manage the credentials of anyone", () => {
+    for (const target of [ROLES.SUPERADMIN, ROLES.ADMINISTRATOR, ROLES.DEVELOPER, ROLES.LEARNER]) {
+      expect(mayManageCredentials({ actorRoles: [ROLES.SUPERADMIN], targetRoles: [target] })).toBe(true);
+    }
+  });
+
+  it("administrator may not manage an administrator or a superadmin, whatever else they hold", () => {
+    const actorRoles = [ROLES.ADMINISTRATOR];
+    expect(mayManageCredentials({ actorRoles, targetRoles: [ROLES.ADMINISTRATOR] })).toBe(false);
+    expect(mayManageCredentials({ actorRoles, targetRoles: [ROLES.ADMINISTRATOR, ROLES.AUTHOR] })).toBe(false);
+    expect(mayManageCredentials({ actorRoles, targetRoles: [ROLES.SUPERADMIN] })).toBe(false);
+    expect(mayManageCredentials({ actorRoles, targetRoles: [ROLES.SUPERADMIN, ROLES.LEARNER] })).toBe(false);
+  });
+
+  it("administrator may manage everyone below", () => {
+    const actorRoles = [ROLES.ADMINISTRATOR];
+    for (const targetRoles of [[ROLES.DEVELOPER], [ROLES.AUTHOR], [ROLES.MANAGER], [ROLES.LEARNER], []]) {
+      expect(mayManageCredentials({ actorRoles, targetRoles })).toBe(true);
+    }
   });
 });

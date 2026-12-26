@@ -18,7 +18,8 @@ const { storageMock } = vi.hoisted(() => ({
     getMeasurementsForQuestions: vi.fn(), getTopicPageRefs: vi.fn(),
     getAdaptiveLevels: vi.fn(),
     getUsers: vi.fn(), getUser: vi.fn(), getUserByEmail: vi.fn(), createUser: vi.fn(),
-    getUserRoles: vi.fn().mockResolvedValue(["administrator"]), setUserRoles: vi.fn(),
+    // "u1" is the learner being managed; everybody else, the acting user included, is an administrator.
+    getUserRoles: vi.fn(async (id: string) => (id === "u1" ? ["learner"] : ["administrator"])), setUserRoles: vi.fn(),
     updateUser: vi.fn(), updateUserPassword: vi.fn(), deactivateUser: vi.fn(),
     activateUser: vi.fn(), deleteAttemptsByUserAndTest: vi.fn(),
     getAttemptsByUser: vi.fn(), getTests: vi.fn(),
@@ -322,6 +323,7 @@ describe("Users routes", () => {
   it("PUT /:id — returns 400 when email already taken by another user", async () => {
     storageMock.getUser
       .mockResolvedValueOnce(authorUser)
+      .mockResolvedValueOnce(dbUser)  // rejectDeletedTarget guard
       .mockResolvedValueOnce(dbUser);
     storageMock.getUserByEmail.mockResolvedValue({ ...dbUser, id: "other" });
     const res = await asAuthor(request(app).put("/api/users/u1").send({ email: "taken@test.com" }));
@@ -362,6 +364,7 @@ describe("Users routes", () => {
   it("POST /:id/deactivate — allows deactivating a non-superadmin (PRD-13: author-protection removed)", async () => {
     storageMock.getUser
       .mockResolvedValueOnce(authorUser)      // middleware
+      .mockResolvedValueOnce({ ...dbUser, role: "author" })  // rejectDeletedTarget guard
       .mockResolvedValueOnce({ ...dbUser, role: "author" }); // target user
     storageMock.deactivateUser.mockResolvedValue(undefined);
     const res = await asAuthor(request(app).post("/api/users/u1/deactivate"));

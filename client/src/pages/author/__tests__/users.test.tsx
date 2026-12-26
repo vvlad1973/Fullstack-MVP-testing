@@ -31,6 +31,7 @@ interface MockUser {
   lastLoginAt: string | null;
   expiresAt: string | null;
   createdAt: string;
+  credentialsLocked?: boolean;
 }
 
 const adminUser: MockUser = {
@@ -296,6 +297,78 @@ describe("<UsersPage />", () => {
     );
   });
 
+  it("closes password, blocking and unblocking of a row whose credentials are locked", async () => {
+    // FIX-002: the server refuses these to anyone but a superadmin; the menu says so up front.
+    usersData = [
+      { ...adminUser, credentialsLocked: true },
+      { ...adminUser, id: "u-blocked", email: "blocked@test.dev", status: "inactive", credentialsLocked: true },
+      { ...learnerUser, credentialsLocked: false },
+    ];
+    renderPage();
+    await screen.findByText("admin@test.dev");
+
+    fireEvent.click(screen.getAllByLabelText("Действия")[0]);
+    for (const name of [/Сбросить пароль/, /Заблокировать/]) {
+      const item = await screen.findByRole("menuitem", { name });
+      expect(item).toBeDisabled();
+      expect(item).toHaveTextContent("Только суперадминистратор");
+    }
+    expect(screen.getByRole("menuitem", { name: "Редактировать" })).toBeEnabled();
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
+
+    fireEvent.click(screen.getAllByLabelText("Действия")[1]);
+    const activate = await screen.findByRole("menuitem", { name: /Активировать/ });
+    expect(activate).toBeDisabled();
+    expect(activate).toHaveTextContent("Только суперадминистратор");
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
+
+    fireEvent.click(screen.getAllByLabelText("Действия")[2]);
+    await waitFor(() => expect(screen.getByRole("menuitem", { name: "Активировать" })).toBeEnabled());
+    expect(screen.getByRole("menuitem", { name: "Сбросить пароль" })).toBeEnabled();
+    expect(screen.queryByText("Только суперадминистратор")).not.toBeInTheDocument();
+  });
+
+  it("closes only the address in the edit drawer: the name is still saved", async () => {
+    usersData = [{ ...adminUser, credentialsLocked: true }];
+    renderPage();
+    await screen.findByText("admin@test.dev");
+    fireEvent.click(screen.getAllByLabelText("Действия")[0]);
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Редактировать" }));
+
+    expect(await screen.findByDisplayValue("admin@test.dev")).toBeDisabled();
+    expect(screen.getByText("Адрес администратора меняет только суперадминистратор")).toBeInTheDocument();
+    fireEvent.change(screen.getByDisplayValue("Админ Тест"), { target: { value: "Новое имя" } });
+    fireEvent.click(screen.getByRole("button", { name: "Сохранить" }));
+    await waitFor(() => {
+      const call = fetchMock.mock.calls.find(([url, options]) =>
+        String(url) === "/api/users/u-admin" && (options?.method ?? "").toUpperCase() === "PUT");
+      expect(JSON.parse((call![1] as RequestInit).body as string).name).toBe("Новое имя");
+    });
+  });
+
+  it("shows the server's own words when the address is reserved, on create and on edit", async () => {
+    const refusal = { code: "reserved_email", error: "Этот адрес закреплён за суперадминистратором" };
+    fetchMock = vi.fn(async (url: string, options?: RequestInit) => {
+      if ((options?.method ?? "GET").toUpperCase() !== "GET") return jsonResponse(refusal, false, 403);
+      return jsonResponse(String(url) === "/api/users" ? usersData : []);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    renderPage();
+    await screen.findByText("learner@test.dev");
+
+    fireEvent.click(screen.getAllByLabelText("Действия")[1]);
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Редактировать" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Сохранить" }));
+    await waitFor(() => expect(screen.getAllByText(refusal.error)).toHaveLength(1));
+    fireEvent.click(screen.getByRole("button", { name: "Отмена" }));
+
+    fireEvent.click(await screen.findByRole("button", { name: "Создать пользователя" }));
+    fireEvent.change(await screen.findByPlaceholderText("user@example.com"), { target: { value: "root@test.dev" } });
+    fireEvent.change(screen.getByPlaceholderText("Минимум 8 символов"), { target: { value: "Passw0rd!42" } });
+    fireEvent.click(screen.getByRole("button", { name: "Создать" }));
+    await waitFor(() => expect(screen.getAllByText(refusal.error)).toHaveLength(2));
+  });
+
   it("re-sends the invitation for a pending user (POST .../invite)", async () => {
     renderPage();
     await screen.findByText("pending@test.dev");
@@ -308,6 +381,23 @@ describe("<UsersPage />", () => {
         expect.objectContaining({ method: "POST" }),
       ),
     );
+  });
+
+  it("a letter that did not leave says what to do next, not where to look for the link", async () => {
+    // The link is no longer written to the server log outside development (FIX-003).
+    fetchMock = vi.fn(async (url: string, options?: RequestInit) => {
+      if (String(url).endsWith("/invite")) return jsonResponse({ success: true, sent: false });
+      if ((options?.method ?? "GET").toUpperCase() !== "GET") return jsonResponse({ id: "ok" });
+      return jsonResponse(String(url) === "/api/users" ? usersData : []);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    renderPage();
+    await screen.findByText("pending@test.dev");
+    fireEvent.click(screen.getAllByLabelText("Действия")[2]);
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Отправить приглашение" }));
+    expect(await screen.findByText("Письмо не отправлено")).toBeInTheDocument();
+    expect(screen.getByText(/Отправьте приглашение ещё раз или задайте пароль сами/)).toBeInTheDocument();
+    expect(screen.queryByText(/журнал/)).not.toBeInTheDocument();
   });
 
   it("offers no invitation for an account that has already signed in", async () => {

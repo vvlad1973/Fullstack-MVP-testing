@@ -14,6 +14,10 @@
  * - manager: `learner`, and only when creating a user;
  * - others: none.
  *
+ * The same ceiling covers the credentials of an account ({@link mayManageCredentials}):
+ * whoever sets a password or an address can sign in as that account, so protecting
+ * the roles alone would leave a way around them.
+ *
  * Normative source: docs/specs/access-control/role-model.md (section 7).
  */
 
@@ -132,4 +136,24 @@ export function validateRoleChange(input: RoleChangeInput): RoleChangeResult {
   }
 
   return { ok: true };
+}
+
+/**
+ * Whether the actor may set the password or the address of the target, or block and
+ * unblock it (FIX-002). A superadmin may do it to anyone; the account of an
+ * administrator or of a superadmin is closed to everybody else, its owner included —
+ * the owner changes the password through the ordinary password change.
+ *
+ * Decides the ceiling only: the capability to manage users at all is checked separately.
+ *
+ * @param input.actorRoles Effective roles of the actor.
+ * @param input.targetRoles Effective roles of the target, the configuration superadmin included.
+ * @returns `true` when the change is within the actor's reach.
+ */
+export function mayManageCredentials(input: {
+  actorRoles: readonly Role[];
+  targetRoles: readonly Role[];
+}): boolean {
+  if (input.actorRoles.includes(ROLES.SUPERADMIN)) return true;
+  return !input.targetRoles.includes(ROLES.ADMINISTRATOR) && !input.targetRoles.includes(ROLES.SUPERADMIN);
 }

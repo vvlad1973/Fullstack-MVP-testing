@@ -51,15 +51,16 @@ vi.mock("../server/email", () => ({
 }));
 // Superadmin resolution is derived from config; mock the seam so the flag is
 // deterministic (emailHash "superadmin-hash" = superadmin) without initConfig.
+// "reserved@test.com" is a configured superadmin address no account holds yet.
 vi.mock("../server/superadmin", () => ({
-  isSuperadminEmailHash: (h: string | null | undefined) => h === "superadmin-hash",
+  isSuperadminEmailHash: (h: string | null | undefined) =>
+    h === "superadmin-hash" || h === "hash:reserved@test.com",
   superadminEmails: () => [],
 }));
-// Email encrypt/hash lives behind the mocked storage layer, so users.ts never
-// reaches this module in these tests; the mock is included per the harness
-// convention (and to keep the module graph inert if it were ever pulled in).
+// Readable hashes: the route compares the hash of the submitted address with the
+// stored one, normalised (case, spaces) exactly like the real `hashEmail`.
 vi.mock("../server/utils/crypto", () => ({
-  hashEmail: (e: string) => `hash:${e}`,
+  hashEmail: (e: string) => `hash:${e.toLowerCase().trim()}`,
   encryptEmail: async (e: string) => `enc:${e}`,
   decryptEmail: async (e: string) => e,
   verifyEmailHash: () => true,
@@ -82,6 +83,10 @@ const authorUser = { ...base, id: "author1", email: "author@test.com", name: "Au
 const managerUser = { ...base, id: "manager1", email: "manager@test.com", name: "Manager", role: "manager" };
 const learnerUser = { ...base, id: "learner1", email: "learner@test.com", name: "Learner", role: "learner" };
 const targetUser = { ...base, id: "target1", email: "target@test.com", name: "Target", role: "learner" };
+const adminTarget = {
+  ...base, id: "admin2", email: "admin2@test.com", emailHash: "hash:admin2@test.com",
+  name: "Second Admin", role: "administrator",
+};
 const superUser = { ...base, id: "super1", email: "root@test.com", name: "Root", role: "learner", emailHash: "superadmin-hash" };
 
 const dbTest = { id: "test1", title: "Test 1", mode: "standard", maxAttempts: 3, createdAt: new Date() };
@@ -104,6 +109,7 @@ function as(req: request.Test, uid: string) { return req.set("x-test-user", uid)
 const asAuthor = (req: request.Test) => as(req, "author1");
 const asManager = (req: request.Test) => as(req, "manager1");
 const asLearner = (req: request.Test) => as(req, "learner1");
+const asSuper = (req: request.Test) => as(req, "super1");
 
 async function makeXlsx(rows: string[][]): Promise<Buffer> {
   const wb = new ExcelJS.Workbook();
@@ -125,6 +131,7 @@ beforeEach(() => {
       case "learner1": return Promise.resolve(learnerUser);
       case "target1": return Promise.resolve(targetUser);
       case "super1": return Promise.resolve(superUser);
+      case "admin2": return Promise.resolve(adminTarget);
       default: return Promise.resolve(undefined);
     }
   });
@@ -313,8 +320,8 @@ describe("POST /api/users/:id/deactivate — branches", () => {
     expect(res.status).toBe(404);
   });
 
-  it("returns 400 when target is a superadmin", async () => {
-    const res = await asAuthor(request(makeApp()).post("/api/users/super1/deactivate"));
+  it("returns 400 when a superadmin blocks a superadmin", async () => {
+    const res = await asSuper(request(makeApp()).post("/api/users/super1/deactivate"));
     expect(res.status).toBe(400);
     expect(res.body.error).toMatch(/superadmin/i);
     expect(storageMock.deactivateUser).not.toHaveBeenCalled();
@@ -527,5 +534,151 @@ describe("POST /api/users/bulk-import — edge branches", () => {
     // The addUserToGroup rejection is caught inline and logged, not surfaced.
     expect(res.body.created).toBe(1);
     expect(res.body.errors).toHaveLength(0);
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// FIX-002: the credentials of an administrator belong to a superadmin alone
+// ─────────────────────────────────────────────────────────────────────────────
+describe("protected credentials", () => {
+  /** Nothing about the account may change when the request is refused. */
+  function expectNoWrites() {
+    expect(storageMock.updateUserPassword).not.toHaveBeenCalled();
+    expect(storageMock.updateUser).not.toHaveBeenCalled();
+    expect(storageMock.deactivateUser).not.toHaveBeenCalled();
+    expect(storageMock.activateUser).not.toHaveBeenCalled();
+    expect(storageMock.setUserGroups).not.toHaveBeenCalled();
+  }
+
+  const actions = [
+    ["reset-password", { newPassword: "longenough" }],
+    ["deactivate", {}],
+    ["activate", {}],
+  ] as const;
+
+  for (const [action, body] of actions) {
+    // "author1" is the acting administrator itself: no exception for the own row.
+    for (const id of ["admin2", "author1", "super1"]) {
+      it(`administrator: ${action} on ${id} is refused`, async () => {
+        const res = await asAuthor(request(makeApp()).post(`/api/users/${id}/${action}`).send(body));
+        expect(res.status).toBe(403);
+        expect(res.body.code).toBe("credentials_protected");
+        expectNoWrites();
+      });
+    }
+
+    it(`superadmin: ${action} on an administrator passes`, async () => {
+      const res = await asSuper(request(makeApp()).post(`/api/users/admin2/${action}`).send(body));
+      expect(res.status).toBe(200);
+    });
+
+    it(`administrator: ${action} on a learner passes`, async () => {
+      const res = await asAuthor(request(makeApp()).post(`/api/users/target1/${action}`).send(body));
+      expect(res.status).toBe(200);
+    });
+  }
+
+  for (const id of ["admin2", "super1"]) {
+    it(`administrator: a new address for ${id} is refused`, async () => {
+      const res = await asAuthor(request(makeApp()).put(`/api/users/${id}`)
+        .send({ email: "attacker@test.com", name: "Renamed", groupIds: ["grp1"] }));
+      expect(res.status).toBe(403);
+      expect(res.body.code).toBe("credentials_protected");
+      expectNoWrites();
+    });
+  }
+
+  it("administrator: the same address in another case does not block the rename", async () => {
+    // The lookup finds the account itself: an address equal to its own is not a conflict.
+    storageMock.getUserByEmail.mockResolvedValue(adminTarget);
+    storageMock.updateUser.mockResolvedValue({ ...adminTarget, name: "Renamed" });
+    const res = await asAuthor(request(makeApp()).put("/api/users/admin2")
+      .send({ email: " Admin2@Test.com ", name: "Renamed" }));
+    expect(res.status).toBe(200);
+    expect(storageMock.updateUser).toHaveBeenCalledWith("admin2", expect.objectContaining({ name: "Renamed" }));
+  });
+
+  it("superadmin: a new address for an administrator passes", async () => {
+    storageMock.updateUser.mockResolvedValue({ ...adminTarget, email: "fresh@test.com" });
+    const res = await asSuper(request(makeApp()).put("/api/users/admin2").send({ email: "fresh@test.com" }));
+    expect(res.status).toBe(200);
+  });
+
+  it("the list and the card tell the reader whose credentials are locked", async () => {
+    storageMock.getUsers.mockResolvedValue([targetUser, adminTarget, superUser]);
+    const locked = (body: { id: string; credentialsLocked: boolean }[]) =>
+      Object.fromEntries(body.map((u) => [u.id, u.credentialsLocked]));
+
+    const forAdmin = await asAuthor(request(makeApp()).get("/api/users"));
+    expect(locked(forAdmin.body)).toEqual({ target1: false, admin2: true, super1: true });
+    const forSuper = await asSuper(request(makeApp()).get("/api/users"));
+    expect(locked(forSuper.body)).toEqual({ target1: false, admin2: false, super1: false });
+
+    expect((await asAuthor(request(makeApp()).get("/api/users/admin2"))).body.credentialsLocked).toBe(true);
+    expect((await asAuthor(request(makeApp()).get("/api/users/target1"))).body.credentialsLocked).toBe(false);
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// FIX-002: an address from SUPERADMIN_EMAILS carries superadmin power with it
+// ─────────────────────────────────────────────────────────────────────────────
+describe("reserved superadmin address", () => {
+  const reserved = "Reserved@test.com";
+
+  it("administrator may not move an account onto it", async () => {
+    const res = await asAuthor(request(makeApp()).put("/api/users/target1").send({ email: reserved, name: "X" }));
+    expect(res.status).toBe(403);
+    expect(res.body.code).toBe("reserved_email");
+    expect(storageMock.updateUser).not.toHaveBeenCalled();
+  });
+
+  it("administrator and manager may not create an account with it", async () => {
+    for (const actor of [asAuthor, asManager]) {
+      const res = await actor(request(makeApp()).post("/api/users").send({ email: reserved, password: "pass123" }));
+      expect(res.status).toBe(403);
+      expect(res.body.code).toBe("reserved_email");
+    }
+    expect(storageMock.createUser).not.toHaveBeenCalled();
+  });
+
+  it("superadmin may do both, but not as an external participant", async () => {
+    storageMock.createUser.mockResolvedValue({ ...targetUser, id: "u1" });
+    storageMock.updateUser.mockResolvedValue(targetUser);
+    expect((await asSuper(request(makeApp()).put("/api/users/target1").send({ email: reserved }))).status).toBe(200);
+    expect((await asSuper(request(makeApp()).post("/api/users")
+      .send({ email: reserved, password: "pass123" }))).status).toBe(201);
+
+    storageMock.createUser.mockClear();
+    const external = await asSuper(request(makeApp()).post("/api/users").send({ email: reserved, isExternal: true }));
+    expect(external.status).toBe(403);
+    expect(external.body.code).toBe("reserved_email");
+    expect(storageMock.createUser).not.toHaveBeenCalled();
+  });
+
+  it("bulk-preview marks the row as an error, bulk-import refuses it on its own", async () => {
+    const buf = await makeXlsx([["email", "name", "role"], [reserved, "R", "learner"], ["new@test.com", "N", "learner"]]);
+    const preview = await asManager(request(makeApp()).post("/api/users/bulk-preview").attach("file", buf, "u.xlsx"));
+    expect(preview.status).toBe(200);
+    expect(preview.body.map((r: { status: string }) => r.status)).toEqual(["error", "new"]);
+    expect(preview.body[0].error).toMatch(/закреплён/);
+
+    storageMock.createUser.mockImplementation((u: { email: string }) => Promise.resolve({ ...targetUser, ...u, id: "n1" }));
+    // The browser may send anything: the status here claims the row is fine.
+    const run = await asManager(request(makeApp()).post("/api/users/bulk-import").send({
+      sendInvites: false,
+      rows: [{ email: reserved, status: "new", role: "learner" }, { email: "new@test.com", status: "new", role: "learner" }],
+    }));
+    expect(run.status).toBe(200);
+    expect(run.body.created).toBe(1);
+    expect(run.body.errors).toHaveLength(1);
+    expect(run.body.errors[0]).toMatch(/Reserved@test\.com.*закреплён/);
+    expect(storageMock.createUser).toHaveBeenCalledTimes(1);
+  });
+
+  it("superadmin imports the row like any other", async () => {
+    storageMock.createUser.mockResolvedValue({ ...targetUser, id: "n1" });
+    const run = await asSuper(request(makeApp()).post("/api/users/bulk-import")
+      .send({ sendInvites: false, rows: [{ email: reserved, status: "new", role: "learner" }] }));
+    expect(run.body).toMatchObject({ created: 1, errors: [] });
   });
 });

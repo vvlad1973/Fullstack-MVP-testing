@@ -10,12 +10,14 @@
  *
  * It also decides who may own or be granted access to a content object
  * ({@link userMayHoldContentAccess}) and which people the «Общий доступ» panels
- * receive ({@link accessPanelPeople}).
+ * receive ({@link accessPanelPeople}), and it guards the way into privileged
+ * accounts ({@link CREDENTIALS_PROTECTED}, {@link isReservedEmail}).
  */
 
 import { randomBytes } from "crypto";
 import { storage } from "../storage";
 import { isSuperadminEmailHash, superadminEmails } from "../superadmin";
+import { hashEmail } from "../utils/crypto";
 import { logger } from "../logger";
 import {
   effectiveRoles,
@@ -32,6 +34,29 @@ import type { User } from "@shared/schema";
 export function isSuperadmin(user: Pick<User, "emailHash">): boolean {
   return isSuperadminEmailHash(user.emailHash);
 }
+
+/**
+ * Whether the address belongs to a configured superadmin (`SUPERADMIN_EMAILS`), held by an
+ * account or not. The power follows the ADDRESS: whoever gets an account with it is a superadmin
+ * from the next request on, so the address is given out by a superadmin only (FIX-002).
+ *
+ * @param email Address as entered; case and surrounding spaces do not matter.
+ */
+export function isReservedEmail(email: string): boolean {
+  return isSuperadminEmailHash(hashEmail(email));
+}
+
+/** Answer body of a refused change of a protected account's password, address or status. */
+export const CREDENTIALS_PROTECTED = {
+  code: "credentials_protected",
+  error: "Пароль, адрес и блокировку администратора меняет только суперадминистратор",
+} as const;
+
+/** Answer body of a refused attempt to give an account a configured superadmin address. */
+export const RESERVED_EMAIL = {
+  code: "reserved_email",
+  error: "Этот адрес закреплён за суперадминистратором",
+} as const;
 
 /**
  * Effective role set: the stored roles plus the configuration superadmin. Roles

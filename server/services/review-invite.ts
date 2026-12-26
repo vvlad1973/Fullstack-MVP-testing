@@ -17,6 +17,7 @@ import type { IStorage } from "../storage";
 import type { User } from "@shared/schema";
 import { sendReviewInviteEmail } from "../email";
 import { appBaseUrl } from "../config";
+import { isReservedEmail, RESERVED_EMAIL } from "./access";
 import { logger } from "../logger";
 
 /**
@@ -96,6 +97,9 @@ async function resolveReviewer(
     }
     return { user: existing, created: false };
   }
+
+  // FIX-002: a superadmin address nobody holds yet must not become an external account.
+  if (isReservedEmail(row.email)) throw new Error(RESERVED_EMAIL.error);
 
   const user = await ctx.storage.createUser({
     email: row.email,

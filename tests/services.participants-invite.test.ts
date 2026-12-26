@@ -21,6 +21,11 @@ vi.mock("../server/services/assignment-link", () => ({
     linkExpiresAt ?? dueDate ?? new Date("2026-09-01T00:00:00.000Z"),
 }));
 
+vi.mock("../server/superadmin", async () => {
+  const { hashEmail } = await vi.importActual<typeof import("../server/utils/crypto")>("../server/utils/crypto");
+  return { isSuperadminEmailHash: (h: string) => h === hashEmail("root@x.ru"), superadminEmails: () => [] };
+});
+
 import { addAoaSheet, workbookToBuffer } from "../server/utils/excel";
 import {
   classifyParticipants,
@@ -516,5 +521,39 @@ describe("прогон", () => {
     // The account is left exactly as it was: the file may fill a gap, never
     // overwrite, and the external flag is never written onto an ordinary account.
     expect(storage.updateUser).not.toHaveBeenCalled();
+  });
+});
+
+/**
+ * FIX-002: an account with a configured superadmin address is a superadmin at once, and an invited
+ * participant is created by a manager. The address must never become an external account.
+ */
+describe("закреплённый адрес суперадминистратора", () => {
+  it("в предпросмотре — ошибка строки, остальные строки как обычно", async () => {
+    const preview = await classifyParticipants(rowsOf("Root@x.ru", "a@x.ru"), { testId: "t1", storage: makeStorage() });
+    expect(preview.map((r) => r.status)).toEqual(["error", "new"]);
+    expect(preview[0].error).toMatch(/закреплён/);
+  });
+
+  it("прогон не верит предпросмотру: учётки нет, строка в отказах", async () => {
+    const storage = makeStorage();
+    deliverMock.mockResolvedValue({ magicLink: "http://x/access/t", delivered: true });
+    const report = await runParticipantsInvite({
+      ...runDefaults, storage, rows: [previewRow(0, "root@x.ru", "new"), previewRow(1, "a@x.ru", "new")],
+    });
+    expect(storage.createUser).toHaveBeenCalledTimes(1);
+    expect(report.failed).toEqual([
+      { email: "root@x.ru", reason: expect.stringContaining("закреплён"), accountCreated: false, assignmentCreated: false },
+    ]);
+    expect(report.created).toBe(1);
+  });
+
+  it("существующая учётка с этим адресом классифицируется как прежде", async () => {
+    const storage = makeStorage({
+      getUserByEmail: vi.fn().mockResolvedValue({ id: "u1", email: "root@x.ru", status: "active", isExternal: false }),
+      getUserRoles: vi.fn().mockResolvedValue(["administrator"]),
+    });
+    const [row] = await classifyParticipants(rowsOf("root@x.ru"), { testId: "t1", storage });
+    expect(row.status).toBe("privileged");
   });
 });
