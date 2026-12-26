@@ -50,3 +50,42 @@ describe("checkExpressions", () => {
     expect(await checkExpressions([{ source: "([а-я", answer: "что угодно" }], 1000)).toEqual([false]);
   });
 });
+
+/**
+ * FIX-001: web attempts, telemetry and LMS imports call the runner at the same time. The verdict
+ * belongs to ONE participant, so a neighbour's answer must never settle somebody else's job.
+ */
+describe("checkExpressions: concurrent callers", () => {
+  const yes = { source: "^да$", answer: "да" };
+  const no = { source: "^да$", answer: "нет" };
+
+  it("gives each caller its own verdict, whichever comes first", async () => {
+    expect(
+      await Promise.all([checkExpressions([yes], 1000), checkExpressions([no], 1000)]),
+    ).toEqual([[true], [false]]);
+    expect(
+      await Promise.all([checkExpressions([no], 1000), checkExpressions([yes], 1000)]),
+    ).toEqual([[false], [true]]);
+  });
+
+  it("does not shift verdicts between batches of several rules", async () => {
+    expect(
+      await Promise.all([
+        checkExpressions([yes, no, yes], 1000),
+        checkExpressions([no, no, yes], 1000),
+      ]),
+    ).toEqual([
+      [true, false, true],
+      [false, false, true],
+    ]);
+  });
+
+  it("a slow neighbour neither spoils a fast job nor eats its budget", async () => {
+    expect(
+      await Promise.all([
+        checkExpressions([{ source: SLOW, answer: SLOW_ANSWER }], 300),
+        checkExpressions([yes], 300),
+      ]),
+    ).toEqual([["budget"], [true]]);
+  }, 20000);
+});

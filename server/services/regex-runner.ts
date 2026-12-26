@@ -8,7 +8,7 @@
  * (§6.4) — всё это время сервер не обслуживает никого. Прервать регулярное выражение в
  * JavaScript нельзя: единственная управа — исполнять его в потоке, который можно убить.
  *
- * Три решения, каждое со своей причиной:
+ * Четыре решения, каждое со своей причиной:
  *
  *   1. **Поток ДОЛГОЖИВУЩИЙ.** Запуск потока стоит десятки миллисекунд, а попытка
  *      приносит правила пачкой. Сторож с таймером даёт ту же гарантию дешевле.
@@ -18,6 +18,10 @@
  *      `dist/index.cjs`, и отдельного файла воркера там просто нет. `eval: true` избавляет
  *      от ветки «в разработке один путь, в сборке другой» — то есть от целого класса
  *      дефектов, которые видно только на проде.
+ *   4. **Очередь ОДНА на весь процесс** (FIX-001). Поток общий для веб-попыток, телеметрии и
+ *      импорта, а его ответ не подписан: два слушателя на одном сообщении отдали бы вердикт
+ *      первого участника второму. Поэтому задание берёт поток, вешает слушателей и заводит
+ *      таймер только в свою очередь — ожидание соседа в бюджет не входит.
  */
 import { Worker } from "node:worker_threads";
 
@@ -54,17 +58,29 @@ parentPort.on("message", (job) => {
 
 let worker: Worker | null = null;
 
+/**
+ * Tail of the process-wide job queue. It never rejects: a failed job must not break the chain
+ * for the jobs behind it.
+ */
+let queueTail: Promise<unknown> = Promise.resolve();
+
 /** Поднять поток, если он ещё не поднят (или был убит по бюджету). */
 function ensureWorker(): Worker {
   if (worker) return worker;
   const started = new Worker(WORKER_SOURCE, { eval: true });
   // Поток не должен держать процесс живым: он обслуживает запросы, а не наоборот.
   started.unref();
-  started.on("error", () => {
-    worker = null;
-  });
+  started.on("error", () => forgetWorker(started));
   worker = started;
   return started;
+}
+
+/**
+ * Drop a failed thread. Only the CURRENT one: a late error of a killed thread must not detach
+ * the thread that has already replaced it.
+ */
+function forgetWorker(failed: Worker): void {
+  if (worker === failed) worker = null;
 }
 
 /** Убить поток: он завис на выражении, и вернуть его к жизни нельзя. */
@@ -88,9 +104,21 @@ export async function checkExpressions(
   if (jobs.length === 0) return [];
   const verdicts: ExpressionVerdict[] = [];
   for (const job of jobs) {
-    verdicts.push(await runOne(job, budgetMs));
+    verdicts.push(await enqueue(() => runOne(job, budgetMs)));
   }
   return verdicts;
+}
+
+/**
+ * Run a job after every job queued before it, whoever queued them.
+ *
+ * @param job Job to start once its turn comes.
+ * @returns The result of the job.
+ */
+function enqueue<T>(job: () => Promise<T>): Promise<T> {
+  const turn = queueTail.then(job);
+  queueTail = turn.catch(() => undefined);
+  return turn;
 }
 
 /** Одно задание со сторожем: не ответил вовремя — поток убит, вердикт «не уложилось». */
@@ -110,7 +138,7 @@ function runOne(job: ExpressionJob, budgetMs: number): Promise<ExpressionVerdict
     // Упавший поток — это не «неверно» и не «не уложилось»: сравнение не состоялось,
     // и ответ идёт тем же путём, что и превысивший бюджет.
     const onError = () => {
-      worker = null;
+      forgetWorker(current);
       finish("budget");
     };
     const timer = setTimeout(() => {
