@@ -1,7 +1,7 @@
 import type { Request } from "express";
 import { readableTestScope } from "../../services/test-access";
 import { storage } from "../../storage";
-import { resolveOverallRule, nothingToGrade, hasPronouncedVerdict, modePronouncesVerdict } from "@shared/scoring/pass-rule";
+import { gradedUnits, resolveOverallRule, nothingToGrade, hasPronouncedVerdict, modePronouncesVerdict } from "@shared/scoring/pass-rule";
 import { isMeasurementOnly, isTextEntry, hasBlanks, isOpenText, isSimulation } from "@shared/questions/question-type";
 import { describeRuleSet } from "@shared/answer-check/describe";
 import type { AnswerRuleSet } from "@shared/answer-check";
@@ -311,7 +311,7 @@ export function gradingOf(
   thresholdDeclared: boolean | undefined,
 ): { scored: boolean; verdictPronounced: boolean } {
   if (!modePronouncesVerdict(result?.mode)) return { scored: true, verdictPronounced: false };
-  const possiblePoints = result?.totalPossiblePoints ?? 0;
+  const possiblePoints = gradedUnits(result?.totalPossiblePoints, result?.overallPercent, thresholdDeclared);
   return {
     scored: !nothingToGrade(possiblePoints),
     verdictPronounced: hasPronouncedVerdict(thresholdDeclared, possiblePoints),

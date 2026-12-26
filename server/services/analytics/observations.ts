@@ -12,7 +12,7 @@
  * оценивания — что считать результатом, вердиктом и исходом.
  */
 
-import { hasPronouncedVerdict, modePronouncesVerdict, nothingToGrade } from "@shared/scoring/pass-rule";
+import { gradedUnits, hasPronouncedVerdict, modePronouncesVerdict, nothingToGrade } from "@shared/scoring/pass-rule";
 import { ORG_FIELDS, normalizeOrgValue, orgValueKey, type OrgField } from "@shared/org-fields";
 
 import { storage } from "../../storage";
@@ -195,25 +195,6 @@ function orgOf(
 function possiblePointsOf(result: unknown): number | undefined {
   const value = (result as { totalPossiblePoints?: unknown } | null)?.totalPossiblePoints;
   return typeof value === "number" ? value : undefined;
-}
-
-/**
- * Единицы оценивания прохождения: достижимые баллы, а где их не записали — сам факт
- * посчитанного процента. У теста без проходного балла не считается ни то, ни другое.
- *
- * @param possiblePoints достижимые баллы из строки
- * @param percent посчитанный процент, если он есть
- * @param gradedTest объявляет ли тест проходной балл
- */
-function gradedUnits(
-  possiblePoints: number | null | undefined,
-  percent: number | null | undefined,
-  gradedTest: boolean | undefined,
-): number {
-  // Записанные баллы — прямой ответ, включая ноль: он и означает «оценивать было нечего».
-  if (possiblePoints !== null && possiblePoints !== undefined) return possiblePoints;
-  if (gradedTest === false) return 0;
-  return percent !== null && percent !== undefined ? 1 : 0;
 }
 
 /**

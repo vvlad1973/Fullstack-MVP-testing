@@ -27,7 +27,7 @@ async function openAnswers(answers: unknown[]) {
   vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({
     attemptId: "a1", testId: "t1", testTitle: "Тест", testMode: "standard", startedAt: attempt.startedAt,
     finishedAt: attempt.finishedAt, duration: 300, answers, topicResults: [], earnedPoints: 2.5, possiblePoints: 5,
-    overallPercent: 50, overallPassed: false,
+    overallPercent: 50, passed: false, finished: true, scored: true, verdictPronounced: true,
   }), { status: 200, headers: { "Content-Type": "application/json" } })));
   render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
@@ -62,7 +62,7 @@ describe("levels of an adaptive attempt", () => {
     vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({
       attemptId: "a1", testId: "t1", testTitle: "Тест", testMode: "adaptive", startedAt: attempt.startedAt,
       finishedAt: attempt.finishedAt, duration: 300, answers: [], topicResults: [], earnedPoints: 0, possiblePoints: 8,
-      overallPercent: 0, passed: null, achievedLevels: [
+      overallPercent: 0, passed: null, finished: true, scored: true, verdictPronounced: false, achievedLevels: [
         { topicId: "p1", topicName: "Первая", levelIndex: null, levelName: null },
         { topicId: "p2", topicName: "Вторая", levelIndex: 0, levelName: null },
       ],
@@ -81,7 +81,7 @@ describe("levels of an adaptive attempt", () => {
     vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({
       attemptId: "a1", testId: "t1", testTitle: "Тест", testMode: "adaptive", startedAt: attempt.startedAt,
       finishedAt: null, duration: null, answers: [], topicResults: [], earnedPoints: 0, possiblePoints: 0,
-      overallPercent: 0, passed: null, achievedLevels: null,
+      overallPercent: 0, passed: null, finished: false, scored: true, verdictPronounced: false, achievedLevels: null,
     }), { status: 200, headers: { "Content-Type": "application/json" } })));
     render(
       <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
@@ -91,6 +91,37 @@ describe("levels of an adaptive attempt", () => {
     expect(await screen.findByText("НЕ ЗАВЕРШЁН")).toBeTruthy();
     expect(screen.queryByText("ЗАВЕРШЁН")).toBeNull();
     expect(screen.queryByText(/см\. ниже/)).toBeNull();
+  });
+});
+
+describe("status of a non-adaptive attempt", () => {
+  /** Opens the dialog on «Обзор» with the given status fields; everything else is an ordinary attempt. */
+  async function openOverview(over: Record<string, unknown>) {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({
+      attemptId: "a1", testId: "t1", testTitle: "Тест", testMode: "standard", startedAt: attempt.startedAt,
+      finishedAt: attempt.finishedAt, duration: 300, answers: [], topicResults: [], earnedPoints: 2, possiblePoints: 4,
+      overallPercent: 50, passed: false, finished: true, scored: true, verdictPronounced: true, ...over,
+    }), { status: 200, headers: { "Content-Type": "application/json" } })));
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <AttemptDetailsDialog attempt={attempt} open onClose={() => {}} />
+      </QueryClientProvider>,
+    );
+    return (await screen.findByText("Результат")).closest(".ou-card") as HTMLElement;
+  }
+
+  it.each([
+    ["unfinished", { finished: false, finishedAt: null, scored: false, verdictPronounced: false }, "НЕ ЗАВЕРШЁН", false],
+    ["a questionnaire, nothing graded", { scored: false, verdictPronounced: false }, "ЗАВЕРШЁН", false],
+    ["graded without a threshold", { verdictPronounced: false }, "ЗАВЕРШЁН", true],
+    ["failed", {}, "НЕ СДАН", true],
+    ["passed", { passed: true }, "СДАН", true],
+  ])("%s", async (_name, over, label, percent) => {
+    const result = await openOverview(over);
+    expect(within(result).getByText(label)).toBeTruthy();
+    expect(within(result).queryAllByText(/^(НЕ )?(СДАН|ЗАВЕРШЁН)$/)).toHaveLength(1);
+    expect(!!within(result).queryByText(/50\s?%/)).toBe(percent);
+    expect(!!result.querySelector('[role="progressbar"]')).toBe(percent);
   });
 });
 

@@ -334,6 +334,8 @@ export async function loadWebAttemptDetail(req: Request, attemptId: string): Pro
       snapshotVersion,
       startedAt: attempt.startedAt?.toISOString() || null,
       finishedAt: attempt.finishedAt?.toISOString() || null,
+      // The registry's rule: a computed result means the run took place even without the finish mark.
+      finished: !!attempt.finishedAt || !!result,
       duration,
       overallPercent: result?.overallPercent || 0,
       earnedPoints: result?.totalEarnedPoints || 0,
