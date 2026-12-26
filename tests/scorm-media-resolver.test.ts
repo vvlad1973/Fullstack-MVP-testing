@@ -74,6 +74,18 @@ describe("registryMediaResolver", () => {
     expect(resolved?.zipPath).toBe(`assets/media/${ID}.png`);
   });
 
+  it("не пускает в пакет расширение страницы: его отдали бы как HTML", async () => {
+    // FIX-017: до проверки загрузки `x.html` мог лечь в реестр под видом аудио.
+    storageMock.getMediaAsset.mockResolvedValue({
+      id: ID,
+      storageKey: "media/ab/cd/x.html",
+      mimeType: "audio/mpeg",
+      originalName: "x.html",
+    });
+    const resolved = await registryMediaResolver({ kind: "canonical", id: ID });
+    expect(resolved?.zipPath).toBe(`assets/media/${ID}.mp3`);
+  });
+
   it("возвращает null, когда актив в реестре есть, а байты пропали", async () => {
     storageMock.getMediaAsset.mockResolvedValue({
       id: ID,

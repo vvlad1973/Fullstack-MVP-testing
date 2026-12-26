@@ -58,6 +58,7 @@ vi.mock("../server/scorm/debug-player/session-store", () => ({
 
 import debugPlayerRouter from "../server/routes/debug-player";
 import { ScormBuildError } from "../server/scorm/build-export-data";
+import { ACTIVE_MEDIA_CSP } from "../server/services/media/media-type";
 
 // ─── App factory ──────────────────────────────────────────────────────────────
 
@@ -246,6 +247,29 @@ describe("GET /api/tests/:id/debug/play/:token/*", () => {
     expect(res.headers["content-type"]).toContain("text/javascript");
     expect(res.text).toBe(APP_JS);
     expect(res.text).not.toContain("API_1484_11");
+  });
+
+  it("bans scripts of uploaded files and leaves the package's own alone", async () => {
+    // The package's own page and scripts must run; a picture an author uploaded must not (FIX-017).
+    const files: Array<[string, string, boolean]> = [
+      ["index.html", "text/html", false],
+      ["scripts/app.js", "text/javascript", false],
+      ["assets/media/p.png", "image/png", false],
+      ["assets/media/v.webm", "video/webm", false],
+      ["assets/media/p.svg", "image/svg+xml", true],
+      ["assets/logo.svg", "image/svg+xml", true],
+      // Stored under its old name before the upload check: a page, but not one of ours.
+      ["assets/media/old.html", "application/octet-stream", true],
+    ];
+    const session = fakeSession();
+    for (const [name] of files) session.files.set(name, Buffer.from("x"));
+    getDebugSessionMock.mockReturnValue(session);
+    for (const [name, type, banned] of files) {
+      const res = await request(makeApp()).get(`/api/tests/test-1/debug/play/tok-1/${name}`);
+      expect(res.headers["content-type"], name).toContain(type);
+      expect(res.headers["x-content-type-options"], name).toBe("nosniff");
+      expect(res.headers["content-security-policy"], name).toBe(banned ? ACTIVE_MEDIA_CSP : undefined);
+    }
   });
 
   it("returns 410 when the session has expired", async () => {

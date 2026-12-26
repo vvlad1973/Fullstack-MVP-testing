@@ -29,6 +29,7 @@ vi.mock("../server/services/access", () => ({
 }));
 
 import mediaRouter from "../server/routes/media";
+import { ACTIVE_MEDIA_CSP } from "../server/services/media/media-type";
 
 const ASSET = {
   id: "a1", checksum: "c".repeat(64), storageKey: "media/aa/bb/x.png",
@@ -112,5 +113,47 @@ describe("GET /api/media/:id", () => {
     const res = await request(makeApp()).get("/api/media/a1").set("Range", "bytes=999999-");
     expect(res.status).toBe(416);
     expect(res.headers["content-range"]).toBe("bytes */10");
+  });
+});
+
+// FIX-017: the file is opened on our own domain with the reader's session, so the answer itself
+// has to keep it from being run — whatever is stored, and however it got there.
+describe("GET /api/media/:id — a stored file never runs as a page", () => {
+  const svg = { ...ASSET, mimeType: "image/svg+xml", originalName: "pic.svg" };
+
+  it.each([
+    [200, {}],
+    [206, { Range: "bytes=2-4" }],
+    [304, { "If-None-Match": `"${"c".repeat(64)}"` }],
+    [416, { Range: "bytes=999999-" }],
+  ])("%i carries nosniff, and the script ban of an SVG", async (status, headers) => {
+    storageMock.getMediaAsset.mockResolvedValue(svg);
+    const res = await request(makeApp()).get("/api/media/a1").set(headers as Record<string, string>);
+    expect(res.status).toBe(status);
+    expect(res.headers["x-content-type-options"]).toBe("nosniff");
+    expect(res.headers["content-security-policy"]).toBe(ACTIVE_MEDIA_CSP);
+  });
+
+  it("an SVG stays a picture: same type, shown in place", async () => {
+    storageMock.getMediaAsset.mockResolvedValue(svg);
+    const res = await request(makeApp()).get("/api/media/a1");
+    expect(res.headers["content-type"]).toContain("image/svg+xml");
+    expect(res.headers["content-disposition"]).toMatch(/^inline/);
+  });
+
+  it("an ordinary picture gets no policy, only nosniff", async () => {
+    const res = await request(makeApp()).get("/api/media/a1");
+    expect(res.headers["x-content-type-options"]).toBe("nosniff");
+    expect(res.headers["content-security-policy"]).toBeUndefined();
+    expect(res.headers["content-disposition"]).toMatch(/^inline/);
+  });
+
+  it("a page that came with an imported test is only ever a download", async () => {
+    storageMock.getMediaAsset.mockResolvedValue({ ...ASSET, mimeType: "text/html", originalName: "x.html" });
+    const res = await request(makeApp()).get("/api/media/a1");
+    expect(res.status).toBe(200);
+    expect(res.headers["content-type"]).toBe("application/octet-stream");
+    expect(res.headers["content-disposition"]).toBe("attachment; filename*=UTF-8''x.html");
+    expect(res.headers["content-security-policy"]).toBe(ACTIVE_MEDIA_CSP);
   });
 });

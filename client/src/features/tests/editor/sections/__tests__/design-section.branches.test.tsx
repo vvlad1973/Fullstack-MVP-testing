@@ -402,13 +402,16 @@ describe("<DesignSection /> — MediaParamRow upload", () => {
     expect(upload).toHaveBeenCalledWith("/api/media/upload", expect.objectContaining({ method: "POST" }));
   });
 
-  it("surfaces an HTTP error from the upload endpoint", async () => {
-    vi.stubGlobal("fetch", vi.fn(async () => new Response("nope", { status: 500 })));
+  it.each([
+    [500, "Не удалось загрузить файл"],
+    [415, "Файл не подходит: формат не поддерживается или содержимое ему не соответствует"],
+  ])("explains a refusal of the upload endpoint (%i)", async (status, text) => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("nope", { status })));
     renderBranding([{ key: "logo", type: "image", label: "Логотип" }]);
     const input = screen.getByTestId("design-param-input-logo-file") as HTMLInputElement;
     fireEvent.change(input, { target: { files: [fileOfSize(1024)] } });
     await waitFor(() =>
-      expect(screen.getByTestId("design-param-error-logo")).toHaveTextContent("HTTP 500"),
+      expect(screen.getByTestId("design-param-error-logo")).toHaveTextContent(text),
     );
   });
 

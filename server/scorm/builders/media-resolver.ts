@@ -11,7 +11,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import type { MediaRef } from "../../services/media/media-refs";
-import { extensionForMime } from "../../services/media/media-mime";
+import { safeMediaExtension } from "../../services/media/media-mime";
 import { mediaStore } from "../../services/media/media-store";
 import { storage } from "../../storage";
 
@@ -46,9 +46,7 @@ export async function registryMediaResolver(ref: MediaRef): Promise<ResolvedMedi
   if (ref.kind === "canonical") {
     const asset = await storage.getMediaAsset(ref.id);
     if (!asset) return null;
-    const fromMime = extensionForMime(asset.mimeType);
-    const ext =
-      path.extname(asset.originalName ?? "").toLowerCase() || (fromMime ? `.${fromMime}` : ".bin");
+    const ext = safeMediaExtension(asset.originalName, asset.mimeType);
     const buffer = await readStored(asset.storageKey);
     if (!buffer) return null;
     return { zipPath: `assets/media/${asset.id}${ext}`, buffer };

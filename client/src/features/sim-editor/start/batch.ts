@@ -8,6 +8,7 @@
  * tested without a browser or a server.
  */
 import type { PreparedImage } from "@/features/questions/scenario/compress-image";
+import { uploadFailureText } from "@/lib/media-upload-error";
 import type { Screenshot } from "../document/commands";
 import { naturalCompare } from "../document/ids";
 
@@ -107,8 +108,9 @@ export async function runBatch(files: readonly File[], deps: BatchDeps): Promise
         shots.push({ title, file: address, w: prepared.width, h: prepared.height });
         after = title;
         deps.onFile?.(file.name, { stage: "stored" });
-      } catch {
-        refused.push({ name: file.name, size: sizeLabel(file.size), reason: "Не удалось загрузить на сервер", after });
+      } catch (e) {
+        const reason = uploadFailureText(e, "Не удалось загрузить на сервер");
+        refused.push({ name: file.name, size: sizeLabel(file.size), reason, after });
         deps.onFile?.(file.name, { stage: "refused" });
       }
     }

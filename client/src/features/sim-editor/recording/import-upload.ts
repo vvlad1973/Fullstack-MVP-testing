@@ -21,6 +21,7 @@
  */
 import { MAX_IMAGE_BYTES, MAX_IMAGE_SIDE, megabytes } from "@shared/sim/limits";
 import type { DecodedImage } from "@/features/questions/scenario/compress-image";
+import { MediaUploadError, mediaUploadErrorText } from "@/lib/media-upload-error";
 import { cropPixels } from "../fragment/cut";
 import { pngFile } from "../fragment/encode";
 import type { Pixels, Rect } from "./compare";
@@ -263,8 +264,7 @@ export interface UploadDeps {
 export function failureText(e: unknown, timeoutMs: number): string {
   const msg = e instanceof Error ? e.message : "";
   if (msg === "timeout") return `Сервер не ответил за ${Math.round(timeoutMs / 1000)} с`;
-  const http = /^HTTP (\d+)$/.exec(msg);
-  if (http) return `Сервер ответил ошибкой ${http[1]}`;
+  if (e instanceof MediaUploadError) return mediaUploadErrorText(e.status, `Сервер ответил ошибкой ${e.status}`);
   return "Нет связи с сервером";
 }
 

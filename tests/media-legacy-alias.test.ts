@@ -28,6 +28,7 @@ vi.mock("../server/services/access", () => ({
 }));
 
 import { legacyUploadsAlias } from "../server/routes/media";
+import { ACTIVE_MEDIA_CSP } from "../server/services/media/media-type";
 
 const ASSET = {
   id: "a1", checksum: "c".repeat(64), storageKey: "media/1717_old.png",
@@ -65,6 +66,14 @@ describe("legacy /uploads/media alias", () => {
     accessMock.canDeliverAsset.mockResolvedValue(false);
     const res = await request(makeApp()).get("/uploads/media/1717_old.png");
     expect(res.status).toBe(403);
+  });
+
+  it("bans scripts of an SVG at the legacy address too", async () => {
+    storageMock.getMediaAssetByStorageKey.mockResolvedValue({ ...ASSET, mimeType: "image/svg+xml" });
+    const res = await request(makeApp()).get("/uploads/media/1717_old.svg");
+    expect(res.status).toBe(200);
+    expect(res.headers["x-content-type-options"]).toBe("nosniff");
+    expect(res.headers["content-security-policy"]).toBe(ACTIVE_MEDIA_CSP);
   });
 
   it("answers 404 for a file that was never indexed", async () => {

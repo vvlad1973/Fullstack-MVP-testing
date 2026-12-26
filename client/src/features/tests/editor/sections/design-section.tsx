@@ -69,6 +69,7 @@ import { extractThemeTokens } from "@shared/template/theme-tokens";
 import { useTemplateBundle } from "./use-template-bundle";
 import { DEFAULT_PARAM_CSS_VARS } from "@shared/template/params-css";
 import { resolveLabels, type LabelDeclaration, type LabelValues } from "@shared/template/labels";
+import { mediaUploadErrorText } from "@/lib/media-upload-error";
 import { ResultsLabelsPane } from "./results-labels-pane";
 import { TemplatePreviewModal } from "./template-preview-modal";
 import { TemplateGalleryModal } from "./template-gallery-modal";
@@ -1300,7 +1301,7 @@ function MediaParamRow({
         body: form,
       });
       if (!res.ok) {
-        throw new Error(`HTTP ${res.status}`);
+        throw new Error(mediaUploadErrorText(res.status));
       }
       const body = (await res.json()) as {
         url: string;

@@ -135,15 +135,19 @@ describe("CardImagesControl", () => {
     expect(screen.getByText("Сценарий")).toBeTruthy();
   });
 
-  it("reports a failed upload on its row", async () => {
+  it.each([
+    [500, "Не удалось загрузить изображение"],
+    [413, "Файл слишком большой"],
+    [415, "Файл не подходит: формат не поддерживается или содержимое ему не соответствует"],
+  ])("reports a failed upload on its row (%i)", async (status, text) => {
     renderControl({});
     fireEvent.click(screen.getByRole("button", { name: "Загрузить картинку карточки «О компании»" }));
     fireEvent.change(screen.getByTestId("card-images-file"), {
       target: { files: [new File(["x"], "a.png", { type: "image/png" })] },
     });
     await act(async () => {
-      FakeXhr.last?.respond(500, {});
+      FakeXhr.last?.respond(status, {});
     });
-    expect(screen.getByText("Не удалось загрузить изображение (HTTP 500).")).toBeTruthy();
+    expect(screen.getByText(text)).toBeTruthy();
   });
 });

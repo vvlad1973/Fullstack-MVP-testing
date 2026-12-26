@@ -12,6 +12,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { Scenario, Scene } from "@shared/sim/contract";
 import { emptyScenario } from "@shared/sim/presets";
+import { MediaUploadError } from "@/lib/media-upload-error";
 import { validateScenario } from "@shared/sim/validate";
 import { analyseRecording, type Analysis } from "../analyse";
 import { openRecording, type RecordingArchive } from "../archive";
@@ -22,7 +23,7 @@ import {
 } from "../import-session";
 import { existingScenes, importTarget, newScenarioDevices } from "../import-target";
 import {
-  framesToUpload, prepareFrame, runUpload, startUpload, uploadDone, uploadLine, type FrameCodec, type UploadState,
+  failureText, framesToUpload, prepareFrame, runUpload, startUpload, uploadDone, uploadLine, type FrameCodec, type UploadState,
 } from "../import-upload";
 import { ImportWindow, type ImportReady } from "../import-window";
 import type { Rect } from "../compare";
@@ -303,6 +304,14 @@ describe("загрузка кадров", () => {
     const again = await runUpload(startUpload([1, 2, 7, 10], first), deps, () => {});
     expect(uploadDone(again)).toBe(true);
     expect(sent).toEqual(["Кадр 1.png", "Кадр 2.png", "Кадр 7.png", "Кадр 10.png"]);
+  });
+
+  it("баннер называет причину: отказ медиатеки — своими словами, прочее — кодом ответа", () => {
+    expect(failureText(new MediaUploadError(415), 30_000))
+      .toBe("Файл не подходит: формат не поддерживается или содержимое ему не соответствует");
+    expect(failureText(new MediaUploadError(403), 30_000)).toBe("Нет права загружать файлы");
+    expect(failureText(new MediaUploadError(502), 30_000)).toBe("Сервер ответил ошибкой 502");
+    expect(failureText(new Error("network"), 30_000)).toBe("Нет связи с сервером");
   });
 
   it("окно: «Импортировать» — ход загрузки, сбой — баннер и «Повторить», затем передача редактору", async () => {

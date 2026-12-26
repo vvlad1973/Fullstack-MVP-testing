@@ -15,6 +15,7 @@ import { MAX_FONT_BYTES } from "@shared/sim/limits";
 import { loadScreenshots } from "../document/commands";
 import { addFieldWithPlace } from "../document/fields";
 import { addFonts, familyUsed, fontFromFileName, removeFont, setFont, setLook, setPlaceLook } from "../document/look";
+import { MediaUploadError } from "@/lib/media-upload-error";
 import { checkFont, formatRefusal, uploadFonts, FONT_TOO_BIG, FONTS_TOO_BIG } from "../inspector/font-upload";
 import { faceText, lookFace, PlaceFrameFields, PlaceTextFields } from "../inspector/look-panel";
 import { FontSelect, RESET_LABEL } from "../inspector/look-fields";
@@ -154,6 +155,15 @@ describe("шрифты", () => {
     expect(r.fonts).toEqual([{ family: "Golos Text", weight: 400, style: "normal", file: "/api/media/24" }]);
     expect(r.refused).toMatchObject([{ name: "golos-ui.eot", reason: "Формат EOT не поддерживается" }]);
     expect(store).toHaveBeenCalledTimes(1);
+  });
+
+  it("отказ медиатеки шрифту назван в отчёте, прочий сбой — прежними словами", async () => {
+    const files = [file("Golos-Text-Regular.woff2", "wOF2"), file("Golos-Text-Bold.woff2", "wOF2")];
+    const store = async (f: File) => { throw new MediaUploadError(f === files[0] ? 415 : 500); };
+    expect((await uploadFonts(files, 0, { store })).refused.map((x) => x.reason)).toEqual([
+      "Файл не подходит: формат не поддерживается или содержимое ему не соответствует",
+      "Не удалось загрузить на сервер",
+    ]);
   });
 
   it("добавить, исправить, удалить; используется ли семейство", () => {

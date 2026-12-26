@@ -15,6 +15,7 @@ import { buildScormExportData, ScormBuildError } from "../build-export-data";
 import { generateScormPackage } from "../../scorm-exporter";
 import { createDebugSession, getDebugSession, dropDebugSession } from "./session-store";
 import { assessTestPublish } from "../../services/draw-feasibility";
+import { deliveryPolicyFor } from "../../services/media/media-type";
 import { logger } from "../../logger";
 
 const CONTENT_TYPES: Record<string, string> = {
@@ -31,18 +32,61 @@ const CONTENT_TYPES: Record<string, string> = {
   ".gif": "image/gif",
   ".svg": "image/svg+xml",
   ".webp": "image/webp",
+  ".avif": "image/avif",
+  ".bmp": "image/bmp",
+  ".jfif": "image/jpeg",
   ".ico": "image/x-icon",
   ".woff": "font/woff",
   ".woff2": "font/woff2",
   ".ttf": "font/ttf",
+  ".otf": "font/otf",
+  // `nosniff` leaves the player nothing but the declared type, so the common sound and video
+  // formats of the library are all named here.
   ".mp4": "video/mp4",
+  ".m4v": "video/mp4",
+  ".webm": "video/webm",
+  ".ogv": "video/ogg",
+  ".mov": "video/quicktime",
   ".mp3": "audio/mpeg",
+  ".m4a": "audio/mp4",
+  ".aac": "audio/aac",
+  ".wav": "audio/wav",
+  ".ogg": "audio/ogg",
+  ".oga": "audio/ogg",
+  ".opus": "audio/ogg",
+  ".flac": "audio/flac",
+  ".weba": "audio/webm",
   ".pdf": "application/pdf",
 };
 
 /** Content-Type файла пакета; неизвестное расширение отдаётся потоком байтов. */
 export function contentTypeFor(p: string): string {
   return CONTENT_TYPES[path.extname(p).toLowerCase()] || "application/octet-stream";
+}
+
+/** Where the packer puts files of the media library — what authors uploaded, not our own code. */
+const PACKAGE_MEDIA_DIR = "assets/media/";
+
+/**
+ * Set the type and safety headers of a package file (FIX-017).
+ *
+ * A package is served from our own domain, with the reader's session. Its pages and scripts are
+ * ours and must run; an SVG and anything an author uploaded must not. A real LMS serves the same
+ * files its own way — this concerns the runs we host: the preview, the review and the public link.
+ *
+ * @param res Response being prepared.
+ * @param rel Path of the file inside the package.
+ */
+export function setPackageFileHeaders(res: Response, rel: string): void {
+  const type = contentTypeFor(rel);
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  if (!rel.startsWith(PACKAGE_MEDIA_DIR) && type !== "image/svg+xml") {
+    res.setHeader("Content-Type", type);
+    return;
+  }
+  const policy = deliveryPolicyFor(type);
+  res.setHeader("Content-Type", policy.contentType);
+  if (policy.csp) res.setHeader("Content-Security-Policy", policy.csp);
 }
 
 /** Куда ведут ссылки прогона: `debug` — окно автора, `review` — окно рецензента. */
@@ -103,7 +147,7 @@ export function servePackageFile(req: Request, res: Response) {
   const buf = session.files.get(rel);
   if (!buf) return res.status(404).send("Not found in package: " + rel);
 
-  res.setHeader("Content-Type", contentTypeFor(rel));
+  setPackageFileHeaders(res, rel);
   res.send(buf);
 }
 

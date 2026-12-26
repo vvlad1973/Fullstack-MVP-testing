@@ -17,6 +17,7 @@ import { Image as ImageIcon, Trash2, Upload } from "lucide-react";
 import { FileItem, Stack, type FileItemAction } from "@skillum/ui-kit";
 import { canonicalItemKey } from "@shared/test-items";
 import { mediaUrlOf } from "@shared/template/start-image";
+import { mediaUploadErrorText } from "@/lib/media-upload-error";
 import { IMAGE_UPLOAD_ACCEPT, IMAGE_UPLOAD_MAX_KB, formatUploadLimit, imageUploadHint } from "../image-upload-limit";
 
 /** One item of the hub as the control lists it. */
@@ -76,7 +77,7 @@ function uploadPicture(file: File, onProgress: (percent: number) => void): Promi
     };
     xhr.onload = () => {
       if (xhr.status < 200 || xhr.status >= 300) {
-        reject(new Error(`Не удалось загрузить изображение (HTTP ${xhr.status}).`));
+        reject(new Error(mediaUploadErrorText(xhr.status, "Не удалось загрузить изображение")));
         return;
       }
       try {

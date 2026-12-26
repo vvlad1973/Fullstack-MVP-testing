@@ -73,8 +73,8 @@ function makeQuestion(
 let fetchMock: ReturnType<typeof vi.fn>;
 /** Configurable /api/media/upload response for the current test. */
 let uploadResponse: { url: string; mime?: string };
-/** When false the upload endpoint answers non-2xx (drives the catch branch). */
-let uploadOk: boolean;
+/** Status of the upload endpoint: a non-2xx one drives the catch branch. */
+let uploadStatus: number;
 /** When false the create POST answers non-2xx (drives the createMutation onError branch). */
 let createOk: boolean;
 
@@ -82,13 +82,13 @@ beforeEach(() => {
   guardMock.mockReset();
   toastMock.mockReset();
   uploadResponse = { url: "/uploads/media/photo.png", mime: "image/png" };
-  uploadOk = true;
+  uploadStatus = 200;
   createOk = true;
   fetchMock = vi.fn(async (url: string) => {
     if (String(url).includes("/api/media/upload")) {
       return {
-        ok: uploadOk,
-        status: uploadOk ? 200 : 500,
+        ok: uploadStatus === 200,
+        status: uploadStatus,
         json: async () => uploadResponse,
         text: async () => JSON.stringify(uploadResponse),
       };
@@ -186,8 +186,12 @@ describe("<QuestionEditorDrawer /> — media type inference & preview", () => {
     );
   });
 
-  it("surfaces a toast when the upload request fails", async () => {
-    uploadOk = false;
+  it.each([
+    [500, "Не удалось загрузить файл"],
+    [403, "Нет права загружать файлы"],
+    [415, "Файл не подходит: формат не поддерживается или содержимое ему не соответствует"],
+  ])("explains in a toast why the upload was refused (%i)", async (status, description) => {
+    uploadStatus = status;
     const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
     renderDrawer();
 
@@ -195,9 +199,7 @@ describe("<QuestionEditorDrawer /> — media type inference & preview", () => {
 
     await waitFor(() =>
       expect(toastMock).toHaveBeenCalledWith(
-        expect.objectContaining({
-          description: "Не удалось загрузить файл. Проверь права (author) и размер.",
-        }),
+        expect.objectContaining({ description }),
       ),
     );
     errSpy.mockRestore();

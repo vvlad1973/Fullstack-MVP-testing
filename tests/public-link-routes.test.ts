@@ -46,6 +46,7 @@ vi.mock("../server/scorm/debug-player/public-package-cache", () => ({
 
 import publicLinkRouter from "../server/routes/public-link";
 import publicPlayRouter from "../server/routes/public-play";
+import { ACTIVE_MEDIA_CSP } from "../server/services/media/media-type";
 
 const TOKEN = "a".repeat(64);
 
@@ -238,6 +239,29 @@ describe("anonymous play /p/:token", () => {
     expect(ok.text).toBe("<html>sco</html>");
     const missing = await request(makeApp(false)).get(`/p/${TOKEN}/play/missing.js`);
     expect(missing.status).toBe(404);
+  });
+
+  it("bans scripts of uploaded files and leaves the package's own alone", async () => {
+    // The package's own page and scripts must run; a picture an author uploaded must not (FIX-017).
+    const files: Array<[string, string, boolean]> = [
+      ["index.html", "text/html", false],
+      ["scripts/app.js", "text/javascript", false],
+      ["assets/media/p.png", "image/png", false],
+      ["assets/media/v.webm", "video/webm", false],
+      ["assets/media/p.svg", "image/svg+xml", true],
+      ["assets/logo.svg", "image/svg+xml", true],
+      // Stored under its old name before the upload check: a page, but not one of ours.
+      ["assets/media/old.html", "application/octet-stream", true],
+    ];
+    getPublicPackageMock.mockResolvedValue({
+      files: new Map(files.map(([name]) => [name, Buffer.from("x")])), launch: "index.html",
+    });
+    for (const [name, type, banned] of files) {
+      const res = await request(makeApp(false)).get(`/p/${TOKEN}/play/${name}`);
+      expect(res.headers["content-type"], name).toContain(type);
+      expect(res.headers["x-content-type-options"], name).toBe("nosniff");
+      expect(res.headers["content-security-policy"], name).toBe(banned ? ACTIVE_MEDIA_CSP : undefined);
+    }
   });
 
   it("answers 404 when the test is no longer published", async () => {

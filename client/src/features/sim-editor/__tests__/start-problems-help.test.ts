@@ -4,8 +4,9 @@
  * a refused file makes neither a scene nor an image, the batch is one edit), the places and the walk
  * over problems, the search of the «Сочетания клавиш» window.
  */
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { emptyScenario } from "@shared/sim/presets";
+import { MediaUploadError } from "@/lib/media-upload-error";
 import type { PreparedImage } from "@/features/questions/scenario/compress-image";
 import { loadScreenshots } from "../document/commands";
 import { editorReducer, initEditorState } from "../document/editor-state";
@@ -13,12 +14,32 @@ import { filterKeyGroups } from "../help/keys-help";
 import { KEY_GROUPS } from "../keymap";
 import { orderProblems, stepProblem, whereLabel } from "../problems/where";
 import { placeOf, runBatch, sizeLabel, titleOf } from "../start/batch";
+import { storeMedia } from "../start/start-view";
 import { openDocument, initialSelection } from "../window/editor-window";
 import { scenarioSummary } from "../window/statusbar";
 import { exampleFull } from "../../../../../tests/helpers/sim-example";
 
 const file = (name: string, size = 1000) => ({ name, size } as File);
 const ok = (f: File): PreparedImage => ({ ok: true, file: f, width: 1920, height: 1200, compressed: null });
+
+describe("запись файла в медиатеку", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("отказ несёт код ответа: по нему редактор называет причину", async () => {
+    vi.stubGlobal("XMLHttpRequest", class {
+      status = 415;
+      responseText = "{}";
+      withCredentials = false;
+      upload = {};
+      onload: (() => void) | null = null;
+      open() {}
+      send() { this.onload?.(); }
+    });
+    const refusal = await storeMedia(new File(["x"], "a.png")).catch((e: unknown) => e);
+    expect(refusal).toBeInstanceOf(MediaUploadError);
+    expect((refusal as MediaUploadError).status).toBe(415);
+  });
+});
 
 describe("пачка скриншотов", () => {
   it("идёт в естественном порядке имён: 2 раньше 10", async () => {
@@ -52,6 +73,17 @@ describe("пачка скриншотов", () => {
     });
     expect(r.refused[0]).toMatchObject({ name: "a.png", reason: "Не удалось загрузить на сервер", after: null });
     expect(r.shots.map((s) => s.title)).toEqual(["b"]);
+  });
+
+  it("отказ медиатеки назван в отчёте своими словами, прочий сбой — прежними", async () => {
+    const r = await runBatch([file("a.png"), file("b.png")], {
+      prepare: async (f) => ok(f),
+      store: async (f) => { throw new MediaUploadError(f.name === "a.png" ? 415 : 502); },
+    });
+    expect(r.refused.map((x) => x.reason)).toEqual([
+      "Файл не подходит: формат не поддерживается или содержимое ему не соответствует",
+      "Не удалось загрузить на сервер",
+    ]);
   });
 
   it("Ctrl+Z отменяет загрузку одним шагом", () => {

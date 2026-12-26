@@ -3,18 +3,20 @@
  *
  * The media library API.
  *
- * `POST /upload` — accepts a file, moves it into the store under a checksum-derived key
- * and writes (or reuses) a registry row. The answer keeps its historical field names
+ * `POST /upload` — takes the `media.manage` capability, accepts a file, decides by its bytes what it
+ * is (`media-type`), moves it into the store under a checksum-derived key and writes (or reuses) a
+ * registry row. The answer keeps its historical field names
  * (`url`, `mime`, `originalName`, `size`) because the editor reads them; `url` is now the
  * canonical `/api/media/<id>` instead of a path into a public static mount. A font of a scenario
  * (plan Э4, decision Э4-10) is recognised by its own bytes, held to the scenario's font limit and
  * stored under the media type its bytes name, whatever the browser called it.
  */
 import { Router, type Request, type Response } from "express";
-import path from "node:path";
 import fs from "node:fs";
 import { storage } from "../storage";
-import { mediaUpload } from "../middleware/upload";
+import { mediaUploadSingle } from "../middleware/upload";
+import { safeMediaExtension } from "../services/media/media-mime";
+import { canonicalMediaType, deliveryPolicyFor, SNIFF_BYTES } from "../services/media/media-type";
 import { mediaStore } from "../services/media/media-store";
 import { logger } from "../logger";
 import { getEffectiveRoles } from "../services/access";
@@ -30,7 +32,7 @@ import { isBlockedStatus } from "@shared/users/deleted-user";
 
 const router = Router();
 
-/** Rejects an unauthenticated caller. Media is never anonymous, not even to upload. */
+/** Rejects an unauthenticated caller. Media is never anonymous. */
 function requireAuth(req: Request, res: Response, next: () => void) {
   if (!req.session.userId) return res.status(401).json({ error: "Unauthorized" });
   next();
@@ -44,7 +46,46 @@ function kindOf(mime: string): "image" | "audio" | "video" | "document" {
   return "document";
 }
 
-router.post("/upload", requireAuth, mediaUpload.single("file"), async (req: Request, res: Response) => {
+/** The beginning of the uploaded file, no longer than `SNIFF_BYTES`. */
+function readHead(filePath: string): Buffer {
+  const head = Buffer.alloc(SNIFF_BYTES);
+  const fd = fs.openSync(filePath, "r");
+  try {
+    return head.subarray(0, fs.readSync(fd, head, 0, SNIFF_BYTES, 0));
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
+/** A file refused after it was received, in the shape `mediaUploadSingle` uses as well. */
+interface UploadRefusal { status: 413 | 415; code: "too_large" | "unsupported_media"; error: string }
+
+/**
+ * Decide what the received file is.
+ *
+ * @param filePath Where the upload lies.
+ * @param originalName Its name; a font is told apart by the extension, then confirmed by the bytes.
+ * @param declared Media type the browser sent.
+ * @param size Size of the file in bytes.
+ */
+function inspectUpload(
+  filePath: string, originalName: string, declared: string, size: number,
+): { mimeType: string } | UploadRefusal {
+  const head = readHead(filePath);
+  if (/\.(woff2|woff|ttf|otf)$/i.test(originalName)) {
+    const { mimeType } = readFontInfo(head);
+    if (!mimeType) return { status: 415, code: "unsupported_media", error: "Not a WOFF2, WOFF, TTF or OTF font" };
+    if (size > MAX_FONT_BYTES) return { status: 413, code: "too_large", error: "Font is larger than 1 MB" };
+    return { mimeType };
+  }
+  const mimeType = canonicalMediaType(head, declared);
+  return mimeType
+    ? { mimeType }
+    : { status: 415, code: "unsupported_media", error: "The content is not a supported media file" };
+}
+
+// The capability is checked BEFORE the file is received: a refused caller must not fill the disk.
+router.post("/upload", requirePermission("media.manage"), mediaUploadSingle("file"), async (req: Request, res: Response) => {
   if (!req.file) return res.status(400).json({ error: "No file uploaded" });
 
   const ownerId = req.session.userId as string;
@@ -52,24 +93,14 @@ router.post("/upload", requireAuth, mediaUpload.single("file"), async (req: Requ
   // (e.g. Cyrillic) original name arrives mojibake — re-decode it to UTF-8.
   const originalName = Buffer.from(req.file.originalname, "latin1").toString("utf8");
 
-  let mimeType = req.file.mimetype;
-  if (/\.(woff2|woff|ttf|otf)$/i.test(originalName)) {
-    const head = Buffer.alloc(4);
-    const fd = fs.openSync(req.file.path, "r");
-    try { fs.readSync(fd, head, 0, 4, 0); } finally { fs.closeSync(fd); }
-    const font = readFontInfo(head);
-    const refusal = !font.mimeType ? { status: 415, error: "Not a WOFF2, WOFF, TTF or OTF font" }
-      : req.file.size > MAX_FONT_BYTES ? { status: 413, error: "Font is larger than 1 MB" } : null;
-    if (refusal) {
-      fs.rmSync(req.file.path, { force: true });
-      return res.status(refusal.status).json({ error: refusal.error });
-    }
-    mimeType = font.mimeType!;
-  }
-
   try {
-    const ext = path.extname(originalName).toLowerCase();
-    const stored = await mediaStore.putFile(req.file.path, ext);
+    const inspected = inspectUpload(req.file.path, originalName, req.file.mimetype, req.file.size);
+    if ("status" in inspected) {
+      fs.rmSync(req.file.path, { force: true });
+      return res.status(inspected.status).json({ error: inspected.error, code: inspected.code });
+    }
+    const { mimeType } = inspected;
+    const stored = await mediaStore.putFile(req.file.path, safeMediaExtension(originalName, mimeType));
 
     // Dedup is per OWNER: identical bytes from another author get their own row.
     let asset = await storage.findMediaAssetByOwnerChecksum(ownerId, stored.checksum);
@@ -244,11 +275,15 @@ async function deliverAsset(req: Request, res: Response, asset: MediaAsset): Pro
   // one's file straight from cache, never reaching the permission rule. Keying the entry
   // on the session cookie makes a different session a different cache entry.
   res.setHeader("Vary", "Cookie");
-  res.setHeader("Content-Type", asset.mimeType);
+  // Set before the 304 and 416 answers below: a browser updates the cached headers from them.
+  const policy = deliveryPolicyFor(asset.mimeType);
+  res.setHeader("Content-Type", policy.contentType);
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  if (policy.csp) res.setHeader("Content-Security-Policy", policy.csp);
   res.setHeader("Accept-Ranges", "bytes");
   res.setHeader(
     "Content-Disposition",
-    `inline; filename*=UTF-8''${encodeURIComponent(asset.originalName)}`,
+    `${policy.disposition}; filename*=UTF-8''${encodeURIComponent(asset.originalName)}`,
   );
   if (req.headers["if-none-match"] === etag) {
     res.status(304).end();

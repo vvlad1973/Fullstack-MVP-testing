@@ -14,6 +14,7 @@
 import { useCallback, useRef, useState } from "react";
 import { Button, FileUploader, IconButton, Text } from "@skillum/ui-kit";
 import { prepareScenarioImage } from "@/features/questions/scenario/compress-image";
+import { MediaUploadError } from "@/lib/media-upload-error";
 import type { Screenshot } from "../document/commands";
 import { Icon } from "../window/icons";
 import { plural } from "../window/save-status";
@@ -36,7 +37,7 @@ export const FONT_FORMATS = "WOFF2, WOFF, TTF, OTF · до 1 МБ файл";
  *
  * @param file - The prepared file.
  * @param onProgress - Gets the share sent, 0–100.
- * @returns The library address.
+ * @returns The library address. A refusal rejects with {@link MediaUploadError}: the report names the reason.
  */
 export function storeMedia(file: File, onProgress?: (pct: number) => void): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -47,7 +48,7 @@ export function storeMedia(file: File, onProgress?: (pct: number) => void): Prom
     xhr.withCredentials = true;
     xhr.upload.onprogress = (e) => { if (e.lengthComputable) onProgress?.(Math.round((e.loaded / e.total) * 100)); };
     xhr.onload = () => {
-      if (xhr.status < 200 || xhr.status >= 300) { reject(new Error(`HTTP ${xhr.status}`)); return; }
+      if (xhr.status < 200 || xhr.status >= 300) { reject(new MediaUploadError(xhr.status)); return; }
       try {
         resolve((JSON.parse(xhr.responseText) as { url: string }).url);
       } catch (e) {

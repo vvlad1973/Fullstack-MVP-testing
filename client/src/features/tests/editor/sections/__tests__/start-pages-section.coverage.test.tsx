@@ -433,6 +433,25 @@ describe("<StructureSection /> — image placeholder", () => {
     await waitFor(() => expect(screen.queryByTestId("structure-page-field-pg-img-pic-chip")).toBeNull());
   });
 
+  it("explains why the library refused the image", async () => {
+    installApi([
+      buildPage({ id: "pg-img3", kind: "info", position: "before", topicId: null, templateKey: "info.rich", valuesJson: { values: {} } }),
+    ]);
+    const api = fetch as unknown as (url: string, init?: RequestInit) => Promise<Response>;
+    vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) =>
+      url === "/api/media/upload" ? Promise.resolve(new Response("{}", { status: 415 })) : api(url, init)));
+    renderSection(baseModel({ flowMode: "linear_flat", sections: [buildSection()] }));
+    await waitFor(() => expect(screen.getByTestId("structure-page-row-pg-img3")).toBeInTheDocument());
+
+    fireEvent.click(screen.getByTestId("structure-page-expand-pg-img3"));
+    const fileInput = await screen.findByTestId("structure-page-field-pg-img3-pic-file");
+    fireEvent.change(fileInput, { target: { files: [new File(["x"], "pic.png", { type: "image/png" })] } });
+
+    expect(await screen.findByTestId("structure-page-field-pg-img3-pic-error")).toHaveTextContent(
+      "Файл не подходит: формат не поддерживается или содержимое ему не соответствует",
+    );
+  });
+
   it("rejects an oversize image with an inline error", async () => {
     installApi([
       buildPage({ id: "pg-img2", kind: "info", position: "before", topicId: null, templateKey: "info.rich", valuesJson: { values: {} } }),

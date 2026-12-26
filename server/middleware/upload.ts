@@ -93,11 +93,17 @@ export function transferUploadSingle(field: string) {
 const tmpDir = path.resolve(process.cwd(), "uploads", "tmp");
 fs.mkdirSync(tmpDir, { recursive: true });
 
+/** Upload ceiling for one file of the media library; video sets it. */
+export const MEDIA_UPLOAD_LIMIT_BYTES = 200 * 1024 * 1024;
+
+/** Thrown by the media filter: the declared type and the name both say this is no media file. */
+class UnsupportedMediaError extends Error {}
+
 /**
  * Multer для загрузки медиа-файлов на диск (во временную директорию — окончательное
  * место выбирает `MediaStore` по контрольной сумме)
  */
-export const mediaUpload = multer({
+const mediaUpload = (maxBytes: number) => multer({
   storage: multer.diskStorage({
     destination: (_req, _file, cb) => cb(null, tmpDir),
     filename: (_req, file, cb) => {
@@ -105,7 +111,7 @@ export const mediaUpload = multer({
       cb(null, `${Date.now()}_${crypto.randomUUID()}${ext}`);
     },
   }),
-  limits: { fileSize: 200 * 1024 * 1024 }, // 200MB
+  limits: { fileSize: maxBytes },
   fileFilter: (_req, file, cb) => {
     const ok =
       file.mimetype.startsWith("image/") ||
@@ -117,9 +123,34 @@ export const mediaUpload = multer({
       // `font/woff2`, `application/font-woff`, а то и `application/octet-stream`, поэтому здесь
       // пропускается расширение, а что это шрифт, маршрут проверяет по байтам самого файла.
       /\.(woff2|woff|ttf|otf)$/i.test(file.originalname || "");
-    cb(ok ? null : (new Error("Unsupported media type") as any), ok);
+    if (ok) cb(null, true);
+    else cb(new UnsupportedMediaError("Unsupported media type"));
   },
 });
+
+/**
+ * Accept one media file under `field`, answering `413 too_large` over the limit and
+ * `415 unsupported_media` for a file that does not even claim to be media. Multer reports both
+ * through `next(err)`, past the route handler, and they used to surface as a bare 500.
+ *
+ * What the file REALLY is, the route decides by its bytes; this filter only spares the disk.
+ *
+ * @param field Multipart field name holding the file.
+ * @param maxBytes Upload ceiling; {@link MEDIA_UPLOAD_LIMIT_BYTES} unless a test narrows it.
+ */
+export function mediaUploadSingle(field: string, maxBytes: number = MEDIA_UPLOAD_LIMIT_BYTES) {
+  const handler = mediaUpload(maxBytes).single(field);
+  return (req: Request, res: Response, next: NextFunction) =>
+    handler(req, res, (err: unknown) => {
+      if (err instanceof multer.MulterError && err.code === "LIMIT_FILE_SIZE") {
+        return res.status(413).json({ error: "File is too large", code: "too_large", maxBytes });
+      }
+      if (err instanceof UnsupportedMediaError) {
+        return res.status(415).json({ error: err.message, code: "unsupported_media" });
+      }
+      next(err);
+    });
+}
 
 /**
  * Answer a failed workbook read as a CLIENT error, carrying the reason code.

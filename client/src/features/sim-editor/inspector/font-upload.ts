@@ -8,6 +8,7 @@
  */
 import { useCallback, useState } from "react";
 import { fontFormatOf, MAX_FONT_BYTES, MAX_FONTS_BYTES, type FontFormat } from "@shared/sim/limits";
+import { uploadFailureText } from "@/lib/media-upload-error";
 import { fontFromFileName, type FontFaceName } from "../document/look";
 import { sizeLabel, type RefusedFile } from "../start/batch";
 import { storeMedia, type ReportedUpload, type UploadReportState } from "../start/start-view";
@@ -78,8 +79,9 @@ export async function uploadFonts(files: readonly File[], taken: number, deps: F
       const address = await deps.store(file);
       fonts.push({ ...fontFromFileName(file.name), file: address });
       total += file.size;
-    } catch {
-      refused.push({ name: file.name, size: sizeLabel(file.size), reason: FONT_NOT_STORED, after: null });
+    } catch (e) {
+      const reason = uploadFailureText(e, FONT_NOT_STORED);
+      refused.push({ name: file.name, size: sizeLabel(file.size), reason, after: null });
     }
   }
   return { fonts, refused };

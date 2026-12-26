@@ -69,6 +69,7 @@ import {
 } from "@skillum/ui-kit";
 import { queryClient, apiRequest } from "@/lib/queryClient";
 import { t } from "@/lib/i18n";
+import { MediaUploadError, uploadFailureText } from "@/lib/media-upload-error";
 import { handleMarkdownPaste } from "./paste-markdown";
 import { insertMarkup, CODE_LANGUAGES, type MarkupKind } from "./insert-markup";
 import { promptFormatOf, type PromptFormat } from "@shared/questions/prompt-format";
@@ -535,14 +536,14 @@ export function QuestionEditorDrawer({
       const formData = new FormData();
       formData.append("file", file);
       const response = await fetch("/api/media/upload", { method: "POST", body: formData, credentials: "include" });
-      if (!response.ok) throw new Error(`Upload failed: ${response.status}`);
+      if (!response.ok) throw new MediaUploadError(response.status);
       const payload: { url: string; mime?: string } = await response.json();
       setMediaUrl(payload.url);
       setMediaType(guessMediaType(payload.mime || file.type) || mt);
       setMediaFileName(file.name);
     } catch (err) {
       console.error(err);
-      toast({ tone: "error", title: t.common.error, description: "Не удалось загрузить файл. Проверь права (author) и размер." });
+      toast({ tone: "error", title: t.common.error, description: uploadFailureText(err) });
     } finally {
       setIsUploadingMedia(false);
     }

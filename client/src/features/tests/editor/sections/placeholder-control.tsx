@@ -21,6 +21,7 @@ import {
 } from "@skillum/ui-kit";
 import { isPlaceholderType, inputModesFor } from "@shared/template/field-types";
 import { sanitizeHtml as sanitizeContentHtml, placeholderScope } from "@shared/security/html-sanitize";
+import { mediaUploadErrorText } from "@/lib/media-upload-error";
 import type { ContentTemplatePlaceholder } from "../use-content-pages";
 import { stripPastedPresentation } from "./rte-paste";
 import { IMAGE_UPLOAD_ACCEPT, IMAGE_UPLOAD_MAX_KB, formatUploadLimit, imageUploadHint } from "../image-upload-limit";
@@ -164,7 +165,7 @@ export function ImagePlaceholderControl(props: {
         credentials: "include",
         body: form,
       });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      if (!res.ok) throw new Error(mediaUploadErrorText(res.status));
       const body = (await res.json()) as { url: string; originalName?: string };
       setUploadedName(body.originalName ?? null);
       onChange(body.url);

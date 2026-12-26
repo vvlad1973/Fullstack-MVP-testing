@@ -19,7 +19,7 @@ import {
   type PublicTelemetry,
 } from "../scorm/debug-player/public-package-cache";
 import { readShimJs } from "../scorm/debug-player/assets";
-import { contentTypeFor } from "../scorm/debug-player/run-session";
+import { setPackageFileHeaders } from "../scorm/debug-player/run-session";
 import { logger } from "../logger";
 
 const router = Router();
@@ -124,7 +124,7 @@ router.get("/:token/play{/*splat}", async (req, res) => {
     const rel = decodeURIComponent(Array.isArray(splat) ? splat.join("/") : String(splat || "")) || found.pkg.launch;
     const buf = found.pkg.files.get(rel);
     if (!buf) return res.status(404).send("Not found");
-    res.setHeader("Content-Type", contentTypeFor(rel));
+    setPackageFileHeaders(res, rel);
     res.send(buf);
   } catch (error) {
     logger.error("Public link file error: " + (error as Error).message, "public-link");
