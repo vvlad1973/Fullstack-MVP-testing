@@ -167,14 +167,16 @@ describe("почасовой предел писем берётся из нас�
     expect(sendResetMock).toHaveBeenCalled();
   });
 
-  it("восстановление доступа отклоняется на сниженном пределе", async () => {
+  it("восстановление доступа на сниженном пределе письма не шлёт, но снаружи этого не видно", async () => {
     config.limits = { ...config.limits, passwordEmailsPerHour: 1 };
     storageMock.getUserByEmail.mockResolvedValue({ ...base, id: "u3", email: "staff@example.com" });
     storageMock.getRecentTokensCount.mockResolvedValue(1);
 
     const res = await request(app).post("/api/auth/forgot-password").send({ email: "staff@example.com" });
 
-    expect(res.status).toBe(429);
+    // FIX-003: код 429 получали только зарегистрированные адреса, и он выдавал их.
+    expect(res.status).toBe(200);
+    expect(storageMock.createPasswordResetToken).not.toHaveBeenCalled();
     expect(sendResetMock).not.toHaveBeenCalled();
   });
 });

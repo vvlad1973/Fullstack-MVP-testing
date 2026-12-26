@@ -52,23 +52,16 @@ export default function ForgotPasswordPage() {
   const onSubmit = async (data: ForgotPasswordData) => {
     setIsSubmitting(true);
     try {
-      const res = await fetch("/api/auth/forgot-password", {
+      await fetch("/api/auth/forgot-password", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ email: data.email }),
       });
 
-      if (res.status === 429) {
-        toast({
-          tone: "error",
-          title: t.auth.tooManyRequests,
-          description: t.auth.tooManyRequestsDescription,
-        });
-        return;
-      }
-
       // The confirmation is deliberately the same whether or not the address is
       // known: the screen never reports that an account does or does not exist.
+      // The hourly limit of letters is part of that — the text itself says to try
+      // again in an hour.
       setIsSuccess(true);
     } catch (error) {
       toast({

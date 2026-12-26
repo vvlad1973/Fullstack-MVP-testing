@@ -12,6 +12,7 @@ import {
 } from "./db";
 import { logger, requestContext, SLOW_REQUEST_MS, type RequestContext } from "./logger";
 import { config, initConfig } from "./config";
+import { MIN_SESSION_SECRET_LENGTH, resolveSessionSecret } from "./session-secret";
 import { loadEnv } from "./config-loader.mjs";
 import { randomUUID } from "crypto";
 import { ensureBody } from "./middleware/ensure-body";
@@ -108,12 +109,22 @@ app.use((req, res, next) => {
   loadEnv();
   await initConfig();
 
-  // Warn about weak secrets in production
-  if (process.env.NODE_ENV === "production") {
-    const weakSecrets = ["scorm-test-constructor-secret", "your-secret-key-change-in-production", ""];
-    if (weakSecrets.includes(config.session.secret)) {
-      logger.warn("SESSION_SECRET is not set or uses a default value — set a strong secret in production!", "security");
-    }
+  // Before anything else: an instance that signs cookies with a known secret must not start.
+  // The error is caught HERE — left to the `unhandledRejection` handler above it would only be
+  // logged, and the process would hang around without a port.
+  const production = process.env.NODE_ENV === "production";
+  let sessionSecret: string;
+  try {
+    sessionSecret = resolveSessionSecret(config.session.secret, production);
+  } catch (err) {
+    logger.fatal(err instanceof Error ? err : String(err), "security");
+    process.exit(1);
+  }
+  if (production && sessionSecret.length < MIN_SESSION_SECRET_LENGTH) {
+    logger.warn(
+      `SESSION_SECRET is shorter than ${MIN_SESSION_SECRET_LENGTH} characters — replace it with a longer random value`,
+      "security",
+    );
   }
 
   // Wait for database to be available before starting
@@ -156,7 +167,7 @@ app.use((req, res, next) => {
     }
   });
 
-  await registerRoutes(httpServer, app);
+  await registerRoutes(httpServer, app, sessionSecret);
 
   app.use((err: any, req: Request, res: Response, _next: NextFunction) => {
     const status = err.status || err.statusCode || 500;

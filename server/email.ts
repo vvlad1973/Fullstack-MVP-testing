@@ -4,6 +4,7 @@ import nodemailer, { type Transporter } from "nodemailer";
 import { logger } from "./logger";
 import { config, appBaseUrl } from "./config";
 import { EMAIL_COLORS as C } from "./email-theme";
+import { maskEmail } from "./utils/mask-email";
 import { richTextToHtml, richTextToPlain, type RichTextFormat } from "@shared/template/rich-text";
 
 // SMTP settings are read from `config` (populated by initConfig) inside the
@@ -41,10 +42,11 @@ function fromAddress(): string {
 }
 
 /**
- * Whether a one-time entry link (`/access/<token>`) may be written to the log.
+ * Whether a one-time link may be written to the log: an entry link
+ * (`/access/<token>`), a password reset or an invitation (`/reset-password`).
  *
- * Never outside development. Such a link is a passwordless way into the account
- * it was minted for, and the log is exactly where the contents of an
+ * Never outside development. Such a link is a way into the account it was minted
+ * for — without a password, or by setting a new one — and the log is exactly where the contents of an
  * undelivered letter end up: a bulk participant run (PRD-28) against a broken
  * transport would drop hundreds of WORKING keys into the file, each one next to
  * its recipient's address. The token stays valid on purpose (недоставка не
@@ -58,6 +60,23 @@ function fromAddress(): string {
  */
 function mayLogEntryLink(): boolean {
   return process.env.NODE_ENV === "development";
+}
+
+/**
+ * Record a password letter that did not go out (FIX-003).
+ *
+ * The fact and a recognisable recipient are always written: that is what an operator acts on. The
+ * link is written in development only ({@link mayLogEntryLink}): it stays valid after the failure,
+ * half an hour for a reset and seven days for an invitation.
+ *
+ * @param what Kind of the letter, as the log names it.
+ * @param to Recipient; only the masked form reaches the log.
+ * @param link The link the letter carried.
+ * @param why Short reason: "SMTP not configured" or "email send failed".
+ */
+function logUndeliveredLink(what: string, to: string, link: string, why: string): void {
+  logger.warn(`${what} was not delivered (${why}), recipient: ${maskEmail(to)}`, "email");
+  if (mayLogEntryLink()) logger.warn(`${what}: ${link}`, "email");
 }
 
 /**
@@ -108,11 +127,7 @@ export async function sendPasswordResetEmail(
   const SMTP_FROM = fromAddress();
 
   if (!transport) {
-    logger.info("===========================================");
-    logger.info("PASSWORD RESET LINK (SMTP not configured):");
-    logger.info(resetLink);
-    logger.info("For user: " + to);
-    logger.info("===========================================");
+    logUndeliveredLink("Password reset link", to, resetLink, "SMTP not configured");
     return false;
   }
 
@@ -191,12 +206,7 @@ ${resetLink}
     return true;
   } catch (error) {
     logger.error("Failed to send password reset email: " + (error as Error).message);
-    // Выводим ссылку в консоль как fallback
-    logger.info("===========================================");
-    logger.info("PASSWORD RESET LINK (email send failed):");
-    logger.info(resetLink);
-    logger.info("For user: " + to);
-    logger.info("===========================================");
+    logUndeliveredLink("Password reset link", to, resetLink, "email send failed");
     return false;
   }
 }
@@ -377,11 +387,7 @@ export async function sendInviteEmail(opts: {
   const SMTP_FROM = fromAddress();
 
   if (!transport) {
-    logger.info("===========================================");
-    logger.info("INVITE LINK (SMTP not configured):");
-    logger.info(`To: ${opts.to}`);
-    logger.info(`Link: ${opts.inviteLink}`);
-    logger.info("===========================================");
+    logUndeliveredLink("Invite link", opts.to, opts.inviteLink, "SMTP not configured");
     return false;
   }
 
@@ -475,11 +481,7 @@ ${opts.inviteLink}
     return true;
   } catch (error) {
     logger.error("Failed to send invite email: " + (error as Error).message);
-    logger.info("===========================================");
-    logger.info("INVITE LINK (email send failed):");
-    logger.info(`To: ${opts.to}`);
-    logger.info(`Link: ${opts.inviteLink}`);
-    logger.info("===========================================");
+    logUndeliveredLink("Invite link", opts.to, opts.inviteLink, "email send failed");
     return false;
   }
 }

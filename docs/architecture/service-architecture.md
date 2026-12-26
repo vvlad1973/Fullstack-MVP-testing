@@ -162,7 +162,7 @@ Graceful shutdown при SIGTERM/SIGINT.
 **Особенности:**
 
 - Lazy-инициализация Nodemailer транспортера (Singleton)
-- Fallback на `console.log` если SMTP не настроен
+- Без SMTP письмо не отправляется, в журнале остаётся предупреждение. Ссылка попадает в журнал только при разработке
 - HTML и plain-text версии письма
 - Зависимости: `nodemailer`, переменные `SMTP_*`
 
@@ -267,7 +267,7 @@ interface ExportData {
 **Файл:** [routes.ts](../../server/routes.ts) -- тонкий оркестратор (~100 строк):
 настраивает session/middleware и монтирует модульные роутеры.
 
-**Экспортируемая функция:** `registerRoutes(httpServer, app)`.
+**Экспортируемая функция:** `registerRoutes(httpServer, app, sessionSecret)`.
 
 **Модульные роутеры:** [server/routes/](../../server/routes/) -- по одному файлу на домен,
 монтируются через массив `routerConfig` в [server/routes/index.ts](../../server/routes/index.ts):

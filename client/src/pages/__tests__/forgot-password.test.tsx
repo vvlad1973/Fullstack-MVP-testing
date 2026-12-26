@@ -1,9 +1,9 @@
 /**
  * @module pages/__tests__/forgot-password.test
  * @description Tests for the forgot-password page: renders the request form, a
- * successful submit switches to the "link sent" confirmation, a rate-limit (429)
- * raises a destructive toast without leaving the form, and — the account-
- * enumeration guard — the screen never discloses whether the address exists: it
+ * successful submit switches to the "link sent" confirmation, a lost connection
+ * raises an error toast without leaving the form, and — the account-enumeration
+ * guard — the screen never discloses whether the address exists: it
  * probes no existence endpoint and shows one and the same neutral confirmation
  * whatever the server replies.
  */
@@ -69,8 +69,17 @@ describe("<ForgotPasswordPage />", () => {
     expect(screen.queryByText("u***@e.test")).not.toBeInTheDocument();
   });
 
-  it("raises a destructive toast on a 429 and stays on the form", async () => {
-    fetchMock.mockResolvedValueOnce(jsonRes(429, {}) as unknown as Response);
+  it("tells what to do when no letter comes: the hourly limit is not reported otherwise", async () => {
+    render(<ForgotPasswordPage />);
+    fireEvent.change(screen.getByLabelText("Email"), { target: { value: "user@e.test" } });
+    fireEvent.click(screen.getByRole("button", { name: /Отправить/ }));
+    expect(
+      await screen.findByText(/Если письма нет, проверьте папку «Спам» или повторите запрос через час\./),
+    ).toBeInTheDocument();
+  });
+
+  it("raises an error toast when the request did not get through and stays on the form", async () => {
+    fetchMock.mockRejectedValueOnce(new TypeError("Failed to fetch"));
     render(<ForgotPasswordPage />);
     fireEvent.change(screen.getByLabelText("Email"), { target: { value: "user@e.test" } });
     fireEvent.click(screen.getByRole("button", { name: /Отправить/ }));

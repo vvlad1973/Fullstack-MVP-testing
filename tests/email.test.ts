@@ -70,7 +70,7 @@ beforeEach(() => {
 });
 
 describe("sendPasswordResetEmail", () => {
-  it("returns false and logs the link when SMTP is not configured", async () => {
+  it("returns false when SMTP is not configured", async () => {
     disableSmtp();
     expect(await sendPasswordResetEmail("u@x.test", "https://reset")).toBe(false);
     expect(m.sendMail).not.toHaveBeenCalled();
@@ -202,6 +202,13 @@ describe("sendAssignmentEmail", () => {
 // (недоставка не отменяет выпуск ссылки), so the fallback logging is the one
 // place where a bulk run against a broken transport could drop hundreds of live
 // passwordless links into a file, each next to its recipient's address.
+/** Every line the logger was handed, joined for substring checks. */
+function loggedLines(): string {
+  const calls = [logger.info, logger.warn, logger.error, logger.debug]
+    .flatMap((fn) => (fn as any).mock.calls as unknown[][]);
+  return calls.map((c) => String(c[0])).join("\n");
+}
+
 describe("недоставленное письмо с разовой ссылкой не пишет её в журнал", () => {
   const savedEnv = process.env.NODE_ENV;
   const withLink = {
@@ -210,13 +217,6 @@ describe("недоставленное письмо с разовой ссылк
     testTitle: "Quiz",
     magicLink: "https://app.test/access/deadbeefdeadbeef",
   };
-
-  /** Every line the logger was handed, joined for substring checks. */
-  function loggedLines(): string {
-    const calls = [logger.info, logger.warn, logger.error, logger.debug]
-      .flatMap((fn) => (fn as any).mock.calls as unknown[][]);
-    return calls.map((c) => String(c[0])).join("\n");
-  }
 
   afterEach(() => {
     process.env.NODE_ENV = savedEnv;
@@ -257,6 +257,59 @@ describe("недоставленное письмо с разовой ссылк
     expect(await sendAssignmentEmail(withLink)).toBe(false);
 
     expect(loggedLines()).toContain(`Link: ${withLink.magicLink}`);
+  });
+});
+
+// FIX-003: a reset link and an invitation set the PASSWORD of the account, so a copy in the log is
+// the account itself — for half an hour and for seven days respectively.
+describe("недоставленное письмо со ссылкой на пароль не пишет её в журнал", () => {
+  const savedEnv = process.env.NODE_ENV;
+  const to = "person@x.test";
+  const link = "https://app.test/reset-password?token=deadbeefdeadbeef";
+  const letters: Array<[string, () => Promise<boolean>]> = [
+    ["сброс пароля", () => sendPasswordResetEmail(to, link)],
+    ["приглашение", () => sendInviteEmail({ to, inviteLink: link })],
+  ];
+  const failures: Array<[string, () => void]> = [
+    ["почта выключена", disableSmtp],
+    ["почта упала", () => m.sendMail.mockRejectedValueOnce(new Error("smtp down"))],
+  ];
+
+  afterEach(() => {
+    process.env.NODE_ENV = savedEnv;
+  });
+
+  for (const [letter, send] of letters) {
+    for (const [failure, breakMail] of failures) {
+      it(`${letter}, ${failure}: в рабочем окружении — только факт и скрытый адрес`, async () => {
+        process.env.NODE_ENV = "production";
+        breakMail();
+
+        expect(await send()).toBe(false);
+
+        const lines = loggedLines();
+        expect(lines).not.toContain("deadbeefdeadbeef");
+        expect(lines).not.toContain("/reset-password");
+        expect(lines).not.toContain(to);
+        // The failure itself has to stay findable, by level and by a recognisable recipient.
+        const warnings = (logger.warn as any).mock.calls.map((c: unknown[]) => String(c[0])).join("\n");
+        expect(warnings).toContain("pe*****@x.test");
+      });
+
+      it(`${letter}, ${failure}: при разработке ссылка остаётся`, async () => {
+        process.env.NODE_ENV = "development";
+        breakMail();
+        expect(await send()).toBe(false);
+        expect(loggedLines()).toContain(link);
+      });
+    }
+  }
+
+  it("без объявленного окружения действует строгое правило", async () => {
+    delete process.env.NODE_ENV;
+    disableSmtp();
+    await sendPasswordResetEmail(to, link);
+    expect(loggedLines()).not.toContain("deadbeefdeadbeef");
   });
 });
 

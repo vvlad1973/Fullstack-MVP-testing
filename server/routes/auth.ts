@@ -12,6 +12,17 @@ import "../middleware/magic-scope";
 
 const router = Router();
 
+/**
+ * The one answer of `POST /forgot-password`, whatever happened to the request: an unknown address,
+ * an external participant, a spent hourly budget or a letter on its way. Anything that differs —
+ * a status, a field, the time an SMTP exchange takes — tells an anonymous caller which addresses
+ * are registered (FIX-003).
+ */
+const RESET_REQUESTED = {
+  success: true,
+  message: "If this email exists, a reset link has been sent",
+} as const;
+
 // Simple in-memory rate limiter for login: max 10 attempts per IP per 15 min
 const loginAttempts = new Map<string, { count: number; resetAt: number }>();
 const LOGIN_LIMIT = 10;
@@ -200,10 +211,7 @@ router.post("/forgot-password", async (req, res) => {
 
     // Всегда возвращаем успех (чтобы не раскрывать существование email)
     if (!user) {
-      return res.json({
-        success: true,
-        message: "If this email exists, a reset link has been sent",
-      });
+      return res.json(RESET_REQUESTED);
     }
 
     // PRD-28: an external participant has no password to reset. The answer is the
@@ -216,19 +224,15 @@ router.post("/forgot-password", async (req, res) => {
     // An account found by its email always has one; the check only narrows the type and keeps
     // the email-less external participant (PRD-54 BR-54-42) on the same neutral answer.
     if (user.isExternal || !user.email) {
-      return res.json({
-        success: true,
-        message: "If this email exists, a reset link has been sent",
-      });
+      return res.json(RESET_REQUESTED);
     }
 
     // Проверяем почасовой лимит писем (значение из настроек:
     // limits.passwordEmailsPerHour; бюджет общий с приглашением задать пароль)
     const recentTokens = await storage.getRecentTokensCount(user.id, 1);
     if (recentTokens >= config.limits.passwordEmailsPerHour) {
-      return res.status(429).json({
-        error: "Too many reset requests. Please try again later.",
-      });
+      logger.info(`Password reset over the hourly limit, no letter sent: ${maskEmail(user.email)}`, "auth");
+      return res.json(RESET_REQUESTED);
     }
 
     // Генерируем токен
@@ -243,20 +247,26 @@ router.post("/forgot-password", async (req, res) => {
     const baseUrl = appBaseUrl();
     const resetLink = `${baseUrl}/reset-password?token=${token}`;
 
-    // Отправляем email
-    const emailSent = await sendPasswordResetEmail(user.email, resetLink);
     logger.info(`Password reset requested: ${maskEmail(user.email)} from ${requestIp}`, "auth");
+
+    // Development waits for the outcome: with the mail off, the answer carries the link instead.
+    if (process.env.NODE_ENV === "development") {
+      const emailSent = await sendPasswordResetEmail(user.email, resetLink);
+      return res.json({ ...RESET_REQUESTED, ...(!emailSent && { devLink: resetLink }) });
+    }
+
+    // Everywhere else the answer does not wait: its delay would tell a registered address from an
+    // unknown one. The failure is only logged — there is nobody left to report it to.
+    void sendPasswordResetEmail(user.email, resetLink).catch((error: Error) =>
+      logger.error("Password reset letter failed: " + error.message, "auth"),
+    );
 
     // The reply carries no masked-address hint: a field present only for an
     // existing account tells an unauthenticated caller that the account exists —
     // the very disclosure the two neutral branches above avoid. The masked
     // address is still shown where the caller has already proven possession of
     // the mailbox: GET /verify-reset-token returns it for a valid link.
-    res.json({
-      success: true,
-      message: "If this email exists, a reset link has been sent",
-      ...(process.env.NODE_ENV === "development" && !emailSent && { devLink: resetLink }),
-    });
+    res.json(RESET_REQUESTED);
   } catch (error) {
     logger.error("Forgot password error: " + (error as Error).message, "auth");
     res.status(500).json({ error: "Failed to process request" });

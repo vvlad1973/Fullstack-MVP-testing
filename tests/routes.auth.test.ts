@@ -30,6 +30,7 @@ vi.mock("../server/email", () => emailMock);
 
 import authRouter from "../server/routes/auth";
 import { magicScopeGuard } from "../server/middleware/magic-scope";
+import { logger } from "../server/logger";
 
 // ─── App factory ──────────────────────────────────────────────────────────────
 function makeApp() {
@@ -210,11 +211,45 @@ describe("POST /api/auth/forgot-password", () => {
     expect(res.body.success).toBe(true);
   });
 
-  it("returns 429 when too many recent tokens", async () => {
+  it("over the hourly limit: no token, no letter, and the answer of an unknown address", async () => {
+    // FIX-003: a 429 was given to registered addresses only, so four requests in a row told
+    // anyone whether an account exists.
     storageMock.getUserByEmail.mockResolvedValue(baseUser);
     storageMock.getRecentTokensCount.mockResolvedValue(3);
+    const limited = await request(app).post("/api/auth/forgot-password").send({ email: "kate@test.com" });
+
+    storageMock.getUserByEmail.mockResolvedValue(undefined);
+    const unknown = await request(app).post("/api/auth/forgot-password").send({ email: "nobody@test.com" });
+
+    expect(limited.status).toBe(200);
+    expect(limited.text).toBe(unknown.text);
+    expect(storageMock.createPasswordResetToken).not.toHaveBeenCalled();
+    expect(emailMock.sendPasswordResetEmail).not.toHaveBeenCalled();
+  });
+
+  it("answers without waiting for the letter", async () => {
+    // The time of an SMTP exchange is as telling as a different status code.
+    storageMock.getUserByEmail.mockResolvedValue(baseUser);
+    storageMock.getRecentTokensCount.mockResolvedValue(0);
+    storageMock.createPasswordResetToken.mockResolvedValue({});
+    emailMock.sendPasswordResetEmail.mockReturnValue(new Promise(() => {}));
+    const res = await request(app).post("/api/auth/forgot-password")
+      .send({ email: "kate@test.com" }).timeout(2000);
+    expect(res.status).toBe(200);
+    expect(emailMock.sendPasswordResetEmail).toHaveBeenCalledTimes(1);
+  });
+
+  it("a letter that fails after the answer is logged and nothing else", async () => {
+    storageMock.getUserByEmail.mockResolvedValue(baseUser);
+    storageMock.getRecentTokensCount.mockResolvedValue(0);
+    storageMock.createPasswordResetToken.mockResolvedValue({});
+    emailMock.sendPasswordResetEmail.mockRejectedValue(new Error("smtp exploded"));
+    const logged = vi.spyOn(logger, "error");
     const res = await request(app).post("/api/auth/forgot-password").send({ email: "kate@test.com" });
-    expect(res.status).toBe(429);
+    expect(res.status).toBe(200);
+    // An unhandled rejection would fail the run by itself.
+    await vi.waitFor(() => expect(logged.mock.calls.flat().join(" ")).toContain("smtp exploded"));
+    logged.mockRestore();
   });
 
   it("creates token and sends email on success", async () => {

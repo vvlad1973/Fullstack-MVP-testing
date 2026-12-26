@@ -12,9 +12,18 @@ import { requestContext } from "./logger";
 
 const MemStore = MemoryStore(session);
 
+/**
+ * Install the session, the magic-link guard, the static areas and every API router.
+ *
+ * @param httpServer Server the application is attached to; returned as it is.
+ * @param app Express application being assembled.
+ * @param sessionSecret Secret the session cookies are signed with, already checked by
+ *   `resolveSessionSecret` — there is no fallback here on purpose.
+ */
 export async function registerRoutes(
   httpServer: Server,
-  app: Express
+  app: Express,
+  sessionSecret: string,
 ): Promise<Server> {
   // CORS для телеметрии SCORM
   app.use("/api/scorm-telemetry", (req, res, next) => {
@@ -31,7 +40,7 @@ export async function registerRoutes(
   app.use(
     session({
       store: new MemStore({ checkPeriod: 86400000 }),
-      secret: config.session.secret || "scorm-test-constructor-secret",
+      secret: sessionSecret,
       resave: false,
       saveUninitialized: false,
       cookie: {

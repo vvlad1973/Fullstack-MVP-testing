@@ -152,6 +152,24 @@ ensure_secret() {
     info "  generated ${1}"
 }
 
+# Is the session secret in env file ($1) one the app will accept? Mirrors
+# server/session-secret.ts: empty, blank and published template values are refused.
+# The value is unwrapped the way dotenv does it: outer spaces, one pair of quotes,
+# and a trailing comment of an unquoted value.
+session_secret_usable() {
+    local value
+    value="$(read_env SESSION_SECRET "$1" | sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//')"
+    case "${value}" in
+        \"*|\'*) value="$(printf '%s' "${value}" | sed -E "s/^\"([^\"]*)\".*$/\1/; s/^'([^']*)'.*$/\1/")" ;;
+        *)       value="$(printf '%s' "${value}" | sed -E 's/#.*$//')" ;;
+    esac
+    value="$(printf '%s' "${value}" | sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//')"
+    case "${value}" in
+        ""|scorm-test-constructor-secret|your-secret-key-change-in-production) return 1 ;;
+    esac
+    return 0
+}
+
 [ "$EUID" -ne 0 ] && error "Run with root privileges: sudo $0 $*"
 [ -n "${CLONE_FROM}" ] && [ -n "${INIT_DB_FROM}" ] && \
     error "--clone-from and --init-db-from are mutually exclusive: a database is either copied or created empty."
@@ -354,6 +372,14 @@ fi
 # Group ${APP_GROUP} keeps host-side operators able to edit it; 0640 keeps the
 # secrets off world-read.
 seal_env_file "${ENV_FILE}"
+
+# The app does not start on such a secret. Said HERE, while the previous version is
+# still running: past `docker compose down` the instance would simply stay down.
+session_secret_usable "${ENV_FILE}" || \
+    error "SESSION_SECRET in ${ENV_FILE} is empty or a template value; the application refuses to start on it.
+       Put a random value there and re-run (every signed-in user will have to sign in again):
+         openssl rand -hex 32
+       The running version has not been touched."
 
 # ---------------------------------------------------------------------------
 # 5. Non-secret config — the REPO is the source of truth, refreshed every deploy

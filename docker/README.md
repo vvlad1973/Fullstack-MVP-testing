@@ -264,7 +264,7 @@ scripts/deploy/                 - deploy tooling (moved out of docker/, see belo
 | Variable | Description |
 | -------- | ----------- |
 | `DATABASE_URL` | PostgreSQL connection string |
-| `SESSION_SECRET` | Session secret |
+| `SESSION_SECRET` | Session secret, random, 32 characters or more. The app does not start on an empty or template value; the deploy checks it before stopping the running version |
 | `ENCRYPTION_PASSWORD` | Email encryption password |
 | `ENCRYPTION_SALT` | Email encryption salt |
 | `SUPERADMIN_EMAILS` | Superadmin accounts (comma-separated) |
