@@ -146,6 +146,29 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+describe("cooldown split by outcome", () => {
+  /** Whether the gate lets the learner in five days after a «Пройден» record; 1 day / 30 days by outcome. */
+  async function opens(mode: string): Promise<boolean> {
+    stubFetch({ dateHeader: "Mon, 25 May 2026 09:00:00 GMT" });
+    const td = webtutorGate();
+    Object.assign(td, { mode });
+    Object.assign(td.retakePolicy, { cooldownByOutcome: true, cooldownPeriodDaysPassed: 1, cooldownPeriodDaysFailed: 30 });
+    Object.assign(td.retakePlugin.config.attemptFilter, { passedStateIn: ["Пройден"] });
+    let allowed = false;
+    makeGate({ templateLayouts: {} }, SCORM_NO_SESSION).run(td, () => { allowed = true; });
+    for (let i = 0; i < 20; i++) await new Promise((r) => setTimeout(r, 5));
+    return allowed;
+  }
+
+  it("an ordinary test waits by the outcome of the record", async () => {
+    expect(await opens("standard")).toBe(true);
+  });
+
+  it("an adaptive test has no outcome: «Пройден» only closed the course, so the longer wait applies", async () => {
+    expect(await opens("adaptive")).toBe(false);
+  });
+});
+
 describe("PRD-6 gate — trusted date", () => {
   it("hits the portal chrome once even when SECID and person id are both configured", async () => {
     const { calls, bodies } = stubFetch({

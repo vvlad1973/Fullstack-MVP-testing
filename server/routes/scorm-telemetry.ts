@@ -7,6 +7,7 @@ import { parseTestVersion } from "@shared/lms-export/meta";
 import { participantKey } from "../utils/crypto";
 import { isSimTraceRejection, readSimTraceChunk, storeSimTraceChunk } from "../services/sim-trace-intake";
 import { answerColumn, gradeOfTelemetryAnswer } from "../services/telemetry-answer";
+import { modePronouncesVerdict } from "@shared/scoring/pass-rule";
 
 const router = Router();
 
@@ -464,7 +465,9 @@ router.post("/scorm-telemetry/finish", async (req: Request, res: Response) => {
       lastActivityAt: new Date(),
       // As sent, never rounded: the author must see the percent the participant saw. Not a number is a zero.
       resultPercent: Number.isFinite(Number(data?.percent)) ? Number(data?.percent) : 0,
-      resultPassed: !!data?.passed,
+      // An adaptive test pronounces no verdict. Decided here and not in the package: packages built
+      // earlier keep sending the flag, and the mode is the one the package was built with.
+      resultPassed: modePronouncesVerdict(pkg.testMode) ? !!data?.passed : null,
       totalPoints: data?.earnedPoints || 0,
       maxPoints: data?.possiblePoints || 0,
       totalQuestions: data?.totalQuestions || 0,

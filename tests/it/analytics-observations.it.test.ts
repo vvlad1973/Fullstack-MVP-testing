@@ -175,35 +175,49 @@ describe("loadObservations", () => {
     expect(incomplete.total).toBe(0);
   });
 
-  it("отбирает по исходу адаптивное прохождение, у которого нет ни баллов, ни порога", async () => {
-    // Адаптивный тест судят подтверждённые уровни: вердикт у него есть ВСЕГДА, хотя ни
-    // достижимых баллов, ни процента в записи может не быть, а правило зачёта у теста —
-    // «none». Отбор по исходу считается запросом, и если запрос об этом не знает, он молча
-    // возвращает пусто: экран показывает строку «не сдал», а фильтр «не сдал» её теряет.
+  it("адаптивное прохождение отбирается как завершённое: «сдал» и «не сдал» у него нет", async () => {
+    // Отбор по исходу считает ЗАПРОС, а строку подписывает сервис: разойдись они, фильтр терял бы
+    // то, что показано на экране. Порог у теста объявлен намеренно — вердикта нет и с ним, причём
+    // у обоих источников: пакет признак присылает, а режим прохождения — нет.
     const adaptiveTestId = randomUUID();
     await h.current!.db.insert(tests).values({
       id: adaptiveTestId,
       title: "Адаптивный",
       mode: "adaptive",
-      overallPassRuleJson: { type: "none", value: 0 },
+      overallPassRuleJson: { type: "percent", value: 70 },
       createdBy: userId,
     } as never);
-    await webAttempt({
-      testId: adaptiveTestId,
-      resultJson: { mode: "adaptive", overallPassed: false, topicResults: [] },
-    });
-    await webAttempt({
-      testId: adaptiveTestId,
-      resultJson: { mode: "adaptive", overallPassed: true, topicResults: [] },
-    });
+    for (const overallPassed of [false, true]) {
+      await webAttempt({
+        testId: adaptiveTestId,
+        resultJson: { mode: "adaptive", overallPassed, topicResults: [] },
+      });
+    }
+    await h.current!.db.insert(scormAttempts).values({
+      id: randomUUID(), testId: adaptiveTestId, origin: "telemetry", participantKey: "p1",
+      startedAt: new Date(), finishedAt: new Date(), lastActivityAt: new Date(),
+      resultPercent: 0, resultPassed: false, totalPoints: 0, maxPoints: 4,
+    } as never);
 
-    const failed = await loadObservations({ testIds: [adaptiveTestId], outcomes: ["failed"] }, ALL_TESTS);
-    const passed = await loadObservations({ testIds: [adaptiveTestId], outcomes: ["passed"] }, ALL_TESTS);
+    // Живая телеметрия своего `test_id` не пишет: тест известен только через пакет.
+    await h.current!.db.insert(scormPackages).values({
+      id: "pkg-ad", testId: adaptiveTestId, testTitle: "Адаптивный", testMode: "adaptive", secretKey: "s",
+      apiBaseUrl: "http://x", exportedAt: new Date(), createdBy: userId,
+    } as never);
+    await h.current!.db.insert(scormAttempts).values({
+      id: randomUUID(), packageId: "pkg-ad", sessionId: "s1", origin: "telemetry",
+      startedAt: new Date(), finishedAt: new Date(), lastActivityAt: new Date(),
+      resultPercent: 0, resultPassed: false, totalPoints: 0, maxPoints: 4,
+    } as never);
 
-    expect(failed.total).toBe(1);
-    expect(failed.rows.map(r => r.outcome)).toEqual(["failed"]);
-    expect(passed.total).toBe(1);
-    expect(passed.rows.map(r => r.outcome)).toEqual(["passed"]);
+    const by = (outcome: "passed" | "failed" | "completed") =>
+      loadObservations({ testIds: [adaptiveTestId], outcomes: [outcome] }, ALL_TESTS);
+
+    expect((await by("failed")).total).toBe(0);
+    expect((await by("passed")).total).toBe(0);
+    const completed = await by("completed");
+    expect(completed.total).toBe(4);
+    expect(completed.rows.every(r => r.adaptive && r.outcome === "completed" && r.passed === null)).toBe(true);
   });
 
   it("не показывает прохождения теста вне области видимости", async () => {

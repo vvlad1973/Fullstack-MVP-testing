@@ -139,6 +139,19 @@ describe("GET /api/analytics/attention", () => {
     ]);
     storageMock.getAllAttempts.mockResolvedValue([{
       id: "web-1", testId: "test1", userId: "u1",
+      startedAt: daysAgo(5), finishedAt: null,
+      variantJson: {}, answersJson: {}, resultJson: null,
+    }]);
+
+    const res = await ask();
+
+    expect(res.body.items[0]).toMatchObject({ kind: "abandoned", threshold: null });
+  });
+
+  it("не зовёт разбираться с адаптивным прохождением без уровня: «не сдал» у него не бывает", async () => {
+    storageMock.getTests.mockResolvedValue([{ ...TEST, mode: "adaptive" }]);
+    storageMock.getAllAttempts.mockResolvedValue([{
+      id: "web-1", testId: "test1", userId: "u1",
       startedAt: daysAgo(5), finishedAt: daysAgo(5),
       variantJson: {}, answersJson: {},
       resultJson: { mode: "adaptive", overallPassed: false, topicResults: [] },
@@ -146,7 +159,7 @@ describe("GET /api/analytics/attention", () => {
 
     const res = await ask();
 
-    expect(res.body.items[0].threshold).toBeNull();
+    expect(res.body.items).toEqual([]);
   });
 
   it("отвечает пустой очередью, когда дел нет", async () => {

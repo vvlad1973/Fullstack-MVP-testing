@@ -5,7 +5,23 @@
  * Both hosts call the ONE shared `checkPassRule` (the package gets it as `TBTemplate.checkPassRule`).
  */
 import { describe, it, expect } from "vitest";
-import { checkPassRule } from "../shared/scoring/pass-rule";
+import { checkPassRule, modePronouncesVerdict, storedVerdict } from "../shared/scoring/pass-rule";
+
+describe("an adaptive test pronounces no verdict (owner's decision 2026-12-27)", () => {
+  it("only the adaptive mode is silent; an unknown mode reads as an ordinary test", () => {
+    expect(modePronouncesVerdict("adaptive")).toBe(false);
+    for (const mode of ["standard", "scenario", null, undefined]) expect(modePronouncesVerdict(mode)).toBe(true);
+  });
+
+  it("the stored flag of an adaptive attempt is never read as passed or failed", () => {
+    expect(storedVerdict({ mode: "adaptive", overallPassed: true })).toBeNull();
+    expect(storedVerdict({ mode: "adaptive", overallPassed: false })).toBeNull();
+    expect(storedVerdict({ overallPassed: false })).toBe(false);
+    expect(storedVerdict({ mode: "standard", overallPassed: true })).toBe(true);
+    expect(storedVerdict({})).toBeNull();
+    expect(storedVerdict(null)).toBeNull();
+  });
+});
 
 describe("checkPassRule — PRD-10 FR-10", () => {
   it("no rule => passes", () => {

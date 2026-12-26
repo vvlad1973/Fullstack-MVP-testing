@@ -579,8 +579,12 @@ export function AttemptDetailsDialog({
           <CardBody>
             {details.testMode === "adaptive" ? (
               <Cluster gap={4}>
-                <Tag tone="info"><CheckCircle />ЗАВЕРШЁН</Tag>
-                <Text variant="body-s" tone="muted">Результаты по достигнутым уровням — см. ниже</Text>
+                {details.finishedAt
+                  ? <Tag tone="info"><CheckCircle />ЗАВЕРШЁН</Tag>
+                  : <Tag variant="outline">НЕ ЗАВЕРШЁН</Tag>}
+                {(details.achievedLevels?.length ?? 0) > 0 && (
+                  <Text variant="body-s" tone="muted">Результаты по достигнутым уровням — см. ниже</Text>
+                )}
               </Cluster>
             ) : (
               <Cluster gap={4}>
@@ -611,7 +615,7 @@ export function AttemptDetailsDialog({
                   <Box key={level.topicId} pad={4} surface="muted" radius="l">
                     <Cluster justify="between">
                       <Text weight="medium">{level.topicName}</Text>
-                      <Tag variant="outline">{level.levelName || `Уровень ${(level.levelIndex || 0) + 1}`}</Tag>
+                      <Tag variant="outline">{level.levelName || (level.levelIndex == null ? "Не достигнут" : `Уровень ${level.levelIndex + 1}`)}</Tag>
                     </Cluster>
                   </Box>
                 ))}

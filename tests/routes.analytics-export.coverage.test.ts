@@ -415,6 +415,27 @@ describe("POST /export/excel — branches", () => {
     expect(answers[1][answers[0].indexOf("Уровень")]).toBe("Уровень 1");
   });
 
+  it("an adaptive passage of the LMS: no verdict, its levels as the package reported them", async () => {
+    storageMock.getTests.mockResolvedValue([adaptiveTest]);
+    storageMock.getTest.mockResolvedValue(adaptiveTest);
+    storageMock.getTopics.mockResolvedValue([dbTopic]);
+    storageMock.getAllAttempts.mockResolvedValue([]);
+    storageMock.getScormPackages.mockResolvedValue([dbPkg]);
+    storageMock.getQuestionsByIds.mockResolvedValue([]);
+    storageMock.getAllScormAttempts.mockResolvedValue([makeLmsAttempt({
+      origin: "telemetry", resultPassed: false,
+      achievedLevelsJson: [{ topicName: "JS", levelName: "Уровень 1" }, { topicName: "TS", levelName: null }],
+    })]);
+    const res = await asAuthor(request(app).post("/api/export/excel").send({ testIds: ["test1"] }).buffer(true).parse(binary));
+    expect(res.status).toBe(200);
+
+    const passages = await sheet(res.body, "Прохождения");
+    expect(passages[1][passages[0].indexOf("Достигнутые уровни")]).toBe("JS: Уровень 1; TS: —");
+    for (const column of ["Статус", "Результат (%)", "Баллы", "Макс. баллы"]) {
+      expect(passages[1][passages[0].indexOf(column)], column).toBe("—");
+    }
+  });
+
   it("an in-progress attempt is a passage «Не завершено» with no answers", async () => {
     const inProgress = makeWebAttempt({
       id: "inprog", userId: "uGhost", resultJson: null, finishedAt: null, answersJson: {},

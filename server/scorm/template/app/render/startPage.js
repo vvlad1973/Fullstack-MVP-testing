@@ -172,7 +172,8 @@ function buildScormStartContext() {
     cooldown: cooldown,
     priorResult: best ? {
       percent: best.percent,
-      passed: best.passed,
+      // An adaptive test pronounces no verdict: the banner names the attempt, not «не пройдено».
+      passed: TEST_DATA.mode === 'adaptive' ? null : best.passed,
       attemptNumber: best.attemptNumber != null ? best.attemptNumber : null,
       maxAttempts: hasLimit ? TEST_DATA.maxAttempts : null
     } : null,

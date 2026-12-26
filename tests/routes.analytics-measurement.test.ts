@@ -248,9 +248,8 @@ describe("GET /attempts/:attemptId — измерительное прохожд
     expect(res.body.measures).toEqual({ scales: [], indicators: [] });
   });
 
-  it("адаптивное прохождение сохраняет вердикт — его судят уровни, а не баллы", async () => {
-    // В адаптивном результате `totalPossiblePoints` нет вовсе: прогнав его через балльный
-    // гейт, мы заглушили бы вердикт каждого адаптивного прохождения в продукте.
+  it("адаптивное прохождение оценено, но без вердикта: его итог — уровни", async () => {
+    // Сохранённый признак «уровень есть во всех темах» — не «сдал» (решение владельца 2026-12-27).
     storageMock.getTest.mockResolvedValue({ ...MEASUREMENT_TEST, mode: "adaptive" });
     storageMock.getAttempt.mockResolvedValue({
       ...MEASUREMENT_ATTEMPT,
@@ -259,7 +258,8 @@ describe("GET /attempts/:attemptId — измерительное прохожд
 
     const res = await asAdmin(request(app).get("/api/analytics/attempts/atmp1"));
 
-    expect(res.body.verdictPronounced).toBe(true);
+    expect(res.body.verdictPronounced).toBe(false);
+    expect(res.body.passed).toBeNull();
     expect(res.body.scored).toBe(true);
   });
 

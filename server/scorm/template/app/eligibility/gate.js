@@ -119,7 +119,7 @@ var RetakeGate = (function () {
     glog('LMS course name:', courseName,
       (courseName === (td.title || '') ? '(the test title)' : '(set by the author; test title: ' + (td.title || '') + ')'));
     return {
-      test: { id: td.id || '', title: td.title || '' },
+      test: { id: td.id || '', title: td.title || '', mode: td.mode || 'standard' },
       retakePolicy: {
         cooldownPeriodDays: td.retakePolicy.cooldownPeriodDays,
         cooldownByOutcome: td.retakePolicy.cooldownByOutcome,
@@ -134,6 +134,17 @@ var RetakeGate = (function () {
       lms: { scormVersion: '2004', courseName: courseName },
       config: config
     };
+  }
+
+  // An adaptive test has no outcome to split the cooldown by: its course is always closed as
+  // passed, which says nothing about the person. Without `passedStateIn` the record's outcome is
+  // «undetermined», the same answer the web gate gets (`storedVerdict`).
+  function attemptFilterOf(config, ctx) {
+    var filter = config.attemptFilter || {};
+    if (ctx.test.mode !== 'adaptive') return filter;
+    var copy = {};
+    for (var key in filter) if (key !== 'passedStateIn') copy[key] = filter[key];
+    return copy;
   }
 
   // Normalize the WebTutor collection response to a flat array of records. The
@@ -308,7 +319,7 @@ var RetakeGate = (function () {
           dateHeader: res.dateHeader,
           decide: function (dayCtx) {
             var result = EligibilityPlugins.webtutorCooldownDecide(
-              records, config.attemptFilter || {}, dayCtx, dayCtx.lms.courseName);
+              records, attemptFilterOf(config, ctx), dayCtx, dayCtx.lms.courseName);
             glog('selected lastAttemptDate:',
               (result.data && result.data.lastAttemptDate) || '(none — no finished attempt for this course)');
             return result;

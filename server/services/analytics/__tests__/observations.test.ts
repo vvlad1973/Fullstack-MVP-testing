@@ -298,12 +298,12 @@ describe("toObservation — web and telemetry describe one passage the same way"
     expect(toObservation.lms(lmsAttempt({ origin }), ctx).adaptive).toBe(false);
   });
 
-  it("вердикт адаптивного прохождения из LMS не требует баллов — как у веба", () => {
+  it("адаптивное прохождение из LMS завершено без вердикта — как у веба", () => {
     const observation = toObservation.lms(
       lmsAttempt({ maxPoints: 0, resultPercent: null }),
       { users, packages, gradedTest: true, adaptiveTest: true },
     );
-    expect(observation).toMatchObject({ passed: true, outcome: "passed" });
+    expect(observation).toMatchObject({ passed: null, outcome: "completed" });
   });
 
   it("считает прохождение из LMS оценённым по проценту, а не по баллам", () => {
@@ -352,16 +352,15 @@ describe("toObservation — web and telemetry describe one passage the same way"
     expect(observation.outcome).toBe("completed");
   });
 
-  it("выносит вердикт адаптивному прохождению, хотя процента у него нет", () => {
-    // У адаптивного теста исход решают подтверждённые уровни, а не доля баллов
-    // (то же правило, что в `gradingOf`). Без него сдавшие адаптив исчезали из статистики.
+  it("не выносит вердикт адаптивному прохождению: его итог — уровень", () => {
+    // Признак в записи значит «уровень есть во всех темах», а не «сдал» (то же, что в `gradingOf`).
     const observation = toObservation.web(
       webAttempt({ resultJson: { mode: "adaptive", overallPassed: true, topicResults: [] } }),
-      { users, gradedTest: undefined },
+      { users, gradedTest: true },
     );
 
-    expect(observation.passed).toBe(true);
-    expect(observation.outcome).toBe("passed");
+    expect(observation.passed).toBeNull();
+    expect(observation.outcome).toBe("completed");
   });
 
   it("не считает оценённым прогон, где достижимые баллы записаны нулём", () => {

@@ -42,6 +42,7 @@ import { listOf } from "./observation-query";
 import { drawnThreshold, passMarkOf } from "@shared/analytics/pass-mark";
 import { isUniqueViolation } from "../../utils/pg-error";
 import { canReadTestAnalytics } from "../../services/test-access";
+import { modePronouncesVerdict } from "@shared/scoring/pass-rule";
 
 /**
  * Область теста для ручек срезов (Э3): тот же ответ, что у `requireTestScope("analytics")`.
@@ -537,7 +538,9 @@ router.get("/slices/compare", requirePermission("analytics.read"), async (req: R
       adaptive: test.mode === "adaptive",
       // Критерий есть, если он объявлен у теста или по прохождениям вынесен вердикт: его могут
       // решать одни темы.
-      passCriterion: declaresPassThreshold(test) !== false || passages.some(row => row.passed !== null),
+      // У адаптивного теста критерия нет: он показывает уровень и никого не судит.
+      passCriterion: modePronouncesVerdict(test.mode)
+        && (declaresPassThreshold(test) !== false || passages.some(row => row.passed !== null)),
       threshold: drawnThreshold(passMarkOf(test)),
       rows: comparisonRows(topics, order),
       slices: sources.map((source, index) => ({

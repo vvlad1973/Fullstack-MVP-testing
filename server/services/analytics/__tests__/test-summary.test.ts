@@ -144,11 +144,11 @@ describe("summariseObservations", () => {
     // вместе с процентами обычных прохождений значит складывать разные величины.
     const summary = summariseObservations([
       observation({ id: "a", percent: 80 }),
-      observation({ id: "b", adaptive: true, percent: 0, passed: true }),
+      observation({ id: "b", adaptive: true, percent: 0, passed: null }),
     ]);
 
     expect(summary.avgPercent).toBe(80);
     expect(summary.adaptiveAttempts).toBe(1);
-    expect(summary.adaptivePassed).toBe(1);
+    expect(summary.judgedAttempts).toBe(1);
   });
 });

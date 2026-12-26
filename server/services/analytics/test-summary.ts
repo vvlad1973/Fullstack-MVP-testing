@@ -26,9 +26,8 @@ export interface TestSummary {
   uniqueParticipants: number;
   avgPercent: number | null;
   passRate: number | null;
-  /** Адаптивные прохождения и сколько из них сдано: их процент в средние не входит. */
+  /** Адаптивные прохождения: процента и вердикта у них нет, в доли и средние они не входят. */
   adaptiveAttempts: number;
-  adaptivePassed: number;
   /** Средний набранный балл и наибольший достижимый: у теста с вариантами он не один. */
   avgScore: number | null;
   maxScore: number | null;
@@ -87,7 +86,6 @@ export function summariseObservations(observations: readonly Observation[]): Tes
       ? (judged.filter(o => o.passed).length / judged.length) * 100
       : null,
     adaptiveAttempts: adaptive.length,
-    adaptivePassed: adaptive.filter(o => o.passed).length,
     avgScore: scores.length ? scores.reduce((sum, p) => sum + p, 0) / scores.length : null,
     maxScore: possible.length ? Math.max(...possible) : null,
     avgDurationMs: durations.length

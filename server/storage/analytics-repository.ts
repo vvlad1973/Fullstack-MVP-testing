@@ -189,7 +189,7 @@ function outcomeSql(
 
   return sql<string>`case
     when not ${finished} then 'incomplete'
-    when ${adaptive} then ${verdict}
+    when ${adaptive} then 'completed'
     when coalesce(${possiblePoints}, 0) <= 0 then 'completed'
     when coalesce(${tests.overallPassRuleJson} ->> 'type', 'none') = 'none' then 'completed'
     else ${verdict}
@@ -278,11 +278,11 @@ export class AnalyticsRepository {
     const lmsGraded = sql`coalesce(${scormAttempts.maxPoints},
       case when ${scormAttempts.resultPercent} is not null then 1 else 0 end)`;
     // Телеметрия заводит строку при СТАРТЕ и обновляет по ходу, поэтому признак завершения у
-    // неё один — отметка времени; режим прохождения она не сообщает вовсе, и адаптивных
-    // разрезов у этого источника нет (то же, что в нормализации сервиса).
+    // неё один — отметка времени; режим прохождения она не сообщает, поэтому за него отвечает
+    // режим теста (то же, что в нормализации сервиса).
     const lmsOutcome = outcomeSql(
       sql`${scormAttempts.finishedAt} is not null`,
-      sql`false`,
+      sql`coalesce(${tests.mode} = 'adaptive', false)`,
       lmsGraded,
       scormAttempts.resultPassed,
     );
@@ -395,14 +395,15 @@ export class AnalyticsRepository {
      * Процент как ВЕЛИЧИНА СОРТИРОВКИ подчиняется тому же правилу, что колонка на экране:
      * результата нет у незавершённого прохождения; у теста без проходного балла ноль процентов
      * не результат, а отсутствие оценивания (PRD-29 §6.7); и там, где оценивать было нечего,
-     * его тоже нет. Все три случая уходят в конец вместе с прочими «нет данных» — те же три
-     * условия, по которым процент становится прочерком в колонке «Результат».
+     * его тоже нет; у адаптивного итог — уровень. Все они уходят в конец вместе с прочими «нет
+     * данных» — те же условия, по которым процент становится прочерком в колонке «Результат».
      *
      * Без этого сортировка спорила бы с тем, что видно: наверху вставали бы строки, у которых
      * в колонке «Результат» стоит прочерк.
      */
     const gradedPercent = (percent: unknown, finished: unknown, graded: unknown) => sql`case
       when not ${finished} then null
+      when ${tests.mode} = 'adaptive' then null
       when coalesce(${tests.overallPassRuleJson} ->> 'type', 'none') = 'none' then null
       when coalesce(${graded}, 0) <= 0 then null
       else ${percent}
@@ -446,7 +447,7 @@ export class AnalyticsRepository {
       ),
       outcome: outcomeSql(
         sql`${scormAttempts.finishedAt} is not null`,
-        sql`false`,
+        sql`coalesce(${tests.mode} = 'adaptive', false)`,
         lmsGraded,
         scormAttempts.resultPassed,
       ),

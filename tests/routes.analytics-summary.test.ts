@@ -222,7 +222,8 @@ describe("GET /analytics/summary", () => {
 
     const res = await asAuthor(request(makeApp()).get("/api/analytics/summary"));
     expect(res.body.adaptiveAttempts).toBe(1);
-    expect(res.body.adaptivePassed).toBe(1);
+    // Only the standard one was judged.
+    expect(res.body).toMatchObject({ passedAttempts: 1, passRate: 100 });
   });
 });
 

@@ -13,6 +13,7 @@ import { sendAttemptProtocol } from "../../services/analytics/attempt-protocol";
 import { indicatorValuesOf } from "../../services/analytics/indicator-values";
 import { lmsDurationOf } from "../../services/analytics/observations";
 import { attemptAnswerRun } from "../../services/analytics/simulation-runs";
+import { modePronouncesVerdict } from "@shared/scoring/pass-rule";
 
 const router = Router();
 
@@ -88,7 +89,7 @@ router.get("/scorm-attempts", requirePermission("analytics.read"), async (req: R
         startedAt: attempt.startedAt,
         finishedAt: attempt.finishedAt,
         resultPercent: attempt.resultPercent,
-        resultPassed: attempt.resultPassed,
+        resultPassed: modePronouncesVerdict(pkg?.testMode) ? attempt.resultPassed : null,
         totalPoints: attempt.totalPoints,
         maxPoints: attempt.maxPoints,
         totalQuestions: attempt.totalQuestions,
@@ -311,6 +312,10 @@ export async function loadScormAttemptDetail(req: Request, attemptId: string): P
       }
     }
 
+    const testMode = test?.mode ?? pkg?.testMode ?? "standard";
+    // Адаптивный тест вердикта не выносит, что бы ни прислал пакет: его итог — уровни.
+    const pronounces = modePronouncesVerdict(testMode);
+
     return { detail: {
       attemptId: attempt.id,
       lmsUserId: attempt.lmsUserId,
@@ -319,19 +324,19 @@ export async function loadScormAttemptDetail(req: Request, attemptId: string): P
       testId,
       // Название и режим — у самого теста; снимок в пакете — запасной путь для удалённого теста.
       testTitle: test?.title ?? pkg?.testTitle ?? "Удалённый тест",
-      testMode: test?.mode ?? pkg?.testMode ?? "standard",
+      testMode,
       startedAt: attempt.startedAt?.toISOString() || null,
       finishedAt: attempt.finishedAt?.toISOString() || null,
       duration,
       overallPercent: attempt.resultPercent || 0,
       earnedPoints: attempt.totalPoints || 0,
       possiblePoints: attempt.maxPoints || 0,
-      passed: attempt.resultPassed || false,
+      passed: pronounces ? attempt.resultPassed || false : null,
       // `passed` выше сводит «вердикта нет» к «не сдал»; протоколу нужна разница (PRD-29 §6.7).
       // Вердикт строки LMS вынесен, когда пакет его прислал; оценивалось — когда есть баллы
       // или процент (то же правило оценённости, что в слое наблюдений).
       scored: (attempt.maxPoints ?? 0) > 0 || attempt.resultPercent !== null,
-      verdictPronounced: attempt.resultPassed !== null && attempt.resultPassed !== undefined,
+      verdictPronounced: pronounces && attempt.resultPassed !== null && attempt.resultPassed !== undefined,
       answers: detailedAnswers,
       topicResults,
       scaleResults: graded.scaleResults,

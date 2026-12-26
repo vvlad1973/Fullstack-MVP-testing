@@ -165,7 +165,7 @@ describe("GET /analytics/summary — branch coverage", () => {
     const res = await asAuthor(request(makeApp()).get("/api/analytics/summary?source=web"));
     expect(res.body.avgPercent).toBe(0);
     expect(res.body.adaptiveAttempts).toBe(1);
-    expect(res.body.adaptivePassed).toBe(1);
+    expect(res.body.passedAttempts).toBe(0);
   });
 
   it("author scope limits the summary aggregate", async () => {
@@ -196,7 +196,7 @@ describe("GET /analytics/summary — branch coverage", () => {
 });
 
 describe("GET /analytics/summary — extra branches", () => {
-  it("adaptive failed attempt does not increment adaptivePassed", async () => {
+  it("an adaptive attempt without a level is not a failed one", async () => {
     storageMock.getAllAttempts.mockResolvedValue([{
       id: "wa-adf", userId: "learner1", testId: "test1",
       startedAt: yesterday, finishedAt: now,
@@ -204,7 +204,7 @@ describe("GET /analytics/summary — extra branches", () => {
     }]);
     const res = await asAuthor(request(makeApp()).get("/api/analytics/summary?source=web"));
     expect(res.body.adaptiveAttempts).toBe(1);
-    expect(res.body.adaptivePassed).toBe(0);
+    expect(res.body.passedAttempts).toBe(0);
   });
 
   it("standard attempt with missing percent contributes 0 to avg", async () => {

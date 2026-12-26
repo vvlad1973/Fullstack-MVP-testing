@@ -182,3 +182,30 @@ export function hasGradedScore(thresholdDeclared: boolean | undefined, possibleP
 export function hasPronouncedVerdict(thresholdDeclared: boolean | undefined, possiblePoints: number): boolean {
   return !(nothingToGrade(possiblePoints) || thresholdDeclared === false);
 }
+
+/**
+ * Does a run of this mode pronounce a pass / fail verdict at all?
+ *
+ * An adaptive test MEASURES: its outcome is the level of the assessed competence, and it knows no
+ * «failed» (owner's decision, 2026-12-27). Whatever a stored row says — older attempts and older
+ * packages do carry a flag that means «every topic confirmed a level» — nobody may read it as
+ * «Сдан / Не сдан». Every host asks here instead of testing the mode on its own.
+ *
+ * @param mode mode of the run or of its test; unknown reads as an ordinary test
+ * @returns `false` for an adaptive run only
+ */
+export function modePronouncesVerdict(mode: string | null | undefined): boolean {
+  return mode !== "adaptive";
+}
+
+/**
+ * The verdict a stored attempt result carries.
+ *
+ * @param result `attempts.result_json`, of any mode; `null` for a run still in progress
+ * @returns `null` when there is none: no result, no flag, or an adaptive run
+ */
+export function storedVerdict(result: unknown): boolean | null {
+  const stored = result as { mode?: string; overallPassed?: unknown } | null | undefined;
+  if (!stored || !modePronouncesVerdict(stored.mode)) return null;
+  return typeof stored.overallPassed === "boolean" ? stored.overallPassed : null;
+}

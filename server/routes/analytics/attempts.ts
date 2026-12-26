@@ -25,6 +25,7 @@ import { isGradedRun } from "@shared/sim/scoring";
 import { plainPromptOf } from "@shared/questions/prompt-format";
 import { sendAttemptProtocol } from "../../services/analytics/attempt-protocol";
 import { attemptAnswerRun } from "../../services/analytics/simulation-runs";
+import { modePronouncesVerdict } from "@shared/scoring/pass-rule";
 
 /**
  * The measurements of ONE run, as they were STORED at finish.
@@ -337,7 +338,8 @@ export async function loadWebAttemptDetail(req: Request, attemptId: string): Pro
       overallPercent: result?.overallPercent || 0,
       earnedPoints: result?.totalEarnedPoints || 0,
       possiblePoints: result?.totalPossiblePoints || 0,
-      passed: result?.overallPassed || false,
+      // `null` — an adaptive run has no verdict, its outcome is the levels below.
+      passed: modePronouncesVerdict(result?.mode ?? test.mode) ? result?.overallPassed || false : null,
       // PRD-29 §6.7 — see the list route above. Without them the detail window
       // headlined a green «Пройден» over «0/0 баллов» for a questionnaire.
       hasPassThreshold: thresholdDeclared,

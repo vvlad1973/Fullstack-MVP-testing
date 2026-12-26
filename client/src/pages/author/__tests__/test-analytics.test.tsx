@@ -298,16 +298,17 @@ describe("<TestAnalyticsPage />", () => {
     expect(screen.getByText(/^10 прохождений, из них завершено 8 · измерительный тест · веб/)).toBeInTheDocument();
   });
 
-  it("адаптивный тест без процентов — не измерительный: доля успешных есть, темы ведут на «Выдачу»", async () => {
+  it("адаптивный тест без процентов — не измерительный: доли успешных нет, темы ведут на «Выдачу»", async () => {
     state.analyticsBody = {
       ...adaptiveAnalytics(),
-      summary: { ...baseSummary(), gradedAttempts: 0, avgPercent: null },
+      summary: { ...baseSummary(), gradedAttempts: 0, avgPercent: null, passRate: null },
     };
     await renderLoaded();
 
     expect(screen.queryByText(/измерительный тест/)).toBeNull();
+    expect(screen.getByText("вердикт не выносится")).toBeInTheDocument();
     expect(screen.getByText("результат — уровень, а не процент")).toBeInTheDocument();
-    expect(screen.getByText("доля успешных, шкала справа")).toBeInTheDocument();
+    expect(screen.queryByText("доля успешных, шкала справа")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Открыть «Выдачу»" }));
     expect(await screen.findByText("Базовый")).toBeInTheDocument();
   });

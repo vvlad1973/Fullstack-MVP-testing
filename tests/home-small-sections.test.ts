@@ -181,6 +181,23 @@ describe("buildSummary", () => {
   });
 });
 
+describe("buildSummary — adaptive attempts", () => {
+  const run = (id: string, resultJson: unknown) => ({ id, userId: "u1", testId: "t1", finishedAt: daysAgo(1), resultJson });
+  const adaptive = run("ad", { mode: "adaptive", overallPassed: false, topicResults: [] });
+
+  it("counts as an attempt but neither as a failure nor as a zero percent", async () => {
+    storageMock.getAllAttempts.mockResolvedValue([adaptive, run("st", { overallPercent: 80, overallPassed: true })]);
+    expect(await buildSummary("u1", ["administrator"]))
+      .toEqual({ attempts30d: 2, passRate: 100, avgPercent: 80, activeUsers: 1 });
+  });
+
+  it("alone gives no pass rate and no average at all", async () => {
+    storageMock.getAllAttempts.mockResolvedValue([adaptive]);
+    expect(await buildSummary("u1", ["administrator"]))
+      .toEqual({ attempts30d: 1, passRate: null, avgPercent: null, activeUsers: 1 });
+  });
+});
+
 describe("buildMaterials", () => {
   it("offers every document on the consolidated download route", async () => {
     const result = await buildMaterials(["administrator"]);

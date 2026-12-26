@@ -57,6 +57,43 @@ describe("answerVerdict", () => {
   });
 });
 
+describe("levels of an adaptive attempt", () => {
+  it("a topic without a level is «Не достигнут», never «Уровень 1», and there is no verdict", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({
+      attemptId: "a1", testId: "t1", testTitle: "Тест", testMode: "adaptive", startedAt: attempt.startedAt,
+      finishedAt: attempt.finishedAt, duration: 300, answers: [], topicResults: [], earnedPoints: 0, possiblePoints: 8,
+      overallPercent: 0, passed: null, achievedLevels: [
+        { topicId: "p1", topicName: "Первая", levelIndex: null, levelName: null },
+        { topicId: "p2", topicName: "Вторая", levelIndex: 0, levelName: null },
+      ],
+    }), { status: 200, headers: { "Content-Type": "application/json" } })));
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <AttemptDetailsDialog attempt={attempt} open onClose={() => {}} />
+      </QueryClientProvider>,
+    );
+    expect(await screen.findByText("Не достигнут")).toBeTruthy();
+    expect(screen.getAllByText("Уровень 1")).toHaveLength(1);
+    expect(screen.queryByText(/СДАН/)).toBeNull();
+  });
+
+  it("an unfinished adaptive passage is not called finished and promises no levels", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({
+      attemptId: "a1", testId: "t1", testTitle: "Тест", testMode: "adaptive", startedAt: attempt.startedAt,
+      finishedAt: null, duration: null, answers: [], topicResults: [], earnedPoints: 0, possiblePoints: 0,
+      overallPercent: 0, passed: null, achievedLevels: null,
+    }), { status: 200, headers: { "Content-Type": "application/json" } })));
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <AttemptDetailsDialog attempt={attempt} open onClose={() => {}} />
+      </QueryClientProvider>,
+    );
+    expect(await screen.findByText("НЕ ЗАВЕРШЁН")).toBeTruthy();
+    expect(screen.queryByText("ЗАВЕРШЁН")).toBeNull();
+    expect(screen.queryByText(/см\. ниже/)).toBeNull();
+  });
+});
+
 describe("mark of an answer in the attempt details", () => {
   it("names each verdict and keeps the reference answer of a partial one", async () => {
     await openAnswers([

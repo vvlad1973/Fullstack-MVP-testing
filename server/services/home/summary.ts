@@ -11,6 +11,7 @@ import { storage } from "../../storage";
 import { readableTestScope } from "../test-access";
 import type { Role } from "@shared/access";
 import type { AttemptResult } from "@shared/schema";
+import { modePronouncesVerdict } from "@shared/scoring/pass-rule";
 
 /** Reporting window, in days (FR-12). */
 const WINDOW_DAYS = 30;
@@ -27,7 +28,7 @@ const WINDOW_DAYS = 30;
 export async function buildSummary(
   userId: string,
   roles: readonly Role[],
-): Promise<{ attempts30d: number; passRate: number; avgPercent: number; activeUsers: number }> {
+): Promise<{ attempts30d: number; passRate: number | null; avgPercent: number | null; activeUsers: number }> {
   const scope = await readableTestScope(roles, userId);
   const cutoff = Date.now() - WINDOW_DAYS * 24 * 60 * 60 * 1000;
 
@@ -42,20 +43,26 @@ export async function buildSummary(
     return { attempts30d: 0, passRate: 0, avgPercent: 0, activeUsers: 0 };
   }
 
+  // An adaptive run has neither a verdict nor a percent: it counts as an attempt and stays out of
+  // both averages, otherwise it would read as a failure with a zero.
+  let judged = 0;
   let passed = 0;
   let percentSum = 0;
   const users = new Set<string>();
   for (const attempt of relevant) {
     const result = attempt.resultJson as AttemptResult | null;
-    if (result?.overallPassed) passed += 1;
-    percentSum += typeof result?.overallPercent === "number" ? result.overallPercent : 0;
+    if (modePronouncesVerdict((result as { mode?: string } | null)?.mode)) {
+      judged += 1;
+      if (result?.overallPassed) passed += 1;
+      percentSum += typeof result?.overallPercent === "number" ? result.overallPercent : 0;
+    }
     if (attempt.userId) users.add(attempt.userId);
   }
 
   return {
     attempts30d: relevant.length,
-    passRate: Math.round((passed / relevant.length) * 100),
-    avgPercent: Math.round(percentSum / relevant.length),
+    passRate: judged > 0 ? Math.round((passed / judged) * 100) : null,
+    avgPercent: judged > 0 ? Math.round(percentSum / judged) : null,
     activeUsers: users.size,
   };
 }
