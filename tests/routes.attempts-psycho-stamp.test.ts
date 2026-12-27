@@ -20,6 +20,9 @@ import { computePsychoHash } from "@shared/questions/psycho-hash";
 const { storageMock } = vi.hoisted(() => ({
   storageMock: {
     getAttempt: vi.fn(), updateOpenAttempt: vi.fn(),
+    // The real one refuses a stale revision; here nobody writes in between (see routes.attempts-adaptive-race).
+    saveAttemptStep: (read: { id: string }, patch: unknown): Promise<unknown> =>
+      storageMock.updateOpenAttempt(read.id, patch),
     getTopic: vi.fn().mockResolvedValue(null),
     getTest: vi.fn(), getTestSections: vi.fn(),
     getAttemptsByUserAndTest: vi.fn().mockResolvedValue([]),

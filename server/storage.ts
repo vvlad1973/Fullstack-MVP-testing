@@ -418,6 +418,11 @@ export interface IStorage {
   getAttempt(id: string): Promise<Attempt | undefined>;
   /** Writes only while the attempt is open. `undefined` — it is already finished or does not exist. */
   updateOpenAttempt(id: string, updates: Partial<Attempt>): Promise<Attempt | undefined>;
+  /** Writes only while the attempt is open and still at the revision it was read with. */
+  saveAttemptStep(
+    attempt: Pick<Attempt, "id" | "revision">,
+    updates: Partial<Attempt>,
+  ): Promise<Attempt | undefined>;
   /** Stamp the start of the test-wide countdown once; returns the stored stamp. */
   startAttemptTimer(id: string): Promise<Date | null>;
   getAttemptsByIds(ids: string[]): Promise<Attempt[]>;
@@ -1433,6 +1438,13 @@ export class DatabaseStorage implements IStorage {
 
   updateOpenAttempt(id: string, updates: Partial<Attempt>): Promise<Attempt | undefined> {
     return this.attemptsRepo.updateOpenAttempt(id, updates);
+  }
+
+  saveAttemptStep(
+    attempt: Pick<Attempt, "id" | "revision">,
+    updates: Partial<Attempt>,
+  ): Promise<Attempt | undefined> {
+    return this.attemptsRepo.saveAttemptStep(attempt, updates);
   }
 
   startAttemptTimer(id: string): Promise<Date | null> {

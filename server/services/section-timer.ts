@@ -27,15 +27,22 @@
  * reloaded, closed and reopened, or opened a second time. A timeout remains only for
  * the one case the session cannot see — the SAME page going silent (a laptop asleep):
  * a gap up to {@link CLOSE_GAP_MS} is charged in full, a longer one closes the section.
+ *
+ * A test WITHOUT sections is one unit: moving to another topic or to a page between topics stays
+ * inside it. There the exit ping only stops the clocks of the topics. So does a page of the section
+ * itself after its questions: its обзор is still ahead, and from it the learner may go back.
+ *
+ * Pings of one run are numbered (`seq`). «Left A» and «entered B» are sent together, and the
+ * network may deliver them in either order; a ping older than the last one taken is ignored.
  */
 
 import type { Attempt } from "@shared/schema";
-import { storage } from "../storage";
 import {
   enterSection,
   leaveSection,
   lockedSections,
   openSection,
+  pauseAll,
   readGate,
   remainingSeconds,
   isClosed,
@@ -68,6 +75,8 @@ export interface SectionTimerState {
   activeMs: number;
   /** PRD-67: identity of the page run that pinged last; null before the first ping. */
   runId: string | null;
+  /** Number of the last ping taken from that run; 0 before the first numbered one. */
+  seq: number;
   /** PRD-67: the section the learner is in and the sections closed by a leave. */
   gate: SectionGate;
 }
@@ -89,17 +98,20 @@ export interface SectionTimerView {
 /**
  * PRD-67: how the setting applies to this attempt. `closesOnLeave(unit)` says whether
  * leaving `unit` closes it; `unitOf(topicId)` maps a topic to the unit a leave closes —
- * the topic itself, or {@link WHOLE_TEST_SECTION} for a test without sections.
+ * the topic itself, or {@link WHOLE_TEST_SECTION} for a test without sections. `wholeTest`
+ * marks such a test: being outside every topic is still being inside the unit.
  */
 export interface LeavePolicy {
   closesOnLeave: (unit: string) => boolean;
   unitOf: (topicId: string) => string;
+  wholeTest: boolean;
 }
 
 /** The pre-PRD-67 policy: nothing ever closes, every topic is its own unit. */
 export const FREEZE_ONLY: LeavePolicy = {
   closesOnLeave: () => false,
   unitOf: (topicId) => topicId,
+  wholeTest: false,
 };
 
 const EMPTY: SectionTimerState = {
@@ -107,6 +119,7 @@ const EMPTY: SectionTimerState = {
   lastSeenAt: 0,
   activeMs: 0,
   runId: null,
+  seq: 0,
   gate: { open: null, closed: [] },
 };
 
@@ -119,6 +132,7 @@ export function readState(raw: unknown): SectionTimerState {
     lastSeenAt: typeof s.lastSeenAt === "number" ? s.lastSeenAt : 0,
     activeMs: typeof s.activeMs === "number" ? s.activeMs : 0,
     runId: typeof s.runId === "string" ? s.runId : null,
+    seq: typeof s.seq === "number" ? s.seq : 0,
     gate: readGate(s.gate),
   };
 }
@@ -145,6 +159,18 @@ function leave(state: SectionTimerState, policy: LeavePolicy): SectionTimerState
   return { ...state, gate: left.gate, budgets: left.budgets };
 }
 
+/** What the host is told about `topicId` in `state`. */
+function viewOf(state: SectionTimerState, topicId: string | null, policy: LeavePolicy): SectionTimerView {
+  const closed = topicId !== null && isClosed(state.gate, policy.unitOf(topicId));
+  return {
+    // A closed unit reports zero, so every host's existing «time ran out» path moves the
+    // learner past it — the same way a spent budget does.
+    remainingSeconds: closed ? 0 : remainingSeconds(state.budgets, topicId, state.activeMs),
+    lockedTopics: lockedSections(state.gate, state.budgets, state.activeMs),
+    closedTopics: [...state.gate.closed],
+  };
+}
+
 /**
  * Apply one ping: the learner is in `topicId` (or nowhere when null) at `now`.
  * Pure — the caller persists the returned state.
@@ -155,6 +181,8 @@ function leave(state: SectionTimerState, policy: LeavePolicy): SectionTimerState
  * @param now      Server time in ms.
  * @param runId    PRD-67: identity of the pinging page run; null from an old client.
  * @param policy   PRD-67: whether leaving a unit closes it ({@link FREEZE_ONLY} by default).
+ * @param seq      Number of the ping within its run; null from a page that does not number them.
+ * @param pageTopicId With a null `topicId`: the section whose own content page is on screen.
  */
 export function applyPing(
   state: SectionTimerState,
@@ -163,7 +191,14 @@ export function applyPing(
   now: number,
   runId: string | null = null,
   policy: LeavePolicy = FREEZE_ONLY,
+  seq: number | null = null,
+  pageTopicId: string | null = null,
 ): { state: SectionTimerState; view: SectionTimerView } {
+  // Overtaken by a later ping of the same run: it says where the learner WAS.
+  if (runId && seq && runId === state.runId && seq <= state.seq) {
+    return { state, view: viewOf(state, topicId, policy) };
+  }
+
   let next = state;
   const openUnit = next.gate.open;
   const guarded = openUnit !== null && policy.closesOnLeave(openUnit);
@@ -180,7 +215,16 @@ export function applyPing(
     // Under the setting a short gap is charged in full; without it the old grace cap holds.
     next = advance(next, now, guarded ? CLOSE_GAP_MS : GRACE_MS);
   }
-  if (runId) next = { ...next, runId };
+  if (runId) next = { ...next, runId, seq: seq ?? (runId === state.runId ? state.seq : 0) };
+
+  // Between the topics of a test without sections, or on a page of the open section itself. The unit
+  // stays open, so a reload here still closes it, but the silence of this page is not a gap: there
+  // is no clock to charge it to.
+  const insideUnit = policy.wholeTest || (pageTopicId !== null && pageTopicId === openUnit);
+  if (!topicId && insideUnit && guarded && next.gate.open === openUnit) {
+    next = { ...next, budgets: pauseAll(next.budgets, next.activeMs), lastSeenAt: 0 };
+    return { state: next, view: viewOf(next, null, policy) };
+  }
 
   const unit = topicId ? policy.unitOf(topicId) : null;
   if (next.gate.open !== null && next.gate.open !== unit) next = leave(next, policy);
@@ -195,17 +239,7 @@ export function applyPing(
     next = { ...next, budgets: leaveSection(next.gate, next.budgets, next.activeMs, false).budgets };
   }
 
-  const closedNow = unit !== null && isClosed(next.gate, unit);
-  return {
-    state: next,
-    view: {
-      // A closed unit reports zero, so every host's existing «time ran out» path moves the
-      // learner past it — the same way a spent budget does.
-      remainingSeconds: closedNow ? 0 : remainingSeconds(next.budgets, topicId, next.activeMs),
-      lockedTopics: lockedSections(next.gate, next.budgets, next.activeMs),
-      closedTopics: [...next.gate.closed],
-    },
-  };
+  return { state: next, view: viewOf(next, topicId, policy) };
 }
 
 /**
@@ -226,6 +260,7 @@ export function buildLeavePolicy(opts: {
   if (!opts.closeSectionOnLeave) return FREEZE_ONLY;
   const testLimited = (opts.testLimitMinutes ?? 0) > 0;
   return {
+    wholeTest: opts.flat,
     unitOf: (topicId) => (opts.flat ? WHOLE_TEST_SECTION : topicId),
     closesOnLeave: (unit) => {
       if (unit === WHOLE_TEST_SECTION) {
@@ -237,33 +272,29 @@ export function buildLeavePolicy(opts: {
 }
 
 /**
- * Ping for a live attempt: applies the ping to the state and stores it.
+ * Ping for a live attempt: applies the ping to its stored state by the server's clock. Writes
+ * nothing — the caller stores the state together with the check that the attempt has not moved.
  *
  * @param attempt      The attempt being played, as the caller has just read it.
  * @param topicId      Section the learner is in, or null when outside.
  * @param limitMinutes That section's limit in minutes (null = no limit).
  * @param runId        PRD-67: identity of the pinging page run.
  * @param policy       PRD-67: the attempt's leave policy.
- * @returns The view for the host, or null when the attempt is gone/finished.
+ * @param seq          Number of the ping within its run, when the page numbers them.
+ * @param pageTopicId  With a null `topicId`: the section whose own content page is on screen.
+ * @returns The state to store and the view for the host.
  */
-export async function pingSection(
-  attempt: Pick<Attempt, "id" | "sectionTimerJson">,
+export function pingSection(
+  attempt: Pick<Attempt, "sectionTimerJson">,
   topicId: string | null,
   limitMinutes: number | null,
   runId: string | null = null,
   policy: LeavePolicy = FREEZE_ONLY,
-): Promise<SectionTimerView | null> {
-  const { state, view } = applyPing(
-    readState(attempt.sectionTimerJson),
-    topicId,
-    limitMinutes,
-    Date.now(),
-    runId,
-    policy,
-  );
-  // Finished or deleted while the ping was being computed: nothing is written, the caller says so.
-  const saved = await storage.updateOpenAttempt(attempt.id, { sectionTimerJson: state });
-  return saved ? view : null;
+  seq: number | null = null,
+  pageTopicId: string | null = null,
+): { state: SectionTimerState; view: SectionTimerView } {
+  const state = readState(attempt.sectionTimerJson);
+  return applyPing(state, topicId, limitMinutes, Date.now(), runId, policy, seq, pageTopicId);
 }
 
 /**

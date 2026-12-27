@@ -17,6 +17,9 @@ import session from "express-session";
 const { storageMock } = vi.hoisted(() => ({
   storageMock: {
     getAttempt: vi.fn(), updateOpenAttempt: vi.fn(),
+    // The real one refuses a stale revision; here nobody writes in between (see routes.attempts-adaptive-race).
+    saveAttemptStep: (read: { id: string }, patch: unknown): Promise<unknown> =>
+      storageMock.updateOpenAttempt(read.id, patch),
     getUser: vi.fn(), getUserRoles: vi.fn().mockResolvedValue(["learner"]),
     getTestSections: vi.fn().mockResolvedValue([]),
   },

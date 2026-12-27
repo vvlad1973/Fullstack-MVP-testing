@@ -91,6 +91,21 @@ describe("use-section-timer — PRD-67 page run and stop reason", () => {
     expect([...runIds][0]).toEqual(expect.any(String));
   });
 
+  it.each([
+    ["standard", (index: number) =>
+      useSectionTimer({ attemptId: "a1", questions: LAYOUT, currentIndex: index, enabled: true, onExpire: () => {} })],
+    ["adaptive", (index: number) =>
+      useAdaptiveSectionTimer({ attemptId: "a1", topicId: LAYOUT[index].topicId, limitMinutes: 1, enabled: true, onExpire: () => {} })],
+  ])("%s: every ping is numbered in the order it was sent", async (_n, useTimer) => {
+    const { rerender } = renderHook(({ index }) => useTimer(index), { initialProps: { index: 0 } });
+    await act(async () => {});
+    rerender({ index: 2 });
+    await act(async () => {});
+    const bodies = fetchMock.mock.calls.map(bodyOf);
+    expect(bodies.map((b) => [b.topicId, b.seq])).toEqual([["A", 1], [null, 2], ["B", 3]]);
+    expect(new Set(bodies.map((b) => b.runId)).size).toBe(1);
+  });
+
   it("a section closed by a leave is reported with reason «closed»", async () => {
     view = { remainingSeconds: 0, lockedTopics: ["A"], closedTopics: ["A"] };
     const onExpire = vi.fn();

@@ -18,6 +18,9 @@ const { storageMock } = vi.hoisted(() => ({
     getTest: vi.fn(), getTests: vi.fn(),
     getTestSections: vi.fn(),
     getAttempt: vi.fn(), replaceOpenAttempt: vi.fn(), updateOpenAttempt: vi.fn(),
+    // The real one refuses a stale revision; here nobody writes in between (see routes.attempts-adaptive-race).
+    saveAttemptStep: (read: { id: string }, patch: unknown): Promise<unknown> =>
+      storageMock.updateOpenAttempt(read.id, patch),
     startAttemptTimer: vi.fn(),
     getAttemptsByUser: vi.fn(), getAttemptsByUserAndTest: vi.fn(),
     getUser: vi.fn(), getUserRoles: vi.fn().mockResolvedValue(["administrator"]),

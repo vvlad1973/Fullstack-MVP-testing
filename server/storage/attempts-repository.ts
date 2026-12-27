@@ -5,13 +5,15 @@
  * `updateOpenAttempt` accepts only the mutable progress/result fields — identity and
  * pinning columns (userId/testId/testVersion/snapshotId/startedAt) are fixed at
  * creation — and writes only while the attempt is open: a finished one never changes.
+ * `saveAttemptStep` writes the same fields, and only over the attempt it was computed from
+ * (`attempts.revision`; see `services/attempt-step`).
  * `replaceOpenAttempt` opens the learner's next run and drops the abandoned one in a
  * single transaction. The attempts a forced republication annuls are deleted together with
  * the publication itself (`TestsRepository.commitRelease`). Exposed through the `IStorage`
  * facade, never imported by routes.
  */
 import { randomUUID } from "crypto";
-import { eq, and, gte, inArray, isNull, sql } from "drizzle-orm";
+import { eq, and, gte, inArray, isNull, sql, type SQL } from "drizzle-orm";
 import { db } from "../db";
 import { attempts, type Attempt, type InsertAttempt } from "@shared/schema";
 import { pickDefined } from "./shared";
@@ -46,6 +48,21 @@ function attemptValues(attempt: InsertAttempt): typeof attempts.$inferInsert {
     lastActivityAt: attempt.lastActivityAt ? new Date(attempt.lastActivityAt) : new Date(attempt.startedAt),
     finishedAt: attempt.finishedAt ? new Date(attempt.finishedAt) : null,
   };
+}
+
+/**
+ * Whitelist of a write: only the mutable progress/result fields. userId/testId/testVersion/
+ * snapshotId/startedAt are fixed at creation and must not move; `revision` is set by the
+ * repository alone.
+ */
+function progressOf(updates: Partial<Attempt>) {
+  return pickDefined(updates, [
+    // `sectionTimerJson` is progress too: the server-owned remaining time of each
+    // section (see services/section-timer), moved here off the learner's browser.
+    "variantJson", "answersJson", "resultJson", "sectionTimerJson", "finishedAt",
+    // PRD-74: when the learner last touched the attempt (the return term counts from it).
+    "lastActivityAt",
+  ] as const);
 }
 
 /** Repository for the `attempts` table. */
@@ -109,19 +126,34 @@ export class AttemptsRepository {
    *   nothing is written then, and the caller decides what to answer.
    */
   async updateOpenAttempt(id: string, updates: Partial<Attempt>): Promise<Attempt | undefined> {
-    // Whitelist: only the mutable progress/result fields. userId/testId/
-    // testVersion/snapshotId/startedAt are fixed at creation and must not move.
-    const set = pickDefined(updates, [
-      // `sectionTimerJson` is progress too: the server-owned remaining time of each
-      // section (see services/section-timer), moved here off the learner's browser.
-      "variantJson", "answersJson", "resultJson", "sectionTimerJson", "finishedAt",
-      // PRD-74: when the learner last touched the attempt (the return term counts from it).
-      "lastActivityAt",
-    ] as const);
-    const open = and(eq(attempts.id, id), isNull(attempts.finishedAt));
+    return this.writeOpen(and(eq(attempts.id, id), isNull(attempts.finishedAt)), updates);
+  }
+
+  /**
+   * Write a step computed from the attempt as it was read: only while it is still OPEN and nobody
+   * has written it since.
+   *
+   * @param attempt the attempt the step was computed from
+   * @returns the updated row, or `undefined` — nothing is written then, and the step has to be
+   *   computed again from a fresh reading.
+   */
+  async saveAttemptStep(
+    attempt: Pick<Attempt, "id" | "revision">,
+    updates: Partial<Attempt>,
+  ): Promise<Attempt | undefined> {
+    return this.writeOpen(and(
+      eq(attempts.id, attempt.id),
+      eq(attempts.revision, attempt.revision),
+      isNull(attempts.finishedAt),
+    ), updates);
+  }
+
+  /** Write the whitelisted fields where `target` holds, raising the revision with them. */
+  private async writeOpen(target: SQL | undefined, updates: Partial<Attempt>): Promise<Attempt | undefined> {
+    const set = progressOf(updates);
     const [row] = Object.keys(set).length === 0
-      ? await db.select().from(attempts).where(open)
-      : await db.update(attempts).set(set).where(open).returning();
+      ? await db.select().from(attempts).where(target)
+      : await db.update(attempts).set({ ...set, revision: sql`${attempts.revision} + 1` }).where(target).returning();
     return row || undefined;
   }
 

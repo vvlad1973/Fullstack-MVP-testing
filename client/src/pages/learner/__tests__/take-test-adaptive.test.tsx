@@ -102,6 +102,8 @@ function server(options: Options = {}) {
   let current: string | null = hubRun ? null : "t1";
   const calls: Array<{ url: string; body: any }> = [];
   const overrides: Record<string, () => any> = {};
+  /** Requests the network keeps back, by a part of the address. */
+  const held: Record<string, Promise<void>> = {};
 
   const question = (topicId: string) => ({
     id: `q-${topicId}`, topicId, topicName: topicId === "t1" ? "О компании" : "Финансы",
@@ -143,6 +145,7 @@ function server(options: Options = {}) {
     const url = String(input);
     const body = init?.body ? JSON.parse(init.body) : undefined;
     calls.push({ url, body });
+    for (const [key, wait] of Object.entries(held)) if (url.includes(key)) await wait;
     for (const [key, answer] of Object.entries(overrides)) if (url.includes(key)) return answer();
     if (url === "/api/learner/tests") {
       return res([{
@@ -185,7 +188,13 @@ function server(options: Options = {}) {
     return res({});
   });
   vi.stubGlobal("fetch", fn);
-  return { calls, overrides, sent: (part: string) => calls.filter((c) => c.url.includes(part)) };
+  /** Keeps the answers to `part` back until the returned function is called. */
+  const hold = (part: string) => {
+    let release!: () => void;
+    held[part] = new Promise((resolve) => { release = resolve; });
+    return () => act(async () => { release(); await vi.advanceTimersByTimeAsync(0); });
+  };
+  return { calls, overrides, question, hold, sent: (part: string) => calls.filter((c) => c.url.includes(part)) };
 }
 
 const click = (id: string) => fireEvent.click(screen.getByTestId(id));
@@ -553,5 +562,140 @@ describe("time limits of an adaptive run", () => {
     await resume();
     await onPage("after-1");
     expect(toastSpy).toHaveBeenCalledWith(expect.objectContaining({ title: "Раздел «О компании» закрыт" }));
+  });
+});
+
+describe("the time runs out while an answer is on its way", () => {
+  const pass = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+  /** An open question of `current`, three seconds before the end of the test when it has a limit. */
+  const onOpenQuestion = async (current: string, options: Options = {}) => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const s = server({
+      hub: false, pages: [], ...options,
+      resume: {
+        states: current === "t2" ? { t1: "completed", t2: "inProgress" } : { t1: "inProgress" }, current,
+        attempt: { timerStartedAt: "2026-12-27T09:00:03.000Z" },
+      },
+    });
+    await resume();
+    await onQuestion(`q-${current}`);
+    return s;
+  };
+
+  describe("of the test", () => {
+    const limited = { timeLimitMinutes: 60 };
+
+    it("finishes after the answer, once", async () => {
+      const s = await onOpenQuestion("t1", limited);
+      const release = s.hold("answer-adaptive");
+      answer();
+      await pass(4000);
+      expect(toastSpy).toHaveBeenCalledWith(expect.objectContaining({ title: "Время истекло" }));
+      expect(s.sent("finish-adaptive")).toHaveLength(0);
+      await release();
+      await waitFor(() => expect(navigateSpy).toHaveBeenCalledWith("/learner/result/a1"));
+      await pass(10_000);
+      expect(s.sent("finish-adaptive")).toHaveLength(1);
+    });
+
+    it("finishes without the answer when it has not come in five seconds", async () => {
+      const s = await onOpenQuestion("t1", limited);
+      const release = s.hold("answer-adaptive");
+      answer();
+      await pass(4000); // the time is over, and the wait begins
+      await pass(4000);
+      expect(s.sent("finish-adaptive")).toHaveLength(0);
+      await pass(2000);
+      expect(s.sent("finish-adaptive")).toHaveLength(1);
+      await release();
+      await pass(10_000);
+      expect(s.sent("finish-adaptive")).toHaveLength(1);
+      expect(navigateSpy).toHaveBeenCalledTimes(1);
+    });
+
+    it("finishes when the answer was lost", async () => {
+      const s = await onOpenQuestion("t1", limited);
+      const release = s.hold("answer-adaptive");
+      s.overrides["answer-adaptive"] = () => { throw new Error("offline"); };
+      answer();
+      await pass(4000);
+      expect(s.sent("finish-adaptive")).toHaveLength(0);
+      await release();
+      await waitFor(() => expect(s.sent("finish-adaptive")).toHaveLength(1));
+    });
+
+    it("sends no finish when the answer has finished the test itself", async () => {
+      const s = await onOpenQuestion("t2", limited);
+      const release = s.hold("answer-adaptive");
+      answer();
+      await pass(4000);
+      await release();
+      await waitFor(() => expect(navigateSpy).toHaveBeenCalledWith("/learner/result/a1"));
+      await pass(10_000);
+      expect(s.sent("finish-adaptive")).toHaveLength(0);
+    });
+
+    it("leaves the verdict of the last answer on screen, and «Далее» goes to the results", async () => {
+      const s = await onOpenQuestion("t2", { ...limited, showCorrectAnswers: true });
+      const release = s.hold("answer-adaptive");
+      click("q-answer");
+      click("q-submit");
+      await pass(4000);
+      await release();
+      await pass(10_000);
+      expect(s.sent("finish-adaptive")).toHaveLength(0);
+      expect(screen.getByTestId("question").dataset.verdict).toBe("true");
+      click("q-next");
+      await waitFor(() => expect(navigateSpy).toHaveBeenCalledWith("/learner/result/a1"));
+    });
+  });
+
+  describe("of the topic", () => {
+    /** The clock of the topic: the server says it is over at the first ping after `spend`. */
+    const topicClock = (s: ReturnType<typeof server>) => {
+      let spent = false;
+      s.overrides["section-timer"] = () =>
+        res({ remainingSeconds: spent ? 0 : 57, lockedTopics: spent ? ["t1"] : [], closedTopics: [] });
+      return { spend: async () => { spent = true; await pass(11_000); spent = false; } };
+    };
+    /** The answer is held for less than the page is ready to wait. */
+    const answerAtTheEnd = async (s: ReturnType<typeof server>) => {
+      const clock = topicClock(s);
+      await pass(11_000);
+      const release = s.hold("answer-adaptive");
+      answer();
+      const spending = clock.spend();
+      await spending;
+      return release;
+    };
+
+    it("asks for nothing when the answer has moved the run to the next topic", async () => {
+      const s = await onOpenQuestion("t1");
+      const release = await answerAtTheEnd(s);
+      expect(toastSpy).toHaveBeenCalledWith(expect.objectContaining({ title: "Время темы истекло" }));
+      expect(s.sent("expire-topic-adaptive")).toHaveLength(0);
+      await release();
+      await onQuestion("q-t2");
+      await pass(10_000);
+      expect(s.sent("expire-topic-adaptive")).toHaveLength(0);
+      answer();
+      await waitFor(() => expect(s.sent("answer-adaptive")).toHaveLength(2));
+    });
+
+    it("closes the topic after the answer when it is still the current one", async () => {
+      const s = await onOpenQuestion("t1");
+      s.overrides["answer-adaptive"] = () => {
+        const next = s.question("t1");
+        return res({
+          isCorrect: false, isFinished: false, levelTransition: null, topicTransition: null,
+          nextQuestion: { ...next, id: "q-t1-easy", question: { ...next.question, id: "q-t1-easy" } },
+        });
+      };
+      const release = await answerAtTheEnd(s);
+      expect(s.sent("expire-topic-adaptive")).toHaveLength(0);
+      await release();
+      await onQuestion("q-t2");
+      expect(s.sent("expire-topic-adaptive").map((c) => c.body)).toEqual([{ topicId: "t1" }]);
+    });
   });
 });

@@ -35,6 +35,9 @@ const { navigateSpy, toastSpy, db, storageMock } = vi.hoisted(() => {
       Object.assign(db.attempt, copy(patch));
       return copy(db.attempt);
     },
+    startAttemptTimer: async () => (db.attempt.timerStartedAt ??= new Date()),
+    // One page, one request at a time: nobody writes in between.
+    saveAttemptStep: async (read: any, patch: any) => storage.updateOpenAttempt(read.id, patch),
     getUser: async () => ({ id: "u1", name: "U", status: "active", mustChangePassword: false, gdprConsent: true }),
     getUserRoles: async () => ["learner"],
     getCurrentAssignmentId: async () => null,
@@ -381,6 +384,80 @@ describe("темы подряд", () => {
   it("время вышло в последней теме: дальше «После теста»", () =>
     same({ flow, limits: { [B]: LIMIT } }, [[A, FULL], [B, ["right", "wait"]]],
       ["cp-before", pre(A), `вопрос ${A}`, `вопрос ${A}`, post(A), "итоги раздела", pre(B), `вопрос ${B}`, `вопрос ${B}`, "cp-end", "итоги"], 3), 60000);
+
+  it("обзор и итоги последней темы идут до страниц «После теста»", () =>
+    same({ flow, test: { ...review, allowAnswerChange: true } }, [[A, FULL], [B, FULL]],
+      ["cp-before", ...[A, B].flatMap((t) => [pre(t), `вопрос ${t}`, `вопрос ${t}`, post(t), "обзор", "итоги раздела"]), "cp-end", "итоги"], 4), 60000);
+});
+
+describe("закрывать раздел при выходе: закрывается только пройденный раздел", () => {
+  // The limit of the whole test puts every topic under the setting.
+  const guarded = { closeSectionOnLeave: true, timeLimitMinutes: 10 };
+  const linear = (t: string, tail: string[]) => [pre(t), `вопрос ${t}`, `вопрос ${t}`, post(t), ...tail];
+  const plan: Plan = [[A, FULL], [B, FULL]];
+
+  it("темы подряд, итоги раздела", () =>
+    same({ flow: "linear_by_topics", test: guarded }, plan,
+      ["cp-before", ...linear(A, ["итоги раздела"]), ...linear(B, []), "cp-end", "итоги"], 4), 60000);
+
+  it("темы подряд, без итогов раздела", () =>
+    same({ flow: "linear_by_topics", test: { ...guarded, showSectionResults: false } }, plan,
+      ["cp-before", ...linear(A, []), ...linear(B, []), "cp-end", "итоги"], 4), 60000);
+
+  it("темы подряд, обзор после страниц темы", () =>
+    same({ flow: "linear_by_topics", test: { ...guarded, ...review, allowAnswerChange: true } }, plan,
+      ["cp-before", ...linear(A, ["обзор", "итоги раздела"]), ...linear(B, ["обзор", "итоги раздела"]), "cp-end", "итоги"], 4), 60000);
+
+  it("меню разделов, обзор после страниц темы", () =>
+    same({ flow: "router_by_topics", test: { ...guarded, ...review, allowAnswerChange: true } }, plan,
+      ["cp-before", "меню", ...linear(A, ["обзор", "итоги раздела", "меню"]), ...linear(B, ["обзор", "итоги раздела", "меню"]), "cp-end", "итоги"], 4), 60000);
+
+  it.each(["linear_by_topics", "router_by_topics"] as const)("%s: из обзора после страниц темы пропущенный вопрос ещё можно решить", async (flow) => {
+    db.data = standardFixture({ flow, test: { ...guarded, ...review } });
+    await startWeb();
+    let at = await changed(webScreen, "");
+    while (at !== "обзор") {
+      expect(at).not.toMatch(/застрял|итоги/);
+      if (at === "меню") await web.pick(A);
+      else if (at.startsWith("topic-")) await web.step("skip");
+      else await web.next(at);
+      at = await changed(webScreen, at);
+    }
+    await act(async () => { await settle(300); });
+    await press("review-back");
+    expect(await changed(webScreen, "обзор")).toMatch(/^topic-a-/);
+    expect(db.attempt.sectionTimerJson.gate).toEqual({ open: A, closed: [] });
+  }, 60000);
+
+  it("меню разделов", () =>
+    same({ flow: "router_by_topics", test: guarded }, plan,
+      ["cp-before", "меню", ...linear(A, ["итоги раздела", "меню"]), ...linear(B, ["итоги раздела", "меню"]), "cp-end", "итоги"], 4), 60000);
+
+  it.each([["в разделе A", `вопрос ${A}`], ["на странице перед разделом B", pre(B)]])("темы подряд, перезагрузка %s: раздел B пройден целиком", async (_name, stop) => {
+    db.data = standardFixture({ flow: "linear_by_topics", test: guarded });
+    await startWeb();
+    const seen: string[] = [];
+    let at = await changed(webScreen, "");
+    let reloaded = false;
+    while (at !== "итоги" && !at.startsWith("застрял")) {
+      const name = at.replace(/^(topic-\w)-\d+$/, "вопрос $1");
+      if (!reloaded && name === stop) {
+        await act(async () => { await settle(300); });
+        cleanup();
+        vi.restoreAllMocks();
+        await mountWeb("resume");
+        reloaded = true;
+        at = await changed(webScreen, stop === pre(B) ? "" : at);
+        continue;
+      }
+      if (reloaded) seen.push(name);
+      if (at.startsWith("topic-")) await web.step("right");
+      else await web.next(at);
+      at = await changed(webScreen, at);
+    }
+    expect(seen).toEqual([...linear(B, []), "cp-end"]);
+    expect(Object.keys(db.attempt.answersJson).filter((id) => id.startsWith(B))).toHaveLength(2);
+  }, 60000);
 });
 
 describe("веб: время раздела вне его вопросов и перезагрузка", () => {

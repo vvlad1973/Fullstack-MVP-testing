@@ -77,7 +77,7 @@ describe("серверный таймер раздела", () => {
   });
 
   it("состояние читается из сырого JSON и переживает мусор", () => {
-    const blank = { budgets: {}, lastSeenAt: 0, activeMs: 0, runId: null, gate: { open: null, closed: [] } };
+    const blank = { budgets: {}, lastSeenAt: 0, activeMs: 0, runId: null, seq: 0, gate: { open: null, closed: [] } };
     expect(readState(null)).toEqual(blank);
     expect(readState("сломано")).toEqual(blank);
     // Строка, записанная до PRD-67, читается без закрытых разделов и без прогона.
@@ -86,6 +86,7 @@ describe("серверный таймер раздела", () => {
       lastSeenAt: 7,
       activeMs: 9,
       runId: null,
+      seq: 0,
       gate: { open: null, closed: [] },
     });
   });
@@ -170,6 +171,108 @@ describe("PRD-67: закрытие раздела при выходе", () => {
     expect(b.view.closedTopics).toEqual([]);
     const reload = applyPing(b.state, "B", null, T0 + 15_000, "run-2", flat);
     expect(reload.view.closedTopics).toEqual([WHOLE_TEST_SECTION]);
+  });
+
+  describe("тест без разделов: страница между темами", () => {
+    const MIN = 60_000;
+    const flat = buildLeavePolicy({
+      closeSectionOnLeave: true,
+      testLimitMinutes: 30,
+      sectionLimits: new Map([["A", 10], ["B", 10]]),
+      flat: true,
+    });
+
+    it("выход и вход через 5 минут тест не закрывают, лимит темы за это время не тратится", () => {
+      const a = applyPing(fresh(), "A", 10, T0, "run-1", flat, 1);
+      const out = applyPing(a.state, null, null, T0 + 10_000, "run-1", flat, 2);
+      expect(out.view.closedTopics).toEqual([]);
+      const back = applyPing(out.state, "A", 10, T0 + 10_000 + 5 * MIN, "run-1", flat, 3);
+      expect(back.view.closedTopics).toEqual([]);
+      expect(back.view.remainingSeconds).toBe(590);
+    });
+
+    it("повторный сигнал «вне темы» перерыв не начинает", () => {
+      const a = applyPing(fresh(), "A", 10, T0, "run-1", flat, 1);
+      const out = applyPing(a.state, null, null, T0 + 10_000, "run-1", flat, 2);
+      const again = applyPing(out.state, null, null, T0 + 20_000, "run-1", flat, 3);
+      const back = applyPing(again.state, "B", 10, T0 + 20_000 + 5 * MIN, "run-1", flat, 4);
+      expect(back.view.closedTopics).toEqual([]);
+      expect(back.view.remainingSeconds).toBe(600);
+    });
+
+    it("перезагрузка на странице между темами закрывает тест", () => {
+      const a = applyPing(fresh(), "A", 10, T0, "run-1", flat, 1);
+      const out = applyPing(a.state, null, null, T0 + 10_000, "run-1", flat, 2);
+      const reload = applyPing(out.state, "B", 10, T0 + 20_000, "run-2", flat, 1);
+      expect(reload.view.closedTopics).toEqual([WHOLE_TEST_SECTION]);
+      expect(reload.view.remainingSeconds).toBe(0);
+    });
+
+    it("вкладка, открытая до обновления, шлёт сигналы без номера: смена темы тест не закрывает", () => {
+      const a = applyPing(fresh(), "A", 10, T0, "run-1", flat);
+      const out = applyPing(a.state, null, null, T0 + 10_000, "run-1", flat);
+      const b = applyPing(out.state, "B", 10, T0 + 10_000, "run-1", flat);
+      expect(b.view.closedTopics).toEqual([]);
+      expect(b.view.remainingSeconds).toBe(600);
+    });
+  });
+
+  describe("страница самого раздела после его вопросов", () => {
+    const onPage = (topic: string) => {
+      const a = applyPing(fresh(), "A", 10, T0, "run-1", sectioned, 1);
+      return applyPing(a.state, null, null, T0 + 10_000, "run-1", sectioned, 2, topic);
+    };
+
+    it("раздел не покинут: через 5 минут из обзора можно вернуться к вопросу, время страницы не списано", () => {
+      const back = applyPing(onPage("A").state, "A", 10, T0 + 310_000, "run-1", sectioned, 3);
+      expect(back.view.closedTopics).toEqual([]);
+      expect(back.view.remainingSeconds).toBe(590);
+    });
+
+    it("уход со страницы дальше закрывает раздел", () => {
+      const out = applyPing(onPage("A").state, null, null, T0 + 20_000, "run-1", sectioned, 3);
+      expect(out.view.closedTopics).toEqual(["A"]);
+    });
+
+    it("страница другого раздела — уже выход", () => {
+      expect(onPage("B").view.closedTopics).toEqual(["A"]);
+    });
+
+    it("перезагрузка на странице закрывает раздел", () => {
+      const reload = applyPing(onPage("A").state, null, null, T0 + 20_000, "run-2", sectioned, 1, "A");
+      expect(reload.view.closedTopics).toEqual(["A"]);
+    });
+  });
+
+  describe("номера сигналов", () => {
+    it.each([[1], [2]])("сигнал того же прогона с номером %i при последнем принятом 2 состояние не меняет", (seq) => {
+      const a = applyPing(fresh(), "A", 10, T0, "run-1", sectioned, 2);
+      const late = applyPing(a.state, null, null, T0 + 5_000, "run-1", sectioned, seq);
+      expect(late.state).toEqual(a.state);
+      expect(late.view.closedTopics).toEqual([]);
+    });
+
+    it("опоздавший «вошёл» не возвращает в покинутую тему", () => {
+      const a = applyPing(fresh(), "A", 10, T0, "run-1", sectioned, 1);
+      const b = applyPing(a.state, "B", 5, T0 + 10_000, "run-1", sectioned, 3);
+      const late = applyPing(b.state, "A", 10, T0 + 11_000, "run-1", sectioned, 2);
+      expect(late.state.gate.open).toBe("B");
+      expect(late.view.closedTopics).toEqual(["A"]);
+    });
+
+    it("у нового прогона счёт начинается заново", () => {
+      const a = applyPing(fresh(), "C", null, T0, "run-1", sectioned, 40);
+      const reload = applyPing(a.state, "A", 10, T0 + 5_000, "run-2", sectioned, 1);
+      expect(reload.state).toMatchObject({ runId: "run-2", seq: 1 });
+      expect(reload.view.remainingSeconds).toBe(600);
+    });
+
+    it("сигнал без номера счёт не сбрасывает", () => {
+      const a = applyPing(fresh(), "A", 10, T0, "run-1", sectioned, 4);
+      const old = applyPing(a.state, "A", 10, T0 + 5_000, "run-1", sectioned);
+      expect(old.view.remainingSeconds).toBe(595);
+      expect(old.state.seq).toBe(4);
+    });
   });
 
   it("без настройки новый runId ничего не закрывает", () => {

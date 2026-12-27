@@ -5,7 +5,9 @@
  * `updateOpenAttempt` writes only while the attempt is open: a repeated finish, a late answer
  * or a lost save must not touch a result the learner has already been given. `replaceOpenAttempt`
  * drops the learner's abandoned run and opens the next one in ONE transaction: a failed insert
- * must leave the abandoned run, with its progress, where it was.
+ * must leave the abandoned run, with its progress, where it was. `saveAttemptStep` writes only what
+ * was computed from the attempt as it is NOW: of two requests that read the same attempt the second
+ * one is refused and has to read it again.
  *
  * And the rule itself, kept by the database (FIX-008): a learner has at most one open attempt of
  * a test. Its migration removes the duplicates an older version could leave behind.
@@ -117,6 +119,46 @@ describe("updateOpenAttempt — a finished attempt never changes", () => {
     expect(await storage.updateOpenAttempt(randomUUID(), { answersJson: {} })).toBeUndefined();
     const { id } = await storage.createAttempt(attemptRow({ finishedAt: FINISHED }));
     expect(await storage.updateOpenAttempt(id, {})).toBeUndefined();
+  });
+});
+
+describe("saveAttemptStep — a step is written over the attempt it was computed from", () => {
+  it("writes at the revision that was read and raises it by one", async () => {
+    const read = await storage.createAttempt(attemptRow());
+    expect(read.revision).toBe(0);
+    const saved = await storage.saveAttemptStep(read, { answersJson: { q1: 0 } });
+    expect(saved).toMatchObject({ revision: 1, answersJson: { q1: 0 } });
+  });
+
+  it("refuses the second write from the same reading and leaves the row as it was", async () => {
+    const read = await storage.createAttempt(attemptRow());
+    const writes = await Promise.all([
+      storage.saveAttemptStep(read, { answersJson: { q1: 0 } }),
+      storage.saveAttemptStep(read, { answersJson: { q2: 1 } }),
+    ]);
+    expect(writes.filter(Boolean)).toHaveLength(1);
+    const row = await storage.getAttempt(read.id);
+    expect(row).toMatchObject({ revision: 1, answersJson: writes.find(Boolean)!.answersJson });
+  });
+
+  it("is refused after a write made without a revision", async () => {
+    const read = await storage.createAttempt(attemptRow());
+    expect((await storage.updateOpenAttempt(read.id, { answersJson: { q1: 0 } }))?.revision).toBe(1);
+    expect(await storage.saveAttemptStep(read, { answersJson: { q2: 1 } })).toBeUndefined();
+    expect((await storage.getAttempt(read.id))?.answersJson).toEqual({ q1: 0 });
+  });
+
+  it("does not take the revision from the caller", async () => {
+    const read = await storage.createAttempt(attemptRow());
+    const saved = await storage.saveAttemptStep(read, { answersJson: {}, revision: 40 });
+    expect(saved?.revision).toBe(1);
+  });
+
+  it("refuses a finished and a deleted attempt", async () => {
+    const finished = await storage.createAttempt(attemptRow({ finishedAt: FINISHED }));
+    expect(await storage.saveAttemptStep(finished, { answersJson: { q1: 0 } })).toBeUndefined();
+    expect((await storage.getAttempt(finished.id))?.answersJson).toBeNull();
+    expect(await storage.saveAttemptStep({ id: randomUUID(), revision: 0 }, { answersJson: {} })).toBeUndefined();
   });
 });
 

@@ -111,6 +111,10 @@ function simScoringOf(question: GradedQuestion): ResolvedSimScoring | null {
   return scoring && (scoring as { kind?: string }).kind === "simulation" ? resolveSimScoring(null, scoring) : null;
 }
 
+/** The topic an author's page belongs to; null for a page of the test itself. */
+const pageTopicOf = (page: RenderableContentPage | undefined): string | null =>
+  (page as { topicId?: string | null } | undefined)?.topicId ?? null;
+
 interface AttemptWithQuestions extends Attempt {
   questions: GradedQuestion[];
   testTitle: string;
@@ -161,11 +165,11 @@ export function splitZoneAtBoundary(
     // Test-scope pages (topicId null) ride with the departure: they are the
     // «После теста» zone, which precedes the results screen.
     departure: pages.filter((p) => {
-      const t = (p as { topicId?: string | null }).topicId ?? null;
+      const t = pageTopicOf(p);
       return t === fromTopic || t === null;
     }),
     arrival: pages.filter((p) => {
-      const t = (p as { topicId?: string | null }).topicId ?? null;
+      const t = pageTopicOf(p);
       return t !== fromTopic && t !== null;
     }),
   };
@@ -299,6 +303,9 @@ interface AdaptiveStep {
 
 /** How long the level-change screen stays before the run goes on by itself. */
 const TRANSITION_MS = 2500;
+
+/** How long the end of the time waits for an answer already sent: it was given in time. */
+const ANSWER_WAIT_MS = 5000;
 
 /** PRD-34: the protection settings of an attempt payload; an absent field reads as its default. */
 function readProtection(payload: {
@@ -679,6 +686,8 @@ export default function TakeTestPage() {
    * showing it twice would make the learner dismiss the same screens again.
    */
   const [afterZonePlayed, setAfterZonePlayed] = useState(false);
+  /** The pages after the LAST topic were read on the way to its обзор: «После теста» skips them. */
+  const [lastTopicPagesPlayed, setLastTopicPagesPlayed] = useState(false);
   /** Submit deferred while that zone plays; fired when the queue drains. */
   const [pendingSubmit, setPendingSubmit] = useState(false);
   /** Очередь «После теста» доигрывается после отправки — дальше выход из прохождения. */
@@ -692,6 +701,13 @@ export default function TakeTestPage() {
     forIndex: number;
     pages: RenderableContentPage[];
   } | null>(null);
+  /**
+   * The pages before the question at `currentIndex` are about to take its place: the question is
+   * chosen but not shown. It counts as shown neither for the clocks nor for a leave — reported to
+   * the server, it would open the section, and the page right after it would close it.
+   */
+  const arrivalPagesDue = (): boolean =>
+    phase === "question" && !!contentTpl && !showReview && !sectionResultView && arrivalZone?.forIndex === currentIndex;
 
   // ─── router_by_topics hub ──────────────────────────────────────────────────
   // The hub is a navigation screen: the learner picks a section, runs it, and is
@@ -885,7 +901,9 @@ export default function TakeTestPage() {
       phase === "question" &&
       flatQuestions.length > 0 &&
       !sectionResultView &&
-      !showHub,
+      !showHub &&
+      !arrivalPagesDue(),
+    pageTopicId: phase === "content" && !showHub ? pageTopicOf(pageQueue[0]) : null,
     onExpire: (topicId, reason) => sectionExpireRef.current(topicId, reason),
   });
 
@@ -911,6 +929,8 @@ export default function TakeTestPage() {
   const adaptiveBusy = useRef(false);
   /** Number of the last request that moves the run; an answer to an earlier one is dropped. */
   const adaptiveStepId = useRef(0);
+  /** The last answer sent; settles with the step the server made, `null` when there was none. */
+  const adaptiveSentAnswer = useRef<Promise<AdaptiveStep | null>>(Promise.resolve(null));
   /** The step the shown verdict holds back until «Далее». */
   const adaptiveHeldStep = useRef<AdaptiveStep | null>(null);
 
@@ -2103,8 +2123,7 @@ export default function TakeTestPage() {
   // arrived at its first question — i.e. after the previous section's обзор /
   // итоги раздела, whichever path led here.
   useEffect(() => {
-    if (phase !== "question" || !contentTpl || showReview || sectionResultView) return;
-    if (!arrivalZone || arrivalZone.forIndex !== currentIndex) return;
+    if (!arrivalZone || !arrivalPagesDue()) return;
     setPageQueue(arrivalZone.pages);
     setArrivalZone(null);
     setPhase("content");
@@ -2117,14 +2136,14 @@ export default function TakeTestPage() {
   // Показом считается ИМЕННО экран задания: обзор, итоги раздела и страницы содержания счёт
   // останавливают — время, проведённое в обзоре, не есть время на задании.
   useEffect(() => {
-    const onQuestion = phase === "question" && !showHub && !showReview && !sectionResultView;
+    const onQuestion = phase === "question" && !showHub && !showReview && !sectionResultView && !arrivalPagesDue();
     const shownId = testMode === "adaptive"
       ? adaptiveState?.currentQuestion?.id
       : flatQuestions[currentIndex]?.question.id;
     if (onQuestion && shownId) questionTime.show(shownId);
     else questionTime.leave();
   }, [
-    phase, showHub, showReview, sectionResultView, currentIndex, flatQuestions,
+    phase, showHub, showReview, sectionResultView, currentIndex, flatQuestions, arrivalZone,
     testMode, adaptiveState?.currentQuestion?.id, questionTime,
   ]);
 
@@ -2145,7 +2164,7 @@ export default function TakeTestPage() {
     (testMode === "adaptive"
       ? !!adaptiveState?.currentQuestion && !adaptiveState.isFinished && !showTransition
       : !!attempt && flatQuestions.length > 0 && currentIndex < flatQuestions.length &&
-        !showReview && !sectionResultView);
+        !showReview && !sectionResultView && !arrivalPagesDue());
   useEffect(() => {
     if (armedLimitSeconds === null || !questionOnScreen || !timerAttemptId) return;
     if (timerStartRequested.current) return;
@@ -2490,11 +2509,18 @@ export default function TakeTestPage() {
         : null,
     );
 
-    if (split.departure.length > 0) {
-      // Walking off the last question plays the «После теста» zone here; mark it so
-      // «Завершить тест» in the обзор does not replay it.
-      if (nextIdx === null) setAfterZonePlayed(true);
-      setPageQueue(split.departure);
+    // At the end of a test split into topics the last topic ends first — its pages, its обзор, its
+    // results — and «После теста» follows them (`handleSubmit`), as in the package.
+    const endsLastTopic = sectionScope && nextIdx === null;
+    const departure = endsLastTopic
+      ? split.departure.filter((p) => pageTopicOf(p) === curTopicId)
+      : split.departure;
+    if (departure.length > 0) {
+      // Walking off the last question of a test without topics plays the «После теста» zone here;
+      // mark it so «Завершить тест» in the обзор does not replay it.
+      if (endsLastTopic) setLastTopicPagesPlayed(true);
+      else if (nextIdx === null) setAfterZonePlayed(true);
+      setPageQueue(departure);
       setPendingAdvance({ nextIdx, answers: nextAnswers, status: nextStatus });
       setPhase("content");
       return;
@@ -2691,7 +2717,9 @@ export default function TakeTestPage() {
     // before the attempt is sent, mirroring the SCORM runtime (where they sit at
     // the tail of the sequence, ahead of the built-in results screen).
     if (!afterZonePlayed && contentTpl && flatQuestions.length > 0) {
-      const zone = contentPagesBetween(pageSequence, flatQuestions.length - 1, null);
+      const lastTopicId = flatQuestions[flatQuestions.length - 1].topicId;
+      const zone = contentPagesBetween(pageSequence, flatQuestions.length - 1, null)
+        .filter((p) => !lastTopicPagesPlayed || pageTopicOf(p) !== lastTopicId);
       if (zone.length > 0) {
         setAfterZonePlayed(true);
         setPageQueue(zone);
@@ -2860,7 +2888,7 @@ export default function TakeTestPage() {
     // next section, or «После теста» when there is none (as in the package).
     const ahead = contentTpl
       ? contentPagesBetween(pageSequence, currentIndex, target).filter(
-          (p) => ((p as { topicId?: string | null }).topicId ?? null) !== expiredTopicId,
+          (p) => pageTopicOf(p) !== expiredTopicId,
         )
       : [];
     if (target !== null) {
@@ -2988,12 +3016,26 @@ export default function TakeTestPage() {
     }
   }
 
+  /** The step of the answer on its way, waited for no longer than {@link ANSWER_WAIT_MS}. */
+  function sentAnswerStep(): Promise<AdaptiveStep | null> {
+    return Promise.race([
+      adaptiveSentAnswer.current,
+      new Promise<null>((resolve) => { setTimeout(() => resolve(null), ANSWER_WAIT_MS); }),
+    ]);
+  }
+
   /**
    * Finishes the attempt. `fromHub` marks the learner's own «Завершить», which the server
-   * checks against the author's condition; without it the time of the test has run out.
+   * checks against the author's condition; without it the time of the test has run out, and an
+   * answer sent before that is waited for.
    */
   async function finishAdaptive(fromHub: boolean) {
     if (!adaptiveState || adaptiveOver.current || (fromHub && adaptiveBusy.current)) return;
+    if (!fromHub) {
+      const step = await sentAnswerStep();
+      // The answer has finished the test itself. A verdict still on screen stays until «Далее».
+      if (adaptiveOver.current || step?.isFinished) return;
+    }
     adaptiveBusy.current = true;
     setIsSubmitting(true);
     try {
@@ -3117,6 +3159,13 @@ export default function TakeTestPage() {
       });
     }
     setIsAnswering(true); // freeze the current question while we transition
+    const answered = await sentAnswerStep();
+    // The answer has moved the run past this topic: there is nothing left to close.
+    if (adaptiveOver.current || (answered && answered.nextQuestion?.topicId !== topicId)) {
+      setIsAnswering(false);
+      return;
+    }
+    setIsAnswering(true); // the answer that has come back has lifted the freeze
     const stepId = ++adaptiveStepId.current;
     const data = await postExpireTopicWithRetry(attemptId, topicId);
     setIsAnswering(false);
@@ -3164,27 +3213,36 @@ export default function TakeTestPage() {
       return;
     }
     if (adaptiveBusy.current) return;
-    adaptiveBusy.current = true;
+    adaptiveSentAnswer.current = postAdaptiveAnswer(adaptiveState, question, showVerdict);
+    await adaptiveSentAnswer.current;
+  };
 
+  /** The request of {@link sendAdaptiveAnswer} and what the page does with its answer. */
+  const postAdaptiveAnswer = async (
+    { attemptId, answer }: AdaptiveState,
+    question: NonNullable<AdaptiveState["currentQuestion"]>,
+    showVerdict: boolean,
+  ): Promise<AdaptiveStep | null> => {
+    adaptiveBusy.current = true;
     setIsAnswering(true);
     const stepId = ++adaptiveStepId.current;
     try {
-      const res = await fetch(`/api/attempts/${adaptiveState.attemptId}/answer-adaptive`, {
+      const res = await fetch(`/api/attempts/${attemptId}/answer-adaptive`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         credentials: "include",
         body: JSON.stringify({
           questionId: question.id,
-          answer: adaptiveState.answer,
+          answer,
           // PRD-66 FR-37a: адаптив отдаёт задание по одному, и ответ — его последняя точка.
           latencyMs: questionTime.totals(),
         }),
       });
 
-      if (adaptiveOver.current || stepId !== adaptiveStepId.current) return;
-      if (res.status === 404) { setAttemptGone(true); return; }
+      if (adaptiveOver.current || stepId !== adaptiveStepId.current) return null;
+      if (res.status === 404) { setAttemptGone(true); return null; }
       const data = await res.json();
-      if (data.code === "attempt_finished") { endAdaptiveRun([]); return; }
+      if (data.code === "attempt_finished") { endAdaptiveRun([]); return null; }
       if (!res.ok) throw new Error("Failed to submit answer");
 
       const verdict = { isCorrect: data.isCorrect, correctAnswer: data.correctAnswer, feedback: data.feedback };
@@ -3203,12 +3261,14 @@ export default function TakeTestPage() {
       } else {
         continueAdaptive(data, question.topicId ?? null);
       }
+      return data;
     } catch (err) {
       toast({
         tone: "error",
         title: "Ошибка",
         description: "Не удалось отправить ответ",
       });
+      return null;
     } finally {
       adaptiveBusy.current = false;
       setIsAnswering(false);

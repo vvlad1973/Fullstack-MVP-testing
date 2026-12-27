@@ -22,6 +22,9 @@ const { storageMock, serviceMock } = vi.hoisted(() => ({
     countAssignmentsByTests: vi.fn(async () => ({})),
     patchTestStatus: vi.fn(),
     getAttempt: vi.fn(), replaceOpenAttempt: vi.fn(), updateOpenAttempt: vi.fn(),
+    // The real one refuses a stale revision; here nobody writes in between (see routes.attempts-adaptive-race).
+    saveAttemptStep: (read: { id: string }, patch: unknown): Promise<unknown> =>
+      storageMock.updateOpenAttempt(read.id, patch),
     getAttemptsByUser: vi.fn(), getAttemptsByUserAndTest: vi.fn(),
     // PRD-31: the attempt counter and the retake gate are scoped to the CURRENT
     // assignment, so every attempt route resolves it. `null` = the legacy bucket

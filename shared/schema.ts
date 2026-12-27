@@ -1262,6 +1262,12 @@ export const attempts = pgTable("attempts", {
    */
   timerStartedAt: timestamp("timer_started_at"),
   finishedAt: timestamp("finished_at"),
+  /**
+   * Grows with every write of progress or result. A step computed from an attempt is written only
+   * while this number is still the one it was read with (`saveAttemptStep`), so an answer and a
+   * finish that arrive together cannot overwrite each other.
+   */
+  revision: integer("revision").notNull().default(0),
 }, (table) => ({
   // Attempts is the fastest-growing table; these back the hot read/delete paths.
   // (user_id, test_id) also serves user-only lookups via the leading column.
@@ -1387,7 +1393,7 @@ export const insertTestSectionSchema = createInsertSchema(testSections)
     // insert-схемой пользуются раньше. Проверку делает маршрут записи разделов теста,
     // как и для остальных «живых» JSON-колонок.
   });
-export const insertAttemptSchema = createInsertSchema(attempts).omit({ id: true });
+export const insertAttemptSchema = createInsertSchema(attempts).omit({ id: true, revision: true });
 
 export const insertAdaptiveTopicSettingsSchema = createInsertSchema(adaptiveTopicSettings).omit({ id: true });
 export const insertAdaptiveLevelSchema = createInsertSchema(adaptiveLevels).omit({ id: true });

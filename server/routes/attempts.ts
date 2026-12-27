@@ -59,6 +59,7 @@ import {
   FREEZE_ONLY,
   type LeavePolicy,
 } from "../services/section-timer";
+import { AttemptBusyError, stepAttempt, type AttemptStep } from "../services/attempt-step";
 import { buildResultsNav, RESULTS_NAV_ACTIONS } from "@shared/template/results-nav";
 import { resolveSystemScreenDir, resolveTemplateDir } from "../services/template-dir";
 import {
@@ -154,6 +155,24 @@ async function refuseClosedAttempt(res: Response, attemptId: string): Promise<Re
   return current
     ? res.status(400).json(ATTEMPT_FINISHED)
     : res.status(404).json({ error: "Attempt not found" });
+}
+
+/** A step that writes nothing: the request is answered as it is. */
+const reply = (res: Response, status: number, body: unknown): AttemptStep<Response> => ({
+  done: () => res.status(status).json(body),
+});
+
+/**
+ * Answer a request whose step was not made. A busy attempt is not a failure of the server: the
+ * learner's request can simply be sent again.
+ */
+function failStep(res: Response, error: unknown, what: string, message: string): void {
+  if (error instanceof AttemptBusyError) {
+    res.status(503).json({ error: "Attempt is busy, try again", code: "attempt_busy" });
+    return;
+  }
+  logger.error(`${what}: ` + (error as Error).message);
+  res.status(500).json({ error: message });
 }
 
 /** Why a topic of an adaptive run cannot be opened, as the learner host receives it. */
@@ -1600,165 +1619,176 @@ router.post("/tests/:testId/attempts/start-adaptive", requirePermission("attempt
 // Idempotent for the topic already running: a repeated request gets its current question.
 router.post("/attempts/:attemptId/select-topic-adaptive", requirePermission("attempts.take"), async (req, res) => {
   try {
-    const attempt = await storage.getAttempt(req.params.attemptId);
-    if (!attempt) return res.status(404).json({ error: "Attempt not found" });
-    if (attempt.userId !== req.session.userId) return res.status(403).json({ error: "Forbidden" });
-    if (attempt.finishedAt) return res.status(400).json(ATTEMPT_FINISHED);
+    await stepAttempt(req.params.attemptId, async (attempt) => {
+      if (!attempt) return reply(res, 404, { error: "Attempt not found" });
+      if (attempt.userId !== req.session.userId) return reply(res, 403, { error: "Forbidden" });
+      if (attempt.finishedAt) return reply(res, 400, ATTEMPT_FINISHED);
 
-    const variant = attempt.variantJson as any;
-    if (variant?.mode !== "adaptive" || !isHubRun(variant)) {
-      return res.status(400).json({ error: "This attempt has no sections menu" });
-    }
+      const variant = attempt.variantJson as any;
+      if (variant?.mode !== "adaptive" || !isHubRun(variant)) {
+        return reply(res, 400, { error: "This attempt has no sections menu" });
+      }
 
-    // PRD-15 block B: the opening rules are those of the version the attempt plays.
-    const src = await dataSourceForAttempt(attempt.snapshotId);
-    const test = await src.getTest(attempt.testId);
-    if (!test) return res.status(404).json({ error: "Test not found" });
+      // PRD-15 block B: the opening rules are those of the version the attempt plays.
+      const src = await dataSourceForAttempt(attempt.snapshotId);
+      const test = await src.getTest(attempt.testId);
+      if (!test) return reply(res, 404, { error: "Test not found" });
 
-    const topicId = req.body?.topicId;
-    const opening = topicOpening(variant, topicId, test.flowPolicyJson);
-    if (opening === "unknown") return res.status(404).json({ error: "Topic not found in attempt" });
-    if (opening === "busy" || opening === "closed" || opening === "locked") {
-      return res.status(409).json({ ...TOPIC_REFUSED[opening], hub: adaptiveHubView(variant) });
-    }
+      const topicId = req.body?.topicId;
+      const opening = topicOpening(variant, topicId, test.flowPolicyJson);
+      if (opening === "unknown") return reply(res, 404, { error: "Topic not found in attempt" });
+      if (opening === "busy" || opening === "closed" || opening === "locked") {
+        return reply(res, 409, { ...TOPIC_REFUSED[opening], hub: adaptiveHubView(variant) });
+      }
 
-    if (opening === "open") {
-      beginAdaptiveTopic(variant, variant.topics.findIndex((t: any) => t.topicId === topicId));
-      // A level left without questions gives nothing to ask: the topic closes at once
-      // instead of holding the learner on an empty screen.
-      if (!variant.currentQuestionId) closeAdaptiveTopic(variant);
-      const saved = await storage.updateOpenAttempt(attempt.id, {
-        variantJson: variant,
-        lastActivityAt: new Date(),
-      });
-      if (!saved) return refuseClosedAttempt(res, attempt.id);
-      if (variant.currentQuestionId) await recordAdaptiveDelivery(variant.currentQuestionId, test.id);
-    }
+      if (opening === "open") {
+        beginAdaptiveTopic(variant, variant.topics.findIndex((t: any) => t.topicId === topicId));
+        // A level left without questions gives nothing to ask: the topic closes at once
+        // instead of holding the learner on an empty screen.
+        if (!variant.currentQuestionId) closeAdaptiveTopic(variant);
+      }
 
-    res.json({
-      currentQuestion: await currentAdaptiveQuestion(variant, src, test),
-      hub: adaptiveHubView(variant),
+      const opened = {
+        currentQuestion: await currentAdaptiveQuestion(variant, src, test),
+        hub: adaptiveHubView(variant),
+      };
+      if (opening !== "open") return reply(res, 200, opened);
+      return {
+        patch: { variantJson: variant, lastActivityAt: new Date() },
+        done: async () => {
+          if (variant.currentQuestionId) await recordAdaptiveDelivery(variant.currentQuestionId, test.id);
+          return res.json(opened);
+        },
+      };
     });
   } catch (error) {
-    logger.error("Select adaptive topic error: " + (error as Error).message);
-    res.status(500).json({ error: "Failed to open topic" });
+    failStep(res, error, "Select adaptive topic error", "Failed to open topic");
   }
 });
 
 // POST /api/attempts/:attemptId/answer-adaptive - Ответить на вопрос адаптивного теста
 router.post("/attempts/:attemptId/answer-adaptive", requirePermission("attempts.take"), async (req, res) => {
   try {
-    const attempt = await storage.getAttempt(req.params.attemptId);
-    if (!attempt) {
-      return res.status(404).json({ error: "Attempt not found" });
-    }
+    await stepAttempt(req.params.attemptId, async (attempt) => {
+      if (!attempt) {
+        return reply(res, 404, { error: "Attempt not found" });
+      }
 
-    if (attempt.userId !== req.session.userId) {
-      return res.status(403).json({ error: "Forbidden" });
-    }
+      if (attempt.userId !== req.session.userId) {
+        return reply(res, 403, { error: "Forbidden" });
+      }
 
-    if (attempt.finishedAt) {
-      return res.status(400).json(ATTEMPT_FINISHED);
-    }
+      if (attempt.finishedAt) {
+        return reply(res, 400, ATTEMPT_FINISHED);
+      }
 
-    const { questionId, answer } = req.body;
-    const variant = attempt.variantJson as any;
+      const { questionId, answer } = req.body;
+      const variant = attempt.variantJson as any;
 
-    if (variant.mode !== "adaptive") {
-      return res.status(400).json({ error: "This is not an adaptive attempt" });
-    }
+      if (variant.mode !== "adaptive") {
+        return reply(res, 400, { error: "This is not an adaptive attempt" });
+      }
 
-    // PRD-15 block B: grade against the pinned snapshot, not the live bank.
-    const src = await dataSourceForAttempt(attempt.snapshotId);
-    const test = await src.getTest(attempt.testId);
-    if (!test) {
-      return res.status(404).json({ error: "Test not found" });
-    }
+      // PRD-15 block B: grade against the pinned snapshot, not the live bank.
+      const src = await dataSourceForAttempt(attempt.snapshotId);
+      const test = await src.getTest(attempt.testId);
+      if (!test) {
+        return reply(res, 404, { error: "Test not found" });
+      }
 
-    // Between the topics of a menu run there is no current topic, so an answer is as
-    // unexpected as one to another question.
-    const currentTopic = variant.topics[variant.currentTopicIndex];
-    if (!currentTopic || variant.currentQuestionId !== questionId) {
-      return res.status(400).json({ error: "Unexpected question ID" });
-    }
-    const currentLevel = currentTopic.levelsState[currentTopic.currentLevelIndex];
+      // Between the topics of a menu run there is no current topic, so an answer is as
+      // unexpected as one to another question.
+      const currentTopic = variant.topics[variant.currentTopicIndex];
+      if (!currentTopic || variant.currentQuestionId !== questionId) {
+        return reply(res, 400, { error: "Unexpected question ID" });
+      }
+      const currentLevel = currentTopic.levelsState[currentTopic.currentLevelIndex];
 
-    // PRD-67 FR-10: a topic whose time ran out or that was closed by a leave takes no
-    // more answers. The client moves on via `expire-topic-adaptive`; this refuses a
-    // request that did not.
-    const timerLocked = freezeLockedAnswers(
-      { [questionId]: answer },
-      {},
-      [{ topicId: currentTopic.topicId, questionIds: [questionId] }],
-      attempt.sectionTimerJson,
-    );
-    if (!Object.prototype.hasOwnProperty.call(timerLocked, questionId)) {
-      return res.status(409).json({ error: "section_locked", topicId: currentTopic.topicId });
-    }
+      // PRD-67 FR-10: a topic whose time ran out or that was closed by a leave takes no
+      // more answers. The client moves on via `expire-topic-adaptive`; this refuses a
+      // request that did not.
+      const timerLocked = freezeLockedAnswers(
+        { [questionId]: answer },
+        {},
+        [{ topicId: currentTopic.topicId, questionIds: [questionId] }],
+        attempt.sectionTimerJson,
+      );
+      if (!Object.prototype.hasOwnProperty.call(timerLocked, questionId)) {
+        return reply(res, 409, { error: "section_locked", topicId: currentTopic.topicId });
+      }
 
-    const questions = await src.getQuestionsByIds([questionId]);
-    const question = questions[0];
-    if (!question) {
-      return res.status(404).json({ error: "Question not found" });
-    }
+      const questions = await src.getQuestionsByIds([questionId]);
+      const question = questions[0];
+      if (!question) {
+        return reply(res, 404, { error: "Question not found" });
+      }
 
-    // PRD-15 block D (FR-32): grade with the test-effective graded config.
-    const scoring = await loadTestScoringContext(test.id, src);
-    const isCorrect = checkAnswer(question, answer, scoring.resolve(question).scoring) === 1;
-    const updatedAnswers = { ...((attempt.answersJson as any) || {}), [questionId]: answer };
-    // PRD-66 FR-09b: в адаптивном прохождении задание выдаётся по одному и читается прямо
-    // здесь, поэтому штамп снимается в момент ответа — он и есть момент выдачи.
-    variant.psychoHashes = { ...(variant.psychoHashes || {}), [questionId]: resolvePsychoHash(question) };
-    // PRD-66 FR-37a: время на задании приходит той же точкой — другой у адаптива нет.
-    const adaptiveLatency = sanitizeLatency(req.body?.latencyMs);
-    // A resumed page measures from zero, so its map is laid over the stored one.
-    if (adaptiveLatency) variant.latencyMs = { ...(variant.latencyMs ?? {}), ...adaptiveLatency };
+      // PRD-15 block D (FR-32): grade with the test-effective graded config.
+      const scoring = await loadTestScoringContext(test.id, src);
+      const isCorrect = checkAnswer(question, answer, scoring.resolve(question).scoring) === 1;
+      const updatedAnswers = { ...((attempt.answersJson as any) || {}), [questionId]: answer };
+      // PRD-66 FR-09b: в адаптивном прохождении задание выдаётся по одному и читается прямо
+      // здесь, поэтому штамп снимается в момент ответа — он и есть момент выдачи.
+      variant.psychoHashes = { ...(variant.psychoHashes || {}), [questionId]: resolvePsychoHash(question) };
+      // PRD-66 FR-37a: время на задании приходит той же точкой — другой у адаптива нет.
+      const adaptiveLatency = sanitizeLatency(req.body?.latencyMs);
+      // A resumed page measures from zero, so its map is laid over the stored one.
+      if (adaptiveLatency) variant.latencyMs = { ...(variant.latencyMs ?? {}), ...adaptiveLatency };
 
-    currentLevel.answeredQuestionIds.push(questionId);
-    if (isCorrect) {
-      currentLevel.correctCount++;
-    }
+      currentLevel.answeredQuestionIds.push(questionId);
+      if (isCorrect) {
+        currentLevel.correctCount++;
+      }
 
-    const answeredCount = currentLevel.answeredQuestionIds.length;
-    const remainingQuestions = currentLevel.questionIds.length - answeredCount;
-    const correctCount = currentLevel.correctCount;
+      const answeredCount = currentLevel.answeredQuestionIds.length;
+      const remainingQuestions = currentLevel.questionIds.length - answeredCount;
+      const correctCount = currentLevel.correctCount;
 
-    let requiredCorrect: number;
-    if (currentLevel.passThresholdType === "percent") {
-      requiredCorrect = Math.ceil((currentLevel.questionIds.length * currentLevel.passThreshold) / 100);
-    } else {
-      requiredCorrect = currentLevel.passThreshold;
-    }
+      let requiredCorrect: number;
+      if (currentLevel.passThresholdType === "percent") {
+        requiredCorrect = Math.ceil((currentLevel.questionIds.length * currentLevel.passThreshold) / 100);
+      } else {
+        requiredCorrect = currentLevel.passThreshold;
+      }
 
-    const canStillPass = correctCount + remainingQuestions >= requiredCorrect;
-    const alreadyPassed = correctCount >= requiredCorrect;
-    const alreadyFailed = !canStillPass;
-    const allAnswered = remainingQuestions === 0;
+      const canStillPass = correctCount + remainingQuestions >= requiredCorrect;
+      const alreadyPassed = correctCount >= requiredCorrect;
+      const alreadyFailed = !canStillPass;
+      const allAnswered = remainingQuestions === 0;
 
-    let levelTransition: any = null;
-    let topicTransition: any = null;
-    let isFinished = false;
-    let nextQuestionData: any = null;
+      let levelTransition: any = null;
+      let topicTransition: any = null;
+      let isFinished = false;
+      let nextQuestionData: any = null;
 
-    // Логика переходов между уровнями (сокращённая версия)
-    if (alreadyPassed || (allAnswered && correctCount >= requiredCorrect)) {
-      currentLevel.status = "passed";
-      currentTopic.finalLevelIndex = currentTopic.currentLevelIndex;
+      // Логика переходов между уровнями (сокращённая версия)
+      if (alreadyPassed || (allAnswered && correctCount >= requiredCorrect)) {
+        currentLevel.status = "passed";
+        currentTopic.finalLevelIndex = currentTopic.currentLevelIndex;
 
-      const nextLevelIndex = currentTopic.currentLevelIndex + 1;
-      if (nextLevelIndex < currentTopic.levelsState.length) {
-        const nextLevel = currentTopic.levelsState[nextLevelIndex];
-        if (nextLevel.status === "pending") {
-          levelTransition = {
-            type: "up",
-            fromLevel: currentLevel.levelName,
-            toLevel: nextLevel.levelName,
-            message: `Уровень "${currentLevel.levelName}" пройден! Переход на уровень "${nextLevel.levelName}"`,
-          };
-          currentTopic.currentLevelIndex = nextLevelIndex;
-          nextLevel.status = "in_progress";
-          variant.currentQuestionId = nextLevel.questionIds[0];
-          nextQuestionData = await getNextQuestionData(nextLevel, currentTopic, 0, src, test);
+        const nextLevelIndex = currentTopic.currentLevelIndex + 1;
+        if (nextLevelIndex < currentTopic.levelsState.length) {
+          const nextLevel = currentTopic.levelsState[nextLevelIndex];
+          if (nextLevel.status === "pending") {
+            levelTransition = {
+              type: "up",
+              fromLevel: currentLevel.levelName,
+              toLevel: nextLevel.levelName,
+              message: `Уровень "${currentLevel.levelName}" пройден! Переход на уровень "${nextLevel.levelName}"`,
+            };
+            currentTopic.currentLevelIndex = nextLevelIndex;
+            nextLevel.status = "in_progress";
+            variant.currentQuestionId = nextLevel.questionIds[0];
+            nextQuestionData = await getNextQuestionData(nextLevel, currentTopic, 0, src, test);
+          } else {
+            ({ topicTransition, nextQuestionData, isFinished } = await moveToNextTopicOrFinish(
+              variant,
+              currentTopic,
+              currentLevel,
+              src,
+              test,
+            ));
+          }
         } else {
           ({ topicTransition, nextQuestionData, isFinished } = await moveToNextTopicOrFinish(
             variant,
@@ -1768,41 +1798,42 @@ router.post("/attempts/:attemptId/answer-adaptive", requirePermission("attempts.
             test,
           ));
         }
-      } else {
-        ({ topicTransition, nextQuestionData, isFinished } = await moveToNextTopicOrFinish(
-          variant,
-          currentTopic,
-          currentLevel,
-          src,
-          test,
-        ));
-      }
-    } else if (alreadyFailed || (allAnswered && correctCount < requiredCorrect)) {
-      currentLevel.status = "failed";
+      } else if (alreadyFailed || (allAnswered && correctCount < requiredCorrect)) {
+        currentLevel.status = "failed";
 
-      if (currentTopic.finalLevelIndex !== null) {
-        ({ topicTransition, nextQuestionData, isFinished } = await moveToNextTopicOrFinish(
-          variant,
-          currentTopic,
-          currentLevel,
-          src,
-          test,
-        ));
-      } else {
-        const prevLevelIndex = currentTopic.currentLevelIndex - 1;
-        if (prevLevelIndex >= 0) {
-          const prevLevel = currentTopic.levelsState[prevLevelIndex];
-          if (prevLevel.status === "pending") {
-            levelTransition = {
-              type: "down",
-              fromLevel: currentLevel.levelName,
-              toLevel: prevLevel.levelName,
-              message: `Уровень "${currentLevel.levelName}" не пройден. Переход на уровень "${prevLevel.levelName}"`,
-            };
-            currentTopic.currentLevelIndex = prevLevelIndex;
-            prevLevel.status = "in_progress";
-            variant.currentQuestionId = prevLevel.questionIds[0];
-            nextQuestionData = await getNextQuestionData(prevLevel, currentTopic, 0, src, test);
+        if (currentTopic.finalLevelIndex !== null) {
+          ({ topicTransition, nextQuestionData, isFinished } = await moveToNextTopicOrFinish(
+            variant,
+            currentTopic,
+            currentLevel,
+            src,
+            test,
+          ));
+        } else {
+          const prevLevelIndex = currentTopic.currentLevelIndex - 1;
+          if (prevLevelIndex >= 0) {
+            const prevLevel = currentTopic.levelsState[prevLevelIndex];
+            if (prevLevel.status === "pending") {
+              levelTransition = {
+                type: "down",
+                fromLevel: currentLevel.levelName,
+                toLevel: prevLevel.levelName,
+                message: `Уровень "${currentLevel.levelName}" не пройден. Переход на уровень "${prevLevel.levelName}"`,
+              };
+              currentTopic.currentLevelIndex = prevLevelIndex;
+              prevLevel.status = "in_progress";
+              variant.currentQuestionId = prevLevel.questionIds[0];
+              nextQuestionData = await getNextQuestionData(prevLevel, currentTopic, 0, src, test);
+            } else {
+              currentTopic.finalLevelIndex = null;
+              ({ topicTransition, nextQuestionData, isFinished } = await moveToNextTopicOrFinish(
+                variant,
+                currentTopic,
+                currentLevel,
+                src,
+                test,
+              ));
+            }
           } else {
             currentTopic.finalLevelIndex = null;
             ({ topicTransition, nextQuestionData, isFinished } = await moveToNextTopicOrFinish(
@@ -1813,64 +1844,55 @@ router.post("/attempts/:attemptId/answer-adaptive", requirePermission("attempts.
               test,
             ));
           }
-        } else {
-          currentTopic.finalLevelIndex = null;
-          ({ topicTransition, nextQuestionData, isFinished } = await moveToNextTopicOrFinish(
-            variant,
-            currentTopic,
-            currentLevel,
-            src,
-            test,
-          ));
         }
+      } else {
+        const currentQuestionIndex = currentLevel.questionIds.indexOf(questionId);
+        const nextQuestionId = currentLevel.questionIds[currentQuestionIndex + 1];
+        variant.currentQuestionId = nextQuestionId;
+        nextQuestionData = await getNextQuestionData(currentLevel, currentTopic, currentQuestionIndex + 1, src, test);
       }
-    } else {
-      const currentQuestionIndex = currentLevel.questionIds.indexOf(questionId);
-      const nextQuestionId = currentLevel.questionIds[currentQuestionIndex + 1];
-      variant.currentQuestionId = nextQuestionId;
-      nextQuestionData = await getNextQuestionData(currentLevel, currentTopic, currentQuestionIndex + 1, src, test);
-    }
 
-    let result: any = null;
-    if (isFinished) {
-      result = await buildAdaptiveResult(variant, test.id, src, updatedAnswers);
-    }
+      let result: any = null;
+      if (isFinished) {
+        result = await buildAdaptiveResult(variant, test.id, src, updatedAnswers);
+      }
 
-    const saved = await storage.updateOpenAttempt(attempt.id, {
-      variantJson: variant,
-      answersJson: updatedAnswers,
-      resultJson: isFinished ? result : null,
-      finishedAt: isFinished ? new Date() : null,
-      // PRD-74: the return term counts from the learner's last step.
-      lastActivityAt: new Date(),
+      const response: any = {
+        isCorrect,
+        nextQuestion: nextQuestionData,
+        levelTransition,
+        topicTransition,
+        isFinished,
+        result,
+        hub: adaptiveHubView(variant),
+      };
+
+      if (test.showCorrectAnswers) {
+        response.correctAnswer = question.correctJson;
+        // issue #34: ветку общего/условного режима выбирает ОБЩЕЕ правило — то же, что
+        // у стандартного режима и у рантайма пакета. Отдавать один `feedback` было
+        // нельзя: у вопроса с условной обратной связью редактор обнуляет это поле, и
+        // ученик на вебе получал вердикт без пояснения.
+        response.feedback = feedbackTextFor(question, isCorrect, answer);
+      }
+
+      return {
+        patch: {
+          variantJson: variant,
+          answersJson: updatedAnswers,
+          resultJson: isFinished ? result : null,
+          finishedAt: isFinished ? new Date() : null,
+          // PRD-74: the return term counts from the learner's last step.
+          lastActivityAt: new Date(),
+        },
+        done: async () => {
+          if (nextQuestionData?.id) await recordAdaptiveDelivery(nextQuestionData.id, test.id);
+          return res.json(response);
+        },
+      };
     });
-    if (!saved) return refuseClosedAttempt(res, attempt.id);
-
-    if (nextQuestionData?.id) await recordAdaptiveDelivery(nextQuestionData.id, test.id);
-
-    const response: any = {
-      isCorrect,
-      nextQuestion: nextQuestionData,
-      levelTransition,
-      topicTransition,
-      isFinished,
-      result,
-      hub: adaptiveHubView(variant),
-    };
-
-    if (test.showCorrectAnswers) {
-      response.correctAnswer = question.correctJson;
-      // issue #34: ветку общего/условного режима выбирает ОБЩЕЕ правило — то же, что
-      // у стандартного режима и у рантайма пакета. Отдавать один `feedback` было
-      // нельзя: у вопроса с условной обратной связью редактор обнуляет это поле, и
-      // ученик на вебе получал вердикт без пояснения.
-      response.feedback = feedbackTextFor(question, isCorrect, answer);
-    }
-
-    res.json(response);
   } catch (error) {
-    logger.error("Answer adaptive error: " + (error as Error).message);
-    res.status(500).json({ error: "Failed to process answer" });
+    failStep(res, error, "Answer adaptive error", "Failed to process answer");
   }
 });
 
@@ -1882,88 +1904,85 @@ router.post("/attempts/:attemptId/answer-adaptive", requirePermission("attempts.
 // client to the current question instead of advancing again.
 router.post("/attempts/:attemptId/expire-topic-adaptive", requirePermission("attempts.take"), async (req, res) => {
   try {
-    const attempt = await storage.getAttempt(req.params.attemptId);
-    if (!attempt) {
-      return res.status(404).json({ error: "Attempt not found" });
-    }
-    if (attempt.userId !== req.session.userId) {
-      return res.status(403).json({ error: "Forbidden" });
-    }
+    await stepAttempt(req.params.attemptId, async (attempt) => {
+      if (!attempt) {
+        return reply(res, 404, { error: "Attempt not found" });
+      }
+      if (attempt.userId !== req.session.userId) {
+        return reply(res, 403, { error: "Forbidden" });
+      }
 
-    const { topicId } = req.body;
-    const variant = attempt.variantJson as any;
-    if (variant.mode !== "adaptive") {
-      return res.status(400).json({ error: "This is not an adaptive attempt" });
-    }
+      const { topicId } = req.body;
+      const variant = attempt.variantJson as any;
+      if (variant.mode !== "adaptive") {
+        return reply(res, 400, { error: "This is not an adaptive attempt" });
+      }
 
-    // PRD-15 block B: this transition reads questions/adaptive config; source
-    // from the pinned snapshot.
-    const src = await dataSourceForAttempt(attempt.snapshotId);
-    const test = await src.getTest(attempt.testId);
-    if (!test) {
-      return res.status(404).json({ error: "Test not found" });
-    }
+      // PRD-15 block B: this transition reads questions/adaptive config; source
+      // from the pinned snapshot.
+      const src = await dataSourceForAttempt(attempt.snapshotId);
+      const test = await src.getTest(attempt.testId);
+      if (!test) {
+        return reply(res, 404, { error: "Test not found" });
+      }
 
-    // Already finished (possibly by a prior expiry) — idempotent finished state.
-    if (attempt.finishedAt) return res.json(finishedAdaptiveState(attempt));
+      // Already finished (possibly by a prior expiry) — idempotent finished state.
+      if (attempt.finishedAt) return reply(res, 200, finishedAdaptiveState(attempt));
 
-    const currentTopic = variant.topics[variant.currentTopicIndex];
-    // Idempotent: the expired topic was already advanced past. Re-send the
-    // current question so a lost-response retry re-syncs without double-advancing.
-    if (!currentTopic || currentTopic.topicId !== topicId) {
-      const cur = await currentAdaptiveQuestion(variant, src, test);
-      return res.json({
-        nextQuestion: cur,
-        levelTransition: null,
-        topicTransition: null,
-        isFinished: false,
-        result: null,
-        hub: adaptiveHubView(variant),
-      });
-    }
+      const currentTopic = variant.topics[variant.currentTopicIndex];
+      // Idempotent: the expired topic was already advanced past. Re-send the
+      // current question so a lost-response retry re-syncs without double-advancing.
+      if (!currentTopic || currentTopic.topicId !== topicId) {
+        const cur = await currentAdaptiveQuestion(variant, src, test);
+        return reply(res, 200, {
+          nextQuestion: cur,
+          levelTransition: null,
+          topicTransition: null,
+          isFinished: false,
+          result: null,
+          hub: adaptiveHubView(variant),
+        });
+      }
 
-    const currentLevel = currentTopic.levelsState[currentTopic.currentLevelIndex];
-    const { levelTransition, topicTransition, nextQuestionData, isFinished } =
-      await moveToNextTopicOrFinish(variant, currentTopic, currentLevel, src, test);
+      const currentLevel = currentTopic.levelsState[currentTopic.currentLevelIndex];
+      const { levelTransition, topicTransition, nextQuestionData, isFinished } =
+        await moveToNextTopicOrFinish(variant, currentTopic, currentLevel, src, test);
 
-    let result: any = null;
-    if (isFinished) {
-      // The timer closed the topic, so nothing new was answered: the attempt's stored
-      // answers ARE the input the measurements are computed from.
-      result = await buildAdaptiveResult(
-        variant,
-        test.id,
-        src,
-        (attempt.answersJson ?? {}) as Record<string, unknown>,
-      );
-    }
+      let result: any = null;
+      if (isFinished) {
+        // The timer closed the topic, so nothing new was answered: the attempt's stored
+        // answers ARE the input the measurements are computed from.
+        result = await buildAdaptiveResult(
+          variant,
+          test.id,
+          src,
+          (attempt.answersJson ?? {}) as Record<string, unknown>,
+        );
+      }
 
-    const saved = await storage.updateOpenAttempt(attempt.id, {
-      variantJson: variant,
-      resultJson: isFinished ? result : null,
-      finishedAt: isFinished ? new Date() : null,
-      // PRD-74: the return term counts from the learner's last step.
-      lastActivityAt: new Date(),
-    });
-    if (!saved) {
-      const current = await storage.getAttempt(attempt.id);
-      if (!current) return res.status(404).json({ error: "Attempt not found" });
-      return res.json(finishedAdaptiveState(current));
-    }
-
-    if (nextQuestionData?.id) await recordAdaptiveDelivery(nextQuestionData.id, test.id);
-
-    res.json({
-      nextQuestion: nextQuestionData,
-      levelTransition,
-      topicTransition,
-      isFinished,
-      result,
-      hub: adaptiveHubView(variant),
+      return {
+        patch: {
+          variantJson: variant,
+          resultJson: isFinished ? result : null,
+          finishedAt: isFinished ? new Date() : null,
+          // PRD-74: the return term counts from the learner's last step.
+          lastActivityAt: new Date(),
+        },
+        done: async () => {
+          if (nextQuestionData?.id) await recordAdaptiveDelivery(nextQuestionData.id, test.id);
+          return res.json({
+            nextQuestion: nextQuestionData,
+            levelTransition,
+            topicTransition,
+            isFinished,
+            result,
+            hub: adaptiveHubView(variant),
+          });
+        },
+      };
     });
   } catch (error) {
-    logger.error("Expire adaptive topic error: " + (error as Error).message);
-    res.status(500).json({ error: "Failed to expire topic" });
+    failStep(res, error, "Expire adaptive topic error", "Failed to expire topic");
   }
 });
 
@@ -1984,63 +2003,56 @@ router.post("/attempts/:attemptId/expire-topic-adaptive", requirePermission("att
 // being ended by its clock, and no condition applies.
 router.post("/attempts/:attemptId/finish-adaptive", requirePermission("attempts.take"), async (req, res) => {
   try {
-    const attempt = await storage.getAttempt(req.params.attemptId);
-    if (!attempt) {
-      return res.status(404).json({ error: "Attempt not found" });
-    }
-    if (attempt.userId !== req.session.userId) {
-      return res.status(403).json({ error: "Forbidden" });
-    }
+    await stepAttempt(req.params.attemptId, async (attempt) => {
+      if (!attempt) {
+        return reply(res, 404, { error: "Attempt not found" });
+      }
+      if (attempt.userId !== req.session.userId) {
+        return reply(res, 403, { error: "Forbidden" });
+      }
 
-    const variant = attempt.variantJson as any;
-    if (variant?.mode !== "adaptive") {
-      return res.status(400).json({ error: "This is not an adaptive attempt" });
-    }
+      const variant = attempt.variantJson as any;
+      if (variant?.mode !== "adaptive") {
+        return reply(res, 400, { error: "This is not an adaptive attempt" });
+      }
 
-    if (attempt.finishedAt) {
-      return res.json({ isFinished: true, result: attempt.resultJson ?? null });
-    }
+      if (attempt.finishedAt) {
+        return reply(res, 200, { isFinished: true, result: attempt.resultJson ?? null });
+      }
 
-    // PRD-15 block B: measurements read questions/adaptive config from the pinned
-    // snapshot, the same source the attempt was delivered from.
-    const src = await dataSourceForAttempt(attempt.snapshotId);
-    const test = await src.getTest(attempt.testId);
-    if (!test) {
-      return res.status(404).json({ error: "Test not found" });
-    }
+      // PRD-15 block B: measurements read questions/adaptive config from the pinned
+      // snapshot, the same source the attempt was delivered from.
+      const src = await dataSourceForAttempt(attempt.snapshotId);
+      const test = await src.getTest(attempt.testId);
+      if (!test) {
+        return reply(res, 404, { error: "Test not found" });
+      }
 
-    if (
-      req.body?.fromHub === true &&
-      !canFinishFromHub(variant, await src.getTestSections(test.id), test.flowPolicyJson)
-    ) {
-      return res.status(409).json({
-        error: "The test cannot be finished yet",
-        code: "not_ready_to_finish",
-        hub: adaptiveHubView(variant),
-      });
-    }
+      if (
+        req.body?.fromHub === true &&
+        !canFinishFromHub(variant, await src.getTestSections(test.id), test.flowPolicyJson)
+      ) {
+        return reply(res, 409, {
+          error: "The test cannot be finished yet",
+          code: "not_ready_to_finish",
+          hub: adaptiveHubView(variant),
+        });
+      }
 
-    const result = await buildAdaptiveResult(
-      variant,
-      test.id,
-      src,
-      (attempt.answersJson ?? {}) as Record<string, unknown>,
-    );
+      const result = await buildAdaptiveResult(
+        variant,
+        test.id,
+        src,
+        (attempt.answersJson ?? {}) as Record<string, unknown>,
+      );
 
-    const saved = await storage.updateOpenAttempt(attempt.id, {
-      resultJson: result,
-      finishedAt: new Date(),
+      return {
+        patch: { resultJson: result, finishedAt: new Date() },
+        done: () => res.json({ isFinished: true, result }),
+      };
     });
-    if (!saved) {
-      const current = await storage.getAttempt(attempt.id);
-      if (!current) return res.status(404).json({ error: "Attempt not found" });
-      return res.json({ isFinished: true, result: current.resultJson ?? null });
-    }
-
-    res.json({ isFinished: true, result });
   } catch (error) {
-    logger.error("Finish adaptive attempt error: " + (error as Error).message);
-    res.status(500).json({ error: "Failed to finish attempt" });
+    failStep(res, error, "Finish adaptive attempt error", "Failed to finish attempt");
   }
 });
 
@@ -2053,39 +2065,43 @@ router.post("/attempts/:attemptId/finish-adaptive", requirePermission("attempts.
 // полным лимитом» impossible.
 router.post("/attempts/:attemptId/section-timer", requirePermission("attempts.take"), async (req, res) => {
   try {
-    const attempt = await storage.getAttempt(req.params.attemptId);
-    if (!attempt) return res.status(404).json({ error: "Attempt not found" });
-    if (attempt.userId !== req.session.userId) return res.status(403).json({ error: "Forbidden" });
-    if (attempt.finishedAt) return res.status(400).json(ATTEMPT_FINISHED);
+    await stepAttempt(req.params.attemptId, async (attempt) => {
+      if (!attempt) return reply(res, 404, { error: "Attempt not found" });
+      if (attempt.userId !== req.session.userId) return reply(res, 403, { error: "Forbidden" });
+      if (attempt.finishedAt) return reply(res, 400, ATTEMPT_FINISHED);
 
-    const topicId = typeof req.body?.topicId === "string" ? req.body.topicId : null;
-    // PRD-67: identity of the page run. A different one while a section is open is how
-    // the server learns the page was reloaded or reopened. Bounded so a forged body cannot
-    // bloat the attempt row.
-    const rawRunId = req.body?.runId;
-    const runId = typeof rawRunId === "string" && rawRunId.length > 0 && rawRunId.length <= 64
-      ? rawRunId
-      : null;
-    // The limit comes from the TEST, never from the client: a forged body must not
-    // be able to widen a section's budget. Read through the attempt's delivery source:
-    // raw `test_sections` has no scenario items (`scenario:<id>`), so an item's own limit
-    // went unseen and the web ran its scenario under the test limit (host parity, Г5);
-    // the source also pins the limit to the version the attempt plays (PRD-15 block B).
-    const src = await dataSourceForAttempt(attempt.snapshotId);
-    const sections = await src.getTestSections(attempt.testId);
-    const limitMinutes = topicId
-      ? (sections.find((s) => s.topicId === topicId)?.timeLimitMinutes ?? null)
-      : null;
-    // PRD-67: the leave policy is read from the version the attempt plays (snapshot or
-    // live), like every other runtime setting of the attempt.
-    const policy = await leavePolicyForAttempt(src, attempt.testId, sections);
+      const topicId = typeof req.body?.topicId === "string" ? req.body.topicId : null;
+      // Outside the questions: the section whose own page is shown, which does not leave it.
+      const pageTopicId = typeof req.body?.pageTopicId === "string" ? req.body.pageTopicId : null;
+      // PRD-67: identity of the page run. A different one while a section is open is how
+      // the server learns the page was reloaded or reopened. Bounded so a forged body cannot
+      // bloat the attempt row.
+      const rawRunId = req.body?.runId;
+      const runId = typeof rawRunId === "string" && rawRunId.length > 0 && rawRunId.length <= 64
+        ? rawRunId
+        : null;
+      // The number of the ping within that run: the network may deliver two pings out of order.
+      // A page opened before the update sends none.
+      const seq = Number.isSafeInteger(req.body?.seq) && req.body.seq > 0 ? (req.body.seq as number) : null;
+      // The limit comes from the TEST, never from the client: a forged body must not
+      // be able to widen a section's budget. Read through the attempt's delivery source:
+      // raw `test_sections` has no scenario items (`scenario:<id>`), so an item's own limit
+      // went unseen and the web ran its scenario under the test limit (host parity, Г5);
+      // the source also pins the limit to the version the attempt plays (PRD-15 block B).
+      const src = await dataSourceForAttempt(attempt.snapshotId);
+      const sections = await src.getTestSections(attempt.testId);
+      const limitMinutes = topicId
+        ? (sections.find((s) => s.topicId === topicId)?.timeLimitMinutes ?? null)
+        : null;
+      // PRD-67: the leave policy is read from the version the attempt plays (snapshot or
+      // live), like every other runtime setting of the attempt.
+      const policy = await leavePolicyForAttempt(src, attempt.testId, sections);
 
-    const view = await pingSection(attempt, topicId, limitMinutes, runId, policy);
-    if (!view) return refuseClosedAttempt(res, attempt.id);
-    res.json(view);
+      const { state, view } = pingSection(attempt, topicId, limitMinutes, runId, policy, seq, pageTopicId);
+      return { patch: { sectionTimerJson: state }, done: () => res.json(view) };
+    });
   } catch (error) {
-    logger.error("Section timer ping error: " + (error as Error).message);
-    res.status(500).json({ error: "Failed to update section timer" });
+    failStep(res, error, "Section timer ping error", "Failed to update section timer");
   }
 });
 

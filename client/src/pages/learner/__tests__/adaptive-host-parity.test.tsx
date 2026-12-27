@@ -36,6 +36,8 @@ const { navigateSpy, db, storageMock } = vi.hoisted(() => {
       Object.assign(db.attempt, copy(patch));
       return copy(db.attempt);
     },
+    // One page, one request at a time: nobody writes in between.
+    saveAttemptStep: async (read: any, patch: any) => storage.updateOpenAttempt(read.id, patch),
     getUser: async () => ({ id: "u1", name: "U", status: "active", mustChangePassword: false, gdprConsent: true }),
     getUserRoles: async () => ["learner"],
     getCurrentAssignmentId: async () => null,

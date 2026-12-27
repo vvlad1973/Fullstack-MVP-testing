@@ -27,6 +27,12 @@
  * a section is open as the learner having left it — a reload, a closed and reopened
  * browser, a second tab — and, when the test says so, closes the section for good. The
  * sections closed that way come back in `closedTopics` so the host can say why.
+ *
+ * The pings of a run are numbered. Moving to another topic sends «left» and «entered» together,
+ * and they may arrive in either order; by the number the server knows which one is the later.
+ *
+ * A page of the section itself (`pageTopicId`) stops its clock but does not leave it: the обзор
+ * comes after the pages, and from it the learner may go back to a question.
  */
 import { useEffect, useRef, useState } from "react";
 import { WHOLE_TEST_SECTION } from "@shared/flow/section-budget";
@@ -65,24 +71,40 @@ export function newRunId(): string {
   return `run-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
 }
 
+/** One page run and the number of the last ping it has sent. */
+export interface PageRun {
+  id: string;
+  seq: number;
+}
+
+/** The run of a page that has just been opened. */
+const newPageRun = (): PageRun => ({ id: newRunId(), seq: 0 });
+
 /**
  * Report the learner's position to the server and read back the section state.
  * Network failures resolve to null — the display then keeps interpolating, and the
  * next successful ping re-syncs it.
  *
- * @param runId PRD-67: identity of this page run; omitted by callers that predate it.
+ * @param run PRD-67: this page run; its `seq` grows with every ping.
+ * @param pageTopicId Outside the questions: the section whose own content page is on screen.
  */
 export async function pingSectionTimer(
   attemptId: string,
   topicId: string | null,
-  runId?: string,
+  run?: PageRun,
+  pageTopicId: string | null = null,
 ): Promise<SectionTimerView | null> {
+  if (run) run.seq += 1;
   try {
     const res = await fetch(`/api/attempts/${attemptId}/section-timer`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       credentials: "include",
-      body: JSON.stringify(runId ? { topicId, runId } : { topicId }),
+      body: JSON.stringify({
+        topicId,
+        ...(run ? { runId: run.id, seq: run.seq } : {}),
+        ...(topicId === null && pageTopicId !== null ? { pageTopicId } : {}),
+      }),
     });
     if (!res.ok) return null;
     return (await res.json()) as SectionTimerView;
@@ -98,18 +120,20 @@ export async function pingSectionTimer(
  *
  * @param topicId Section the learner is in, or null outside every section.
  * @param onView  Receives each server answer until the pings are stopped.
+ * @param pageTopicId Reads the section whose own page is on screen at the moment of a ping.
  * @returns Stops the pings and reports the exit.
  */
 function keepPinging(
   attemptId: string,
   topicId: string | null,
-  runId: string,
+  run: PageRun,
   onView: (view: SectionTimerView) => void,
+  pageTopicId: () => string | null = () => null,
 ): () => void {
   let alive = true;
   let atEnd: ReturnType<typeof setTimeout> | undefined;
   const ping = async () => {
-    const view = await pingSectionTimer(attemptId, topicId, runId);
+    const view = await pingSectionTimer(attemptId, topicId, run, pageTopicId());
     if (!alive || !view) return;
     clearTimeout(atEnd);
     const leftMs = (view.remainingSeconds ?? 0) * 1000;
@@ -124,7 +148,7 @@ function keepPinging(
     clearTimeout(atEnd);
     if (id) clearInterval(id);
     // Fire-and-forget: the server also caps a silent client by its grace window.
-    if (topicId) void pingSectionTimer(attemptId, null, runId);
+    if (topicId) void pingSectionTimer(attemptId, null, run, pageTopicId());
   };
 }
 
@@ -199,6 +223,8 @@ export interface UseSectionTimerArgs {
   currentIndex: number;
   /** When false the timer is idle (no ticking, no expiry). */
   enabled: boolean;
+  /** The section whose own content page is on screen, or null: such a page does not leave it. */
+  pageTopicId?: string | null;
   /**
    * Called once per topic when the viewed topic stops taking answers; caller advances.
    * `reason` (PRD-67) tells a spent budget from a section closed by a leave.
@@ -238,6 +264,7 @@ export function useSectionTimer({
   questions,
   currentIndex,
   enabled,
+  pageTopicId = null,
   onExpire,
 }: UseSectionTimerArgs): UseSectionTimerResult {
   const [sectionRemainingSeconds, setSectionRemainingSeconds] = useState<number | null>(null);
@@ -247,12 +274,15 @@ export function useSectionTimer({
   const [syncedTopicId, setSyncedTopicId] = useState<string | null>(null);
   // PRD-67: one identity per page run — the initializer runs once per mount, so a reload
   // (a new mount) is the ONLY thing that changes it.
-  const [runId] = useState(newRunId);
+  const [run] = useState(newPageRun);
   // Topics whose expiry was already signalled, so onExpire fires at most once each.
   const signaledRef = useRef<Set<string>>(new Set());
   // Always call the freshest onExpire closure (parent reads live state/answers).
   const onExpireRef = useRef(onExpire);
   onExpireRef.current = onExpire;
+  // Read when the questions give way to a page: the exit ping already names that page.
+  const pageTopicRef = useRef<string | null>(null);
+  pageTopicRef.current = pageTopicId;
   // Local interpolation between pings: the server's number and when we got it.
   const syncedRef = useRef<{ seconds: number | null; at: number }>({ seconds: null, at: 0 });
 
@@ -288,9 +318,9 @@ export function useSectionTimer({
 
   useEffect(() => {
     if (!attemptId) return;
-    return keepPinging(attemptId, topicId, runId, absorb);
+    return keepPinging(attemptId, topicId, run, absorb, () => pageTopicRef.current);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [attemptId, topicId]);
+  }, [attemptId, topicId, topicId === null ? pageTopicId : null]);
 
   // Smooth display between pings — interpolated, never authoritative.
   useEffect(() => {
@@ -346,7 +376,7 @@ export function useAdaptiveSectionTimer({
   const syncedRef = useRef<{ seconds: number | null; at: number }>({ seconds: null, at: 0 });
   // PRD-67: same per-run identity as the standard hook — a closed topic comes back with
   // zero seconds, and the existing expiry path asks the server to move on.
-  const [runId] = useState(newRunId);
+  const [run] = useState(newPageRun);
 
   const active = enabled ? topicId : null;
 
@@ -354,7 +384,7 @@ export function useAdaptiveSectionTimer({
   // the test server-side, so it is not sent from here).
   useEffect(() => {
     if (!attemptId) return;
-    return keepPinging(attemptId, active, runId, (view) => {
+    return keepPinging(attemptId, active, run, (view) => {
       syncedRef.current = { seconds: view.remainingSeconds, at: Date.now() };
       setSectionRemainingSeconds(view.remainingSeconds);
       if (
