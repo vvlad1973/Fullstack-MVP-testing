@@ -1111,6 +1111,18 @@ export default function TakeTestPage() {
     initTest();
   }, [testId]);
 
+  /** A start or a resume is on its way: every further press would open one more attempt. */
+  const launching = useRef(false);
+  const launch = async (run: () => Promise<void>) => {
+    if (launching.current) return;
+    launching.current = true;
+    try {
+      await run();
+    } finally {
+      launching.current = false;
+    }
+  };
+
   // Функция начала теста
   const handleStartTest = async () => {
     if (!testInfo) return;
@@ -1132,7 +1144,7 @@ export default function TakeTestPage() {
         const started = await startStandardAttempt();
         const lead = started?.leadPages ?? [];
         if (lead.length) setPhase("content");
-        else if (started?.flowMode === "router_by_topics") setShowHub(true);
+        else if (started?.flowMode === "router_by_topics" && contentTpl) setShowHub(true);
         else setPhase("question");
       }
     } catch (err) {
@@ -1233,7 +1245,7 @@ export default function TakeTestPage() {
     if (!testMetadata?.startHidden || !testInfo) return;
     if (isStarting || attempt || testMetadata.hasInProgress) return;
     if (testMetadata.retakeGate) return; // cooldown рисуется НА стартовой — её и показываем
-    void handleStartTest();
+    void launch(handleStartTest);
   }, [phase, testMetadata, testInfo, isStarting, attempt]);
 
   /**
@@ -1364,7 +1376,10 @@ export default function TakeTestPage() {
       // возвращается в хаб, пункт снова «Не начат», и сценарий он запускает сам, карточкой — на весь
       // экран (решение владельца 2026-10-08, паритет с пакетом). Тема возобновляется внутри, как прежде.
       const cutScenario = !!hub?.current && isScenarioItemKey(hub.current);
-      const resumeAtHub = data.attempt.flowMode === "router_by_topics" && !!hub && (!hub.current || cutScenario);
+      // Без состояния хаба пункт ещё не выбирали: первым экраном служит хаб, как в пакете. Вопрос,
+      // открытый в обход хаба, не принадлежал бы ни одному пункту.
+      const routerRun = data.attempt.flowMode === "router_by_topics";
+      const resumeAtHub = routerRun && (!hub?.current || cutScenario);
       if (hub) {
         const topicStates = { ...(hub.topicStates ?? {}) };
         if (cutScenario && topicStates[hub.current!] === "inProgress") delete topicStates[hub.current!];
@@ -1432,7 +1447,8 @@ export default function TakeTestPage() {
 
       // PRD-30 FR-19: тот же поток, что на старте попытки, восстанавливается из
       // сохранённого варианта — иначе возобновление переставило бы вопросы.
-      setFlatQuestions(orderedForDelivery(questions, variant.deliveryOrder));
+      const delivered = orderedForDelivery(questions, variant.deliveryOrder);
+      setFlatQuestions(delivered);
       setShuffleMappings(mappings);
 
       // PRD-12 FR-6: restore the STRUCTURE on resume too. Without it the resumed
@@ -1441,29 +1457,61 @@ export default function TakeTestPage() {
       // for the rest of the attempt, not just the ones already passed.
       //
       // The pages BEFORE the resume point are deliberately not replayed: the
-      // learner has already walked them, and the attempt persists a question
-      // index, not a page position, so re-showing them would add screens the
-      // learner already dismissed.
-      setFlowStructure({
+      // learner has already walked them. The page the learner stopped on, and those
+      // between it and the question, are still ahead (see `pagesAhead`).
+      const structure = {
         flowMode: (data.attempt.flowMode as string) ?? "linear_flat",
         contentPages: (data.attempt.contentPages as FlowContentPage[]) ?? [],
         routerPolicy: (data.attempt.routerPolicy as RouterPolicyPayload | undefined) ?? null,
-      });
+      };
+      setFlowStructure(structure);
       setSectionConditions(readSectionConditions(data.attempt));
-      setSections(
-        (variant.sections || []).map((s: any) => ({
-          topicId: s.topicId,
-          // Absent on an attempt started before obligation was carried ⇒ required.
-          required: s.required !== false,
-        })),
-      );
-      setPhase("question");
+      const variantSections = (variant.sections || []).map((s: any) => ({
+        topicId: s.topicId,
+        // Absent on an attempt started before obligation was carried ⇒ required.
+        required: s.required !== false,
+      }));
+      setSections(variantSections);
+      const resumeIndex: number = data.currentIndex || 0;
+      const pagesAhead = (): RenderableContentPage[] => {
+        if (resumeAtHub || !contentTpl) return [];
+        const zone = routerRun
+          ? (contentPagesFor(structure.contentPages, hub!.current!, "before_topic") as RenderableContentPage[])
+          : contentPagesBetween(
+              buildPageSequence({
+                flowMode: structure.flowMode,
+                testMode: "standard",
+                sections: variantSections,
+                contentPages: structure.contentPages,
+                flatQuestions: delivered,
+              }).sequence,
+              resumeIndex > 0 ? resumeIndex - 1 : null,
+              resumeIndex,
+            );
+        const at = zone.findIndex((p) => p.id === data.contentPageId);
+        return at < 0 ? [] : zone.slice(at);
+      };
+      const ahead = pagesAhead();
+      if (ahead.length > 0) {
+        setPageQueue(ahead);
+        // In the menu's topic the question waits behind its pages (see `selectRouterTopic`).
+        if (routerRun) {
+          setPendingAdvance({
+            nextIdx: resumeIndex, answers: data.savedAnswers || {}, status: data.questionStatus || {},
+          });
+        }
+      }
+      setPhase(ahead.length > 0 ? "content" : "question");
       // Участник был в хабе — туда и возвращается, а не к последнему вопросу пройденного пункта.
-      if (resumeAtHub) setShowHub(true);
+      if (resumeAtHub && contentTpl) setShowHub(true);
 
       toast({
         tone: "success", title: "Тест восстановлен",
-        description: resumeAtHub ? "Продолжаем с выбора раздела" : `Продолжаем с вопроса ${data.currentIndex + 1}`,
+        description: resumeAtHub
+          ? "Продолжаем с выбора раздела"
+          : ahead.length > 0
+          ? `Продолжаем с темы «${delivered[resumeIndex]?.topicName ?? ""}»`
+          : `Продолжаем с вопроса ${resumeIndex + 1}`,
       });
     } catch (err) {
       console.error("Resume test error:", err);
@@ -1625,7 +1673,9 @@ export default function TakeTestPage() {
     setPageQueue(leadPages);
 
     // Сохраняем shuffle mappings в варианте для восстановления
-    sendProgress(data.id, { answers: {}, currentIndex: 0, shuffleMappings: mappings });
+    sendProgress(data.id, {
+      answers: {}, currentIndex: 0, shuffleMappings: mappings, contentPageId: leadPages[0]?.id ?? null,
+    });
 
     return { leadPages: leadPages, flowMode: structure.flowMode };
   };
@@ -1773,6 +1823,9 @@ export default function TakeTestPage() {
   // Keep the queue's report pointed at the latest closure each render.
   saveReportRef.current = reportSave;
 
+  /** The author's page on screen, kept with the progress so that a reload returns to it. */
+  const pageOnScreen = phase === "content" && !showHub ? (pageQueue[0]?.id ?? null) : null;
+
   // PRD-19 (Block B): persist progress including per-question status (web
   // analogue of saveCurrentSession in the SCORM host). Pass the NEXT values
   // explicitly to avoid React state staleness.
@@ -1792,6 +1845,7 @@ export default function TakeTestPage() {
       currentIndex: nextIndex,
       questionStatus: nextStatus,
       sectionPositions: positions,
+      contentPageId: pageOnScreen,
       // Состояние хаба роутера — двойник `rt`/`sc`/`crt` сеанса пакета: возобновление продолжает
       // с хаба или изнутри пункта, а не с вопроса уже завершённой темы.
       ...(flowStructure.flowMode === "router_by_topics"
@@ -2145,21 +2199,24 @@ export default function TakeTestPage() {
 
   // Состояние хаба уезжает на сервер при каждом его изменении (вход в пункт, возврат, закрытие
   // раздела) — не только вместе с ответом: возврат в хаб ответа не несёт, а без записи
-  // перезагрузка вернула бы участника внутрь уже завершённого пункта.
-  const hubStateSaved = useRef<string | null>(null);
+  // перезагрузка вернула бы участника внутрь уже завершённого пункта. По той же причине
+  // записывается страница автора, на которой участник стоит, — в тесте любого вида.
+  const placeSaved = useRef<string | null>(null);
   useEffect(() => {
-    if (!isRouterMode || !attempt || phase === "start") return;
-    const snapshot = JSON.stringify([routerTopicStates, sectionCommitted, currentRouterTopic]);
-    if (hubStateSaved.current === null) {
-      hubStateSaved.current = snapshot; // первое состояние — восстановленное или пустое: писать нечего
+    if (!attempt || phase === "start") return;
+    const snapshot = JSON.stringify([
+      pageOnScreen, ...(isRouterMode ? [routerTopicStates, sectionCommitted, currentRouterTopic] : []),
+    ]);
+    if (placeSaved.current === null) {
+      placeSaved.current = snapshot; // первое состояние — восстановленное или начальное: писать нечего
       return;
     }
-    if (hubStateSaved.current === snapshot) return;
-    hubStateSaved.current = snapshot;
+    if (placeSaved.current === snapshot) return;
+    placeSaved.current = snapshot;
     saveProgress(answers, currentIndex, questionStatus);
-    // Сохраняется только при смене состояния хаба; ответы сохраняет их собственный путь.
+    // Сохраняется только при смене места; ответы сохраняет их собственный путь.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isRouterMode, attempt, phase, routerTopicStates, sectionCommitted, currentRouterTopic]);
+  }, [isRouterMode, attempt, phase, pageOnScreen, routerTopicStates, sectionCommitted, currentRouterTopic]);
 
   /*
    * Техдолг №8: исход каждого завершённого пункта роутера — тем же серверным расчётом раздела, что
@@ -2755,17 +2812,23 @@ export default function TakeTestPage() {
     }
     // Under the menu only the topic on screen can run out. The clock is stopped after the screen has
     // changed, so its last answer may come a moment later, when that topic is left for good.
-    if (isRouterMode && currentRouterTopic !== expiredTopicId) return;
+    // A question shown without the menu (a template with no layout for it) belongs to no topic of
+    // the menu: its run is linear, and so is the way on from it.
+    const outsideMenu =
+      isRouterMode && currentRouterTopic === null && !showHub && phase === "question" &&
+      flatQuestions[currentIndex]?.topicId === expiredTopicId;
+    if (isRouterMode && !outsideMenu && currentRouterTopic !== expiredTopicId) return;
+    const inMenuTopic = isRouterMode && !outsideMenu;
     // The section is being closed already (its results are on their way).
     if (closingTopic.current === expiredTopicId) return;
     const pagesRead = showReview && !reviewFromButton; // the обзор comes after the topic's pages
     setFinishConfirm(null);
     // Under the menu the обзор gives way to the results themselves (see `endRouterTopic`).
-    if (!(isRouterMode && pagesRead)) setShowReview(false);
+    if (!(inMenuTopic && pagesRead)) setShowReview(false);
     setReviewFromButton(false);
     setSimDialog(null);
 
-    if (isRouterMode) {
+    if (inMenuTopic) {
       if (reason === "closed") {
         // PRD-67 (FR-12): the learner came back into a section they had left.
         noticeSectionClosed(flatQuestions.find((q) => q.topicId === expiredTopicId)?.topicName);
@@ -3499,8 +3562,8 @@ export default function TakeTestPage() {
           themed={startTpl.themed}
           context={{ ...startContext, ...(startTpl.design ? { design: startTpl.design } : {}) }}
           onAction={(action) => {
-            if (action === "start-test" || action === "restart") handleStartTest();
-            else if (action === "resume") handleResumeTest();
+            if (action === "start-test" || action === "restart") void launch(handleStartTest);
+            else if (action === "resume") void launch(handleResumeTest);
             else if (action === "view-results" && testMetadata.lastCompletedAttemptId)
               navigate(`/learner/result/${testMetadata.lastCompletedAttemptId}`);
             else if (action === "download-report") void handleStartReport();
@@ -3573,10 +3636,7 @@ export default function TakeTestPage() {
     if (questionTpl) {
       const counter =
         `Тема: ${currentQuestion.topicName} · Вопрос ${currentQuestion.questionNumber} из ${currentQuestion.totalInLevel}` +
-        (showDifficultyLevel && currentQuestion.levelName ? ` · ${currentQuestion.levelName}` : "") +
-        (adaptiveSectionRemaining !== null
-          ? ` · Время темы ${Math.floor(adaptiveSectionRemaining / 60)}:${String(adaptiveSectionRemaining % 60).padStart(2, "0")}`
-          : "");
+        (showDifficultyLevel && currentQuestion.levelName ? ` · ${currentQuestion.levelName}` : "");
       const fbHtml = feedbackShown && lastAnswerResult ? adaptiveFeedbackHtml(currentQ, lastAnswerResult) : "";
       // The nav row is the TEMPLATE's scene footer, exactly as in the standard flow
       // (and as in the package, buildAdaptiveNavState) — the host builds no footer of

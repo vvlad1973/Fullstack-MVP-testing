@@ -122,7 +122,7 @@ import { buildQuestionNav } from "@shared/template/question-nav";
 import attemptsRouter from "../../../../../server/routes/attempts";
 import { generateScormPackage } from "../../../../../server/scorm-exporter";
 import {
-  A, B, click, openSco, settle, sharedRuntimeBundle,
+  A, B, click, openSco, page, settle, sharedRuntimeBundle,
 } from "../../../../../tests/helpers/adaptive-package";
 import { standardFixture, ZONE_PAGES } from "../../../../../tests/helpers/standard-sections";
 import { screenTemplatesBody } from "./screen-templates-mock";
@@ -136,6 +136,8 @@ app.use("/api", attemptsRouter);
 
 /** How long the answer with the results of a section is held back, ms. */
 let resultDelay = 0;
+/** The template has no layout for content pages. */
+let noContent = false;
 /** The page's requests go to the real router; the screens it cannot draw here get a stub. */
 async function appFetch(input: string, init?: any) {
   const url = String(input);
@@ -143,7 +145,9 @@ async function appFetch(input: string, init?: any) {
     const t = db.data.test;
     return reply(200, [{ ...t, sections: db.data.sections, inProgressAttemptId: db.attempt && !db.attempt.finishedAt ? db.attempt.id : null, completedAttempts: 0 }]);
   }
-  if (url.includes("/screen-templates")) return reply(200, screenTemplatesBody(url, () => ({ layout: "<div></div>", design: {} })));
+  if (url.includes("/screen-templates")) {
+    return reply(200, screenTemplatesBody(url, (name) => (noContent && name === "content" ? null : { layout: "<div></div>", design: {} })));
+  }
   if (resultDelay && url.endsWith("/section-result")) await settle(resultDelay);
   const res = init?.method === "POST"
     ? await request(app).post(url).send(init.body ? JSON.parse(init.body) : {})
@@ -516,6 +520,7 @@ describe("веб: время раздела вне его вопросов и п
     await enterA({ limits: { [A]: LIMIT }, pages: ZONE_PAGES });
     await web.step("right");
     await pass(LIMIT * 60_000 + 500);
+    await settle(300); // the last save of the page is on its way
     // What the page used to leave behind: the menu with topic A begun and its time gone.
     cleanup();
     vi.restoreAllMocks();
@@ -529,5 +534,180 @@ describe("веб: время раздела вне его вопросов и п
     await press("next");
     expect(await go("cp-end")).toBe("итоги");
     expect(db.attempt.resultJson.totalEarnedPoints).toBe(1);
+  }, 60000);
+});
+
+describe("перезагрузка до первого вопроса: веб возобновляется там же, где пакет", () => {
+  const INTRO = [
+    page("cp-before", "before", "info", null, "До теста", -2),
+    page("cp-before-2", "before", "info", null, "До теста, вторая", -1),
+    ...ZONE_PAGES.filter((p) => p.id !== "cp-before"),
+    ...[A, B].map((t) => page(`cp-pre2-${t}`, "before_topic", "info", t, `Перед ${t}, вторая`, 1)),
+  ];
+  const pre2 = (t: string) => `cp-pre2-${t}`;
+  const go = (from: string, patience?: number) => changed(webScreen, from, patience);
+
+  /** Steps to a screen, one word each: a topic is picked in the menu, anything else is «Далее». */
+  async function advance(host: Host, path: string[]) {
+    let at = await changed(host.read, "");
+    for (const target of path) {
+      expect(at.replace(/-\d+$/, "")).toBe(target.replace(/-\d+$/, ""));
+      if (target === path[path.length - 1]) break;
+      if (at === "меню") await host.pick(A);
+      else await host.next(at);
+      at = await changed(host.read, at);
+    }
+  }
+  const topic = (at: string) => at.replace(/^(topic-\w)-\d+$/, "вопрос $1");
+  /** What is seen from the resumed screen to the first question. */
+  async function onwards(host: Host) {
+    const seen: string[] = [];
+    let at = await changed(host.read, "");
+    for (let i = 0; i < 10; i++) {
+      seen.push(topic(at));
+      if (at.startsWith("topic-") || at.startsWith("застрял")) break;
+      if (at === "меню") await host.pick(A);
+      else await host.next(at);
+      at = await changed(host.read, at);
+    }
+    return seen;
+  }
+  async function reloadWeb() {
+    await act(async () => { await settle(200); });
+    cleanup();
+    vi.restoreAllMocks();
+    await mountWeb("resume");
+  }
+
+  const LINEAR = ["cp-before", "cp-before-2", pre(A), pre2(A), `вопрос ${A}`];
+  const MENU = ["cp-before", "cp-before-2", "меню", pre(A), pre2(A), `вопрос ${A}`];
+  it.each([
+    ["темы подряд", "linear_by_topics" as const, LINEAR, 0, 0],
+    ["темы подряд", "linear_by_topics" as const, LINEAR, 1, 1],
+    ["темы подряд", "linear_by_topics" as const, LINEAR, 2, 2],
+    ["темы подряд", "linear_by_topics" as const, LINEAR, 3, 3],
+    ["меню", "router_by_topics" as const, MENU, 0, 2],
+    ["меню", "router_by_topics" as const, MENU, 1, 2],
+    ["меню", "router_by_topics" as const, MENU, 2, 2],
+    ["меню", "router_by_topics" as const, MENU, 3, 3],
+    ["меню", "router_by_topics" as const, MENU, 4, 4],
+  ])("%s (%s), экран %#", async (_name, flow, path, left, resumed) => {
+    db.data = standardFixture({ flow, pages: INTRO });
+    await startWeb();
+    await advance(web, path.slice(0, left + 1));
+    await reloadWeb();
+    const onPage = await onwards(web);
+    cleanup();
+    vi.restoreAllMocks();
+
+    const zip = await JSZip.loadAsync(await generateScormPackage(structuredClone(db.data) as never));
+    vi.unstubAllGlobals();
+    const store: Record<string, string> = {};
+    const first = await openSco(zip, store, { bundle, windows, errors });
+    await click(first, "[data-action=start-test]");
+    await advance(pack(first), path.slice(0, left + 1));
+    first.dispatchEvent(new first.Event("beforeunload"));
+    const second = await openSco(zip, store, { bundle, windows, errors });
+    const resume = second.document.querySelector("[data-action=resume]");
+    if (resume) await click(second, "[data-action=resume]");
+    const inSco = await onwards(pack(second));
+
+    expect(inSco, "пакет").toEqual(path.slice(resumed));
+    expect(onPage, "веб").toEqual(path.slice(resumed));
+  }, 60000);
+
+  it("темы подряд: перезагрузка на странице перед второй темой, ответы первой целы", async () => {
+    db.data = standardFixture({ flow: "linear_by_topics", test: { showSectionResults: false } });
+    await startWeb();
+    let at = await go("");
+    while (at !== pre(B)) {
+      if (at.startsWith("topic-")) await web.step("right");
+      else await web.next(at);
+      at = await go(at);
+      expect(at).not.toMatch(/застрял/);
+    }
+    await reloadWeb();
+    expect(await go("")).toBe(pre(B));
+    await press("next");
+    expect(await go(pre(B))).toMatch(B);
+    expect(Object.keys(db.attempt.answersJson)).toHaveLength(2);
+  }, 60000);
+
+  it("«Назад» с возобновлённой страницы перед темой: меню, тема не начата", async () => {
+    db.data = standardFixture({ flow: "router_by_topics" });
+    await startWeb();
+    await advance(web, ["cp-before", "меню", pre(A)]);
+    await reloadWeb();
+    expect(await go("")).toBe(pre(A));
+    await press("back");
+    expect(await go(pre(A))).toBe("меню");
+    await reloadWeb();
+    expect(await go("")).toBe("меню");
+  }, 60000);
+
+  it("после возобновления в меню время темы закрывает её", async () => {
+    db.data = standardFixture({ flow: "router_by_topics", limits: { [A]: LIMIT } });
+    await startWeb();
+    await advance(web, ["cp-before"]);
+    await reloadWeb();
+    expect(await go("")).toBe("меню");
+    await web.pick(A);
+    await go("меню");
+    await press("next");
+    const at = await go(pre(A));
+    expect(at).toMatch(A);
+    expect(await go(at, PATIENCE)).toBe(post(A));
+  }, 60000);
+
+  it("попытка, уже застрявшая на вопросе без выбранной темы: меню, просроченная тема закрывается", async () => {
+    db.data = standardFixture({ flow: "router_by_topics", limits: { [A]: LIMIT } });
+    await startWeb();
+    await advance(web, ["cp-before", "меню", pre(A), `${A}-0`]);
+    await act(async () => { await settle(LIMIT * 60_000 + 500); });
+    cleanup();
+    vi.restoreAllMocks();
+    await settle(300); // the last save of the page is on its way
+    // What the page used to store: the question of topic A on screen, no topic chosen.
+    db.attempt.variantJson.routerState = { topicStates: {}, committed: {}, current: null };
+    delete db.attempt.variantJson.contentPageId;
+    await mountWeb("resume");
+    expect(await go("")).toBe("меню");
+    await web.pick(A);
+    await go("меню");
+    await press("next");
+    let at = await go(pre(A));
+    if (at.startsWith("topic-")) at = await go(at, PATIENCE);
+    expect(at).toBe(post(A));
+  }, 60000);
+
+  it("вопрос на экране без выбранной темы: конец времени ведёт дальше, а не в тупик", async () => {
+    noContent = true; // without the pages' template there is no menu either
+    try {
+      db.data = standardFixture({ flow: "router_by_topics", limits: { [A]: LIMIT } });
+      await startWeb();
+      const at = await go("");
+      expect(at).toMatch(A);
+      expect(await go(at, PATIENCE)).toMatch(B);
+    } finally {
+      noContent = false;
+    }
+  }, 60000);
+
+  it("повторные нажатия «Начать» создают одну попытку", async () => {
+    db.data = standardFixture({ flow: "router_by_topics" });
+    navigateSpy.mockClear();
+    db.attempt = null;
+    let starts = 0;
+    const first = appFetch;
+    vi.stubGlobal("fetch", async (url: string, init?: any) => {
+      if (String(url).endsWith("/attempts/start")) { starts++; await settle(150); }
+      return first(url, init);
+    });
+    render(<TakeTestPage />);
+    const button = await screen.findByTestId("start");
+    for (let i = 0; i < 3; i++) fireEvent.click(button);
+    expect(await go("")).toBe("cp-before");
+    await act(async () => { await settle(300); });
+    expect(starts).toBe(1);
   }, 60000);
 });

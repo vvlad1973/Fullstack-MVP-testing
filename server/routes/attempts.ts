@@ -1012,7 +1012,8 @@ router.get("/learner/tests", requirePermission("attempts.self.read"), async (req
  * The delivered set of an abandoned run, stripped of its progress. `sections`
  * (composition, PRD-17 variant pins, PRD-4 per-topic budgets) and `deliveryOrder`
  * (the PRD-30 stream) are exactly what was handed out; `currentIndex`,
- * `questionStatus`, `sectionPositions` and `routerState` are progress the runtime wrote on top,
+ * `questionStatus`, `sectionPositions`, `routerState` and `contentPageId` are progress the runtime
+ * wrote on top,
  * and a restart drops them. Returns null when the stored variant holds no
  * questions — there is then nothing to carry and the caller draws anew.
  */
@@ -2124,7 +2125,7 @@ router.post("/attempts/:attemptId/save-progress", requirePermission("attempts.ta
       return res.status(400).json(ATTEMPT_FINISHED);
     }
 
-    const { answers, currentIndex, shuffleMappings, questionStatus, sectionPositions, latencyMs, routerState } = req.body;
+    const { answers, currentIndex, shuffleMappings, questionStatus, sectionPositions, latencyMs, routerState, contentPageId } = req.body;
 
     const storedVariant = attempt.variantJson as TestVariant | null;
     const updatedVariant: any = { ...(storedVariant as any) };
@@ -2160,6 +2161,10 @@ router.post("/attempts/:attemptId/save-progress", requirePermission("attempts.ta
     // Состояние хаба роутера: возобновление продолжает с хаба или изнутри пункта, как в пакете.
     const hub = sanitizeRouterState(routerState);
     if (hub) updatedVariant.routerState = hub;
+
+    // The author's page on screen (the web twin of the package's `cpi`); `null` — none is. A client
+    // that does not send the field leaves the stored value alone.
+    if (contentPageId === null || typeof contentPageId === "string") updatedVariant.contentPageId = contentPageId;
 
     // PRD-67 FR-10: a locked section (time spent or closed by a leave) keeps the answers
     // stored before the lock — the lock is enforced here, not only painted by the client.
@@ -2276,6 +2281,7 @@ router.get("/tests/:testId/resume", requirePermission("attempts.take"), async (r
       questionStatus: variant.questionStatus || {},
       sectionPositions: variant.sectionPositions || {},
       routerState: (variant as { routerState?: unknown }).routerState ?? null,
+      contentPageId: (variant as { contentPageId?: unknown }).contentPageId ?? null,
     });
   } catch (error) {
     logger.error("Resume attempt error: " + (error as Error).message);

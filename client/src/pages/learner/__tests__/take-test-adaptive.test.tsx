@@ -51,7 +51,7 @@ vi.mock("../template-content-screen", () => ({
 }));
 vi.mock("../template-question-screen", () => ({
   TemplateQuestionScreen: (props: any) => (
-    <div data-testid="question" data-question={props.question.id} data-order={JSON.stringify(props.shuffleMapping)} data-verdict={String(!!props.feedbackHtml)}>
+    <div data-testid="question" data-question={props.question.id} data-counter={props.counterLabel} data-order={JSON.stringify(props.shuffleMapping)} data-verdict={String(!!props.feedbackHtml)}>
       <button data-testid="q-answer" onClick={() => props.onAnswer(0)}>answer</button>
       <button data-testid="q-next" onClick={() => props.onNavAction("nav-next")}>next</button>
       <button data-testid="q-submit" onClick={() => props.onNavAction("nav-submit")}>accept</button>
@@ -529,6 +529,22 @@ describe("time limits of an adaptive run", () => {
     click("cs-next");
     await onPage("hub");
     expect(card("t1").textContent).toContain("Завершена");
+  });
+
+  // The scene is rebuilt whenever its text changes: a clock inside the text replaced the option
+  // under the pointer every second, and a press that met the change was lost.
+  it("keeps the running time out of the text of the question", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const s = server({ resume: { states: { t1: "inProgress" }, current: "t1" } });
+    s.overrides["section-timer"] = () => res({ remainingSeconds: 57, lockedTopics: [], closedTopics: [] });
+    await resume();
+    await onQuestion("q-t1");
+    const counters = new Set<string>();
+    for (let i = 0; i < 4; i++) {
+      await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+      counters.add(screen.getByTestId("question").dataset.counter!);
+    }
+    expect([...counters]).toEqual(["Тема: О компании · Вопрос 1 из 1"]);
   });
 
   it("says that a topic was closed by leaving it, not by its time", async () => {
