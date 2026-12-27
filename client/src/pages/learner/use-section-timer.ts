@@ -18,7 +18,9 @@
  *   - at zero the section is spent and locks.
  *
  * Between pings the countdown is interpolated locally so the display ticks every
- * second; the server's answer always wins.
+ * second; the server's answer always wins. When the time it named is over, the server
+ * is asked at once rather than at the next regular ping: the section must not stay on
+ * screen, taking answers, with 0:00 on its clock.
  *
  * PRD-67 «Закрывать раздел при выходе»: every ping carries the identity of THIS page run
  * (`runId`, minted once per mount). The server treats a ping from a different run while
@@ -87,6 +89,43 @@ export async function pingSectionTimer(
   } catch {
     return null;
   }
+}
+
+/**
+ * Tell the server where the learner is: right away, every {@link PING_INTERVAL_MS} while inside a
+ * section, and at the moment its time should be over. Leaving is reported by the returned
+ * function: that is what freezes the remainder.
+ *
+ * @param topicId Section the learner is in, or null outside every section.
+ * @param onView  Receives each server answer until the pings are stopped.
+ * @returns Stops the pings and reports the exit.
+ */
+function keepPinging(
+  attemptId: string,
+  topicId: string | null,
+  runId: string,
+  onView: (view: SectionTimerView) => void,
+): () => void {
+  let alive = true;
+  let atEnd: ReturnType<typeof setTimeout> | undefined;
+  const ping = async () => {
+    const view = await pingSectionTimer(attemptId, topicId, runId);
+    if (!alive || !view) return;
+    clearTimeout(atEnd);
+    const leftMs = (view.remainingSeconds ?? 0) * 1000;
+    // An end further away than the next regular ping is left to that ping.
+    if (topicId && leftMs > 0 && leftMs <= PING_INTERVAL_MS) atEnd = setTimeout(ping, leftMs);
+    onView(view);
+  };
+  void ping();
+  const id = topicId ? setInterval(ping, PING_INTERVAL_MS) : null;
+  return () => {
+    alive = false;
+    clearTimeout(atEnd);
+    if (id) clearInterval(id);
+    // Fire-and-forget: the server also caps a silent client by its grace window.
+    if (topicId) void pingSectionTimer(attemptId, null, runId);
+  };
 }
 
 /** First index `>= from` whose topic is not locked, or null if none. */
@@ -220,8 +259,7 @@ export function useSectionTimer({
   const topicId = enabled ? (questions[currentIndex]?.topicId ?? null) : null;
 
   /** Absorb a server answer: it wins over whatever we were interpolating. */
-  const absorb = (view: SectionTimerView | null) => {
-    if (!view) return;
+  const absorb = (view: SectionTimerView) => {
     syncedRef.current = { seconds: view.remainingSeconds, at: Date.now() };
     setSectionRemainingSeconds(view.remainingSeconds);
     setLockedTopics((prev) => {
@@ -248,25 +286,9 @@ export function useSectionTimer({
     }
   };
 
-  // Tell the server where the learner is: on entering/leaving a section and every
-  // PING_INTERVAL_MS while inside. Leaving (topicId null) is what freezes the
-  // remainder, so it is reported too — including on unmount.
   useEffect(() => {
     if (!attemptId) return;
-    let alive = true;
-    const ping = async () => {
-      const view = await pingSectionTimer(attemptId, topicId, runId);
-      if (alive) absorb(view);
-    };
-    void ping();
-    const id = topicId ? setInterval(ping, PING_INTERVAL_MS) : null;
-    return () => {
-      alive = false;
-      if (id) clearInterval(id);
-      // Report the exit so the section stops being charged. Fire-and-forget: the
-      // server also caps a silent client by its grace window.
-      if (topicId) void pingSectionTimer(attemptId, null, runId);
-    };
+    return keepPinging(attemptId, topicId, runId, absorb);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [attemptId, topicId]);
 
@@ -332,10 +354,7 @@ export function useAdaptiveSectionTimer({
   // the test server-side, so it is not sent from here).
   useEffect(() => {
     if (!attemptId) return;
-    let alive = true;
-    const ping = async () => {
-      const view = await pingSectionTimer(attemptId, active, runId);
-      if (!alive || !view) return;
+    return keepPinging(attemptId, active, runId, (view) => {
       syncedRef.current = { seconds: view.remainingSeconds, at: Date.now() };
       setSectionRemainingSeconds(view.remainingSeconds);
       if (
@@ -347,14 +366,7 @@ export function useAdaptiveSectionTimer({
         signaledRef.current.add(active);
         onExpireRef.current(active, stopReason(active, view.closedTopics ?? []));
       }
-    };
-    void ping();
-    const id = active ? setInterval(ping, PING_INTERVAL_MS) : null;
-    return () => {
-      alive = false;
-      if (id) clearInterval(id);
-      if (active) void pingSectionTimer(attemptId, null, runId);
-    };
+    });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [attemptId, active]);
 

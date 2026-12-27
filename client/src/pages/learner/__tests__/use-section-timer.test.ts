@@ -13,6 +13,7 @@ import {
   firstIndexAfterTopic,
   forceAdvanceTarget,
   newRunId,
+  useAdaptiveSectionTimer,
   useSectionTimer,
   type SectionTimerQuestion,
 } from "../use-section-timer";
@@ -120,5 +121,92 @@ describe("use-section-timer — PRD-67 page run and stop reason", () => {
     );
     await act(async () => {});
     expect(onExpire).toHaveBeenCalledWith("A", "time");
+  });
+});
+
+describe("use-section-timer — the end of the time", () => {
+  /** Server clock of the section, ms left at the first ping. */
+  let budgetMs: number;
+  let startedAt: number;
+  let answered: number;
+  let failures: number;
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    startedAt = Date.now();
+    answered = 0;
+    failures = 0;
+    vi.stubGlobal("fetch", vi.fn(async (_url: string, init: { body: string }) => {
+      const { topicId } = JSON.parse(init.body);
+      const left = Math.max(0, budgetMs - (Date.now() - startedAt));
+      if (topicId) answered += 1;
+      if (topicId && left === 0 && failures > 0) {
+        failures -= 1;
+        return { ok: false, json: async () => ({}) };
+      }
+      return {
+        ok: true,
+        json: async () => ({
+          remainingSeconds: topicId ? Math.ceil(left / 1000) : null,
+          lockedTopics: left === 0 ? ["A"] : [],
+          closedTopics: [],
+        }),
+      };
+    }));
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  });
+
+  const standard = (onExpire: () => void) =>
+    renderHook(({ enabled }) =>
+      useSectionTimer({ attemptId: "a1", questions: LAYOUT, currentIndex: 0, enabled, onExpire }), { initialProps: { enabled: true } });
+  const adaptive = (onExpire: () => void) =>
+    renderHook(({ enabled }) =>
+      useAdaptiveSectionTimer({ attemptId: "a1", topicId: "A", limitMinutes: 1, enabled, onExpire }), { initialProps: { enabled: true } });
+  const pass = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+
+  it.each([["standard", standard], ["adaptive", adaptive]])("%s: is noticed at once, not at the next regular ping", async (_n, mount) => {
+    budgetMs = 14_200;
+    const onExpire = vi.fn();
+    mount(onExpire);
+    await pass(14_000);
+    expect(onExpire).not.toHaveBeenCalled();
+    await pass(1_100);
+    expect(onExpire).toHaveBeenCalledTimes(1);
+    expect(onExpire).toHaveBeenCalledWith("A", "time");
+    await pass(30_000);
+    expect(onExpire).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([["standard", standard], ["adaptive", adaptive]])("%s: a lost answer is asked for again", async (_n, mount) => {
+    budgetMs = 14_200;
+    failures = 1;
+    const onExpire = vi.fn();
+    mount(onExpire);
+    await pass(15_100);
+    expect(onExpire).not.toHaveBeenCalled();
+    await pass(5_000);
+    expect(onExpire).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([["standard", standard], ["adaptive", adaptive]])("%s: nothing is asked after the section is left", async (_n, mount) => {
+    budgetMs = 14_200;
+    const onExpire = vi.fn();
+    const { rerender } = mount(onExpire);
+    await pass(11_000);
+    rerender({ enabled: false });
+    const before = answered;
+    await pass(20_000);
+    expect(answered).toBe(before);
+    expect(onExpire).not.toHaveBeenCalled();
+  });
+
+  it("a limit longer than a timer can hold does not make the page ask without a pause", async () => {
+    budgetMs = 40 * 24 * 3_600_000;
+    standard(vi.fn());
+    await pass(9_000);
+    expect(answered).toBe(1);
   });
 });
