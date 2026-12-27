@@ -69,6 +69,7 @@ import {
 } from "./use-section-timer";
 import { testClosesOnLeave } from "@shared/flow/section-budget";
 import { t } from "@/lib/i18n";
+import { createProgressSaver, type ProgressSaver, type SaveTrouble } from "./progress-saver";
 import { useToastClearance } from "./use-toast-clearance";
 import { reportClientError } from "@/lib/report-error";
 import { useAuth } from "@/lib/auth";
@@ -300,6 +301,23 @@ function pickGradedAnswers(
 }
 
 /**
+ * Seconds left of the test-wide limit when an attempt is resumed; `null` when nothing counts
+ * yet — the test has no limit, or the learner never reached a question. Both readings come
+ * from the server clock: running out here finishes the attempt for good, so a learner's own
+ * clock must not decide it.
+ */
+function resumedSecondsLeft(data: {
+  serverNow?: string;
+  attempt: { timeLimitMinutes?: number | null; timerStartedAt?: string | null };
+}): number | null {
+  const { timeLimitMinutes, timerStartedAt } = data.attempt;
+  if (!timeLimitMinutes || timeLimitMinutes <= 0 || !timerStartedAt) return null;
+  const now = data.serverNow ? new Date(data.serverNow).getTime() : Date.now();
+  const elapsed = Math.floor((now - new Date(timerStartedAt).getTime()) / 1000);
+  return Math.max(0, timeLimitMinutes * 60 - Math.max(0, elapsed));
+}
+
+/**
  * Answer + status maps to grade an attempt from, when the caller cannot rely on
  * component state — it submits from inside the very handler that updated them.
  */
@@ -377,6 +395,18 @@ type RetakeGateState = {
  * the learner must actually read — the default five seconds is too short.
  */
 const LEAVE_NOTICE_MS = 8000;
+
+/** What the learner is told while progress is not being saved (see `progress-saver`). */
+const SAVE_NOTICES: Record<"failed" | "signed-out", { title: string; description: string }> = {
+  failed: {
+    title: "Ответы не сохраняются",
+    description: "Проверьте связь и не закрывайте страницу: отправка повторяется",
+  },
+  "signed-out": {
+    title: "Сеанс закончился",
+    description: "Войдите снова: попытка продолжится с последнего сохранённого места",
+  },
+};
 
 /** Start-screen facts derived from one `/api/learner/tests` entry (component state shape). */
 type TestMetadata = {
@@ -523,7 +553,7 @@ function StuckPreparingScreen({ diagnosis, timeoutMs = 10_000 }: { diagnosis: st
 export default function TakeTestPage() {
   const { testId } = useParams<{ testId: string }>();
   const [, navigate] = useLocation();
-  const { push: toast } = useToast();
+  const { push: toast, dismiss: dismissToast } = useToast();
   const { user } = useAuth();
   // Toasts of the attempt screen stand above the scene footer, never on «Принять» / «Далее».
   useToastClearance();
@@ -873,6 +903,12 @@ export default function TakeTestPage() {
   // Tracks mount so the adaptive expiry retry loop stops after navigation away.
   const mountedRef = useRef(true);
   useEffect(() => () => { mountedRef.current = false; }, []);
+  // Progress of the current attempt goes through ONE queue (see `progress-saver`). The queue
+  // outlives a render, so it reports through a ref to the latest handler.
+  const progressSaver = useRef<{ attemptId: string; saver: ProgressSaver } | null>(null);
+  const saveReportRef = useRef<(attemptId: string, trouble: SaveTrouble | null) => void>(() => {});
+  /** The notice «not saved» on screen; it stays until the save goes through or the run ends. */
+  const saveNoticeId = useRef<string | null>(null);
 
   // Adaptive mode state
   const [adaptiveState, setAdaptiveState] = useState<AdaptiveState | null>(null);
@@ -1005,34 +1041,7 @@ export default function TakeTestPage() {
       // времени теста, исход `timeout` он запишет сам и отправит попытку по закрытию итога.
       if (testMode === "standard" && attempt && !scenarioTest) {
         // Принудительное завершение без проверки ответов
-        const forceSubmit = async () => {
-          setIsSubmitting(true);
-          try {
-            const res = await fetch(`/api/attempts/${attempt.id}/finish`, {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              credentials: "include",
-              // PRD-19 Block E (FR-15): timeout auto-finish — drafts don't count in flexible.
-              body: JSON.stringify({
-                answers: pickGradedAnswers(answers, questionStatus, navSettings.allowReturnToUnanswered),
-                timeExpired: true,
-                latencyMs: questionTime.totals(),
-              }),
-            });
-
-            if (!res.ok) throw new Error("Failed to submit");
-            finishRun();
-          } catch (err) {
-            toast({
-              tone: "error",
-              title: "Ошибка отправки",
-              description: "Не удалось отправить ответы",
-            });
-          } finally {
-            setIsSubmitting(false);
-          }
-        };
-        forceSubmit();
+        void submitAttempt();
       } else if (testMode === "adaptive" && adaptiveState && !adaptiveState.isFinished) {
         // The adaptive run ends on the SERVER too — the standard branch above is not a
         // special case. Flipping only local state used to leave `finished_at` and
@@ -1288,6 +1297,38 @@ export default function TakeTestPage() {
     void handleStartTest();
   }, [phase, testMetadata, testInfo, isStarting, attempt]);
 
+  /**
+   * An open attempt that can no longer be continued: hand it in on the answers the server
+   * already holds, tell the learner why, and show what an ordinary finish would show. The
+   * start screen stays when the finish fails — the attempt is still open, with its answers.
+   */
+  const handInUnresumable = async (
+    closed: { id: string; contentPages?: FlowContentPage[] },
+    savedAnswers: Record<string, any>,
+    notice: { title: string; description: string },
+  ) => {
+    const res = await fetch(`/api/attempts/${closed.id}/finish`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      credentials: "include",
+      body: JSON.stringify({ answers: savedAnswers }),
+    }).catch(() => null);
+    if (res?.status === 404) { setAttemptGone(true); return; }
+    if (!res?.ok) {
+      toast({
+        tone: "error",
+        title: t.common.error,
+        description: "Не удалось завершить попытку. Ответы сохранены, повторите ещё раз",
+      });
+      return;
+    }
+    toast({ tone: "info", duration: LEAVE_NOTICE_MS, icon: <Lock size={18} aria-hidden="true" />, ...notice });
+    // The pages come from the ANSWER: the run was never restored, so the component's own
+    // flow structure is still empty here.
+    const hidden = isSystemScreenHidden(closed.contentPages ?? [], "results");
+    navigate(hidden ? "/learner" : `/learner/result/${closed.id}`);
+  };
+
   // Функция продолжения незавершённого теста
   const handleResumeTest = async () => {
     if (!testInfo) return;
@@ -1323,22 +1364,30 @@ export default function TakeTestPage() {
       // server does not close it on its own — the client hands it in through `/finish`, which
       // grades the answers SAVED before the leave and ignores the body.
       if (data.closedByTerm) {
-        const attemptId = data.attempt.id as string;
-        const finishRes = await fetch(`/api/attempts/${attemptId}/finish`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          credentials: "include",
-          body: JSON.stringify({ answers: {} }),
-        });
-        if (!finishRes.ok) throw new Error("Failed to close the attempt by term");
-        toast({
-          tone: "info",
-          duration: LEAVE_NOTICE_MS,
-          icon: <Lock size={18} aria-hidden="true" />,
+        await handInUnresumable(data.attempt, {}, {
           title: "Срок возврата к попытке истёк",
           description: `Попытка завершена. Засчитаны ответы, данные до выхода. Срок возврата — ${data.closedByTerm.hours} ч.`,
         });
-        navigate(resultsScreenHidden ? "/learner" : `/learner/result/${attemptId}`);
+        return;
+      }
+
+      // The test's own time ran out while the learner was away: the attempt is over, and it
+      // is graded on what the server holds — as the SCORM package does (PRD-20). Decided
+      // before any state is restored, so a failed finish leaves the start screen as it was.
+      const secondsLeft = resumedSecondsLeft(data);
+      if (secondsLeft === 0) {
+        await handInUnresumable(
+          data.attempt,
+          pickGradedAnswers(
+            data.savedAnswers ?? {},
+            data.questionStatus ?? {},
+            data.attempt.allowReturnToUnanswered ?? false,
+          ),
+          {
+            title: "Время теста истекло",
+            description: "Попытка завершена, засчитаны сохранённые ответы",
+          },
+        );
         return;
       }
 
@@ -1396,27 +1445,8 @@ export default function TakeTestPage() {
       // Инициализация таймера (с учётом прошедшего времени). The clock runs from the
       // first question (`timerStartedAt`); an attempt that never reached one waits
       // for it again.
-      if (data.attempt.timeLimitMinutes && data.attempt.timeLimitMinutes > 0 && !data.attempt.timerStartedAt) {
-        armTestTimer(data.attempt.timeLimitMinutes);
-      } else if (data.attempt.timeLimitMinutes && data.attempt.timeLimitMinutes > 0) {
-        const startedAt = new Date(data.attempt.timerStartedAt).getTime();
-        const now = Date.now();
-        const elapsedSeconds = Math.floor((now - startedAt) / 1000);
-        const totalSeconds = data.attempt.timeLimitMinutes * 60;
-        const remaining = Math.max(0, totalSeconds - elapsedSeconds);
-
-        setRemainingSeconds(remaining);
-
-        if (remaining <= 0) {
-          toast({
-            tone: "error",
-            title: "Время истекло",
-            description: "Время на тест истекло пока вы отсутствовали",
-          });
-          navigate("/learner");
-          return;
-        }
-      }
+      if (secondsLeft === null) armTestTimer(data.attempt.timeLimitMinutes);
+      else setRemainingSeconds(secondsLeft);
 
       // Восстанавливаем вопросы
       const variant = data.attempt.variantJson as any;
@@ -1688,16 +1718,7 @@ export default function TakeTestPage() {
     setPageQueue(leadPages);
 
     // Сохраняем shuffle mappings в варианте для восстановления
-    fetch(`/api/attempts/${data.id}/save-progress`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      credentials: "include",
-      body: JSON.stringify({
-        answers: {},
-        currentIndex: 0,
-        shuffleMappings: mappings,
-      }),
-    }).catch(err => console.error("Save mappings error:", err));
+    sendProgress(data.id, { answers: {}, currentIndex: 0, shuffleMappings: mappings });
 
     return { leadPages: leadPages, flowMode: structure.flowMode };
   };
@@ -1746,6 +1767,55 @@ export default function TakeTestPage() {
     armTestTimer(data.timeLimitMinutes);
   };
 
+  /** Queue the progress of an attempt. The first call for an attempt opens its queue. */
+  const sendProgress = (attemptId: string, body: Record<string, unknown>) => {
+    if (progressSaver.current?.attemptId !== attemptId) {
+      progressSaver.current?.saver.stop();
+      progressSaver.current = {
+        attemptId,
+        saver: createProgressSaver({
+          send: (payload) =>
+            fetch(`/api/attempts/${attemptId}/save-progress`, {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              credentials: "include",
+              body: JSON.stringify(payload),
+            }),
+          onTrouble: (kind) => saveReportRef.current(attemptId, kind),
+          onRecovered: () => saveReportRef.current(attemptId, null),
+        }),
+      };
+    }
+    progressSaver.current.saver.save(body);
+  };
+
+  const closeSaveNotice = () => {
+    if (saveNoticeId.current) dismissToast(saveNoticeId.current);
+    saveNoticeId.current = null;
+  };
+
+  /**
+   * The run is being handed in: the finish carries every answer, so nothing is saved past it.
+   * The stopped queue stays in place — a save that comes later is dropped, not sent into a
+   * finished attempt.
+   */
+  const stopSaving = () => {
+    progressSaver.current?.saver.stop();
+    closeSaveNotice();
+  };
+
+  /** What the learner sees when saving fails (`trouble`) or works again (`null`). */
+  const reportSave = (attemptId: string, trouble: SaveTrouble | null) => {
+    closeSaveNotice();
+    if (trouble === "gone") setAttemptGone(true);
+    // The queue may outlive the screen; only a learner still on it is taken to the result.
+    else if (trouble === "finished") { if (mountedRef.current) finishRun(attemptId); }
+    else if (trouble === null) toast({ tone: "success", title: "Ответы сохранены" });
+    else saveNoticeId.current = toast({ tone: "error", duration: 0, ...SAVE_NOTICES[trouble] });
+  };
+  // Keep the queue's report pointed at the latest closure each render.
+  saveReportRef.current = reportSave;
+
   // PRD-19 (Block B): persist progress including per-question status (web
   // analogue of saveCurrentSession in the SCORM host). Pass the NEXT values
   // explicitly to avoid React state staleness.
@@ -1760,25 +1830,20 @@ export default function TakeTestPage() {
     const topicId = flatQuestions[nextIndex]?.topicId;
     const positions = topicId ? { ...sectionPositions, [topicId]: nextIndex } : sectionPositions;
     if (topicId && positions !== sectionPositions) setSectionPositions(positions);
-    fetch(`/api/attempts/${attempt.id}/save-progress`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      credentials: "include",
-      body: JSON.stringify({
-        answers: nextAnswers,
-        currentIndex: nextIndex,
-        questionStatus: nextStatus,
-        sectionPositions: positions,
-        // Состояние хаба роутера — двойник `rt`/`sc`/`crt` сеанса пакета: возобновление продолжает
-        // с хаба или изнутри пункта, а не с вопроса уже завершённой темы.
-        ...(flowStructure.flowMode === "router_by_topics"
-          ? { routerState: { topicStates: routerTopicStates, committed: sectionCommitted, current: currentRouterTopic } }
-          : {}),
-        // PRD-66 FR-37a: замер едет с каждым сохранением — брошенная попытка тоже наблюдение,
-        // и время, измеренное до ухода, теряться не должно.
-        latencyMs: questionTime.totals(),
-      }),
-    }).catch((err) => console.error("Auto-save error:", err));
+    sendProgress(attempt.id, {
+      answers: nextAnswers,
+      currentIndex: nextIndex,
+      questionStatus: nextStatus,
+      sectionPositions: positions,
+      // Состояние хаба роутера — двойник `rt`/`sc`/`crt` сеанса пакета: возобновление продолжает
+      // с хаба или изнутри пункта, а не с вопроса уже завершённой темы.
+      ...(flowStructure.flowMode === "router_by_topics"
+        ? { routerState: { topicStates: routerTopicStates, committed: sectionCommitted, current: currentRouterTopic } }
+        : {}),
+      // PRD-66 FR-37a: замер едет с каждым сохранением — брошенная попытка тоже наблюдение,
+      // и время, измеренное до ухода, теряться не должно.
+      latencyMs: questionTime.totals(),
+    });
   };
 
   // PRD-19 (Block B): is the question locked against edits? A committed
@@ -2562,10 +2627,10 @@ export default function TakeTestPage() {
    * выход. Скрытый экран итогов выпадает из этой цепочки, а не уводит ученика сразу:
    * авторские страницы за ним автор писал для того, чтобы их прочли.
    */
-  const finishRun = () => {
-    if (!attempt) return;
+  const finishRun = (attemptId = attempt?.id) => {
+    if (!attemptId) return;
     if (!resultsScreenHidden) {
-      navigate(`/learner/result/${attempt.id}`);
+      navigate(`/learner/result/${attemptId}`);
       return;
     }
     if (contentTpl && postResultsPages.length > 0) {
@@ -2577,10 +2642,15 @@ export default function TakeTestPage() {
     navigate("/learner");
   };
 
-  /** Sends the attempt and moves to the results page. `fresh` — see {@link handleSubmit}. */
+  /**
+   * Sends the attempt with whatever answers exist and moves to the results page: the learner
+   * finished, the test time ran out, or the last section's timer did. `fresh` — see
+   * {@link handleSubmit}.
+   */
   const submitAttempt = async (fresh?: GradedSnapshot) => {
     if (!attempt) return;
     setIsSubmitting(true);
+    stopSaving();
     try {
       const res = await fetch(`/api/attempts/${attempt.id}/finish`, {
         method: "POST",
@@ -2607,36 +2677,11 @@ export default function TakeTestPage() {
         title: "Ошибка отправки",
         description: "Не удалось отправить ответы",
       });
+      // The attempt is still open, and the queue was stopped with whatever it had not sent:
+      // open a new one with the answers this finish carried.
+      progressSaver.current = null;
+      saveProgress(fresh?.answers ?? answers, currentIndex, fresh?.status ?? questionStatus);
     } finally {
-      setIsSubmitting(false);
-    }
-  };
-
-  // Finish the standard attempt with whatever answers exist (no unanswered
-  // guard) — used when the LAST topic's section timer expires and there is no
-  // further topic to advance into.
-  const forceFinishStandard = async () => {
-    if (!attempt) return;
-    setIsSubmitting(true);
-    try {
-      const res = await fetch(`/api/attempts/${attempt.id}/finish`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        credentials: "include",
-        body: JSON.stringify({
-          answers: pickGradedAnswers(answers, questionStatus, navSettings.allowReturnToUnanswered),
-          latencyMs: questionTime.totals(),
-        }),
-      });
-      if (res.status === 404) { setAttemptGone(true); return; }
-      if (!res.ok) throw new Error("Failed to submit");
-      finishRun();
-    } catch (err) {
-      toast({
-        tone: "error",
-        title: "Ошибка отправки",
-        description: "Не удалось отправить ответы",
-      });
       setIsSubmitting(false);
     }
   };
@@ -2657,7 +2702,7 @@ export default function TakeTestPage() {
         title: "Попытка завершена",
         description: "Вы вышли из теста до завершения. Засчитаны ответы, данные до выхода.",
       });
-      void forceFinishStandard();
+      void submitAttempt();
       return;
     }
     const locked = new Set(lockedTopics);
@@ -2681,7 +2726,7 @@ export default function TakeTestPage() {
       });
     }
     if (target === null) {
-      void forceFinishStandard();
+      void submitAttempt();
     } else {
       setCurrentIndex(target);
     }

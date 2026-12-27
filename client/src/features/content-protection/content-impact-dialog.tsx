@@ -2,7 +2,7 @@
  * @module features/content-protection/content-impact-dialog
  *
  * PRD-15 block A content-impact dialog (T-12; wireframe
- * docs/wireframes/prd15-content-in-use.html). Renders three shapes from one
+ * docs/wireframes/prd15-content-in-use.html). Renders several shapes from one
  * component, driven by `mode`:
  *
  * - `block`   — the operation is blocked by published dependents (server 409
@@ -12,6 +12,9 @@
  *   confirmation before the operation proceeds.
  * - `publish` — a test cannot be published (server 409 `publish_infeasible`):
  *   per-topic findings, with a shortcut into the test structure editor.
+ * - `fields`  — a test cannot be published because its pages leave required fields of the
+ *   design template empty (server 422 `required_fields_missing`): the pages and the fields,
+ *   with the same shortcut.
  * - `advisory` — PRD-50 FR-45 - FR-47: the test WAS published; the listed delivery
  *   traps do not block anything, they only change what the learner will see. The
  *   deliberate opposite of `publish`: nothing failed, so nothing is offered to retry.
@@ -22,11 +25,11 @@
  */
 import { AlertTriangle } from "lucide-react";
 import { Banner, Button, ModalDialog, Tag, type Tone, type ButtonVariant } from "@skillum/ui-kit";
-import type { TestFeasibility, PublishCheckFinding } from "./types";
-import { describeIssue } from "./issue-text";
+import type { TestFeasibility, PublishCheckFinding, MissingRequiredField } from "./types";
+import { describeIssue, groupMissingFields } from "./issue-text";
 import "./content-impact-dialog.css";
 
-export type ContentImpactMode = "block" | "warn" | "publish" | "advisory";
+export type ContentImpactMode = "block" | "warn" | "publish" | "fields" | "advisory";
 
 export interface ContentImpactDialogProps {
   open: boolean;
@@ -37,6 +40,8 @@ export interface ContentImpactDialogProps {
   tests?: TestFeasibility[];
   /** Per-topic findings (publish mode). */
   findings?: PublishCheckFinding[];
+  /** Empty required fields of the pages (fields mode). */
+  missingFields?: MissingRequiredField[];
   /** Ready-made sentences (advisory mode) — one per publication warning. */
   notes?: string[];
   /**
@@ -57,7 +62,7 @@ export interface ContentImpactDialogProps {
   onConfirm?: () => void;
   /** Force the blocked operation (admin only). */
   onForce?: () => void;
-  /** Open the test structure editor (publish mode). */
+  /** Open the test structure editor (publish and fields modes). */
   onOpenStructure?: () => void;
   /** Current user id — to label "Владелец: вы" on owned dependents. */
   currentUserId?: string;
@@ -106,6 +111,7 @@ export function ContentImpactDialog({
   description,
   tests = [],
   findings = [],
+  missingFields = [],
   notes = [],
   advisoryFooter,
   canForce = false,
@@ -131,7 +137,7 @@ export function ContentImpactDialog({
         </div>
       );
     }
-    if (mode === "publish") {
+    if (mode === "publish" || mode === "fields") {
       return (
         <div className="cp-foot">
           <Button variant="ghost" size="m" onClick={onClose}>
@@ -187,7 +193,7 @@ export function ContentImpactDialog({
     <ModalDialog
       open={open}
       onClose={onClose}
-      size={mode === "warn" || mode === "publish" || mode === "advisory" ? "m" : "l"}
+      size={mode === "block" ? "l" : "m"}
       icon={<AlertTriangle size={20} />}
       iconTone={mode === "warn" || mode === "advisory" ? "warning" : "danger"}
       title={title}
@@ -220,6 +226,21 @@ export function ContentImpactDialog({
             </li>
           ))}
         </ul>
+      ) : mode === "fields" ? (
+        <ul className="cp-dep-list" role="list" aria-label="Страницы с незаполненными полями">
+          {groupMissingFields(missingFields).map((page) => (
+            <li className="cp-dep" role="listitem" key={page.pageId}>
+              <div className="cp-dep__head">
+                <span className="cp-dep__title">Страница «{page.title}»</span>
+              </div>
+              <ul className="cp-dep__reasons">
+                {page.fields.map((field) => (
+                  <li key={field}>{field}</li>
+                ))}
+              </ul>
+            </li>
+          ))}
+        </ul>
       ) : mode === "advisory" ? null : (
         <ul className="cp-dep-list" role="list" aria-label="Затронутые тесты">
           {tests.map((t) => (
@@ -243,6 +264,12 @@ export function ContentImpactDialog({
         <Banner
           tone="info"
           description="Уменьшите объём выдачи в настройках секций или добавьте вопросы в перечисленные темы, затем повторите публикацию."
+        />
+      )}
+      {mode === "fields" && (
+        <Banner
+          tone="info"
+          description="Заполните перечисленные поля на вкладке «Состав и сценарий», сохраните тест и повторите публикацию."
         />
       )}
       {mode === "advisory" && (

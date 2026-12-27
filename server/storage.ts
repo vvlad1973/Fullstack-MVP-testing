@@ -50,7 +50,10 @@ import {
 import { ScenarioDraftsRepository, type ScenarioDraftSave } from "./storage/scenario-drafts-repository";
 import { AttemptsRepository } from "./storage/attempts-repository";
 import { ScalesVariablesRepository } from "./storage/scales-variables-repository";
-import { TestsRepository, type TestUsageRef, type TestDeleteImpact, type SimGradedOverride } from "./storage/tests-repository";
+import {
+  TestsRepository, type TestUsageRef, type TestDeleteImpact, type TestStatusPatch, type SimGradedOverride,
+  type ReleaseCommit, type ReleaseCommitResult, type SnapshotVersion, type PublicLinkReplacement,
+} from "./storage/tests-repository";
 import { ContentPagesRepository, type ContentPageBinding } from "./storage/content-pages-repository";
 import { AssignmentsRepository } from "./storage/assignments-repository";
 import { FoldersRepository } from "./storage/folders-repository";
@@ -200,23 +203,16 @@ export interface IStorage {
   getTestsUsingQuestion(questionId: string): Promise<TestUsageRef[]>;
 
   // Publication snapshots (PRD-15 block B, FR-10/FR-17).
-  createTestSnapshot(snapshot: {
-    testId: string;
-    version: number;
-    contentJson: unknown;
-    publishedBy: string | null;
-  }): Promise<TestSnapshot>;
+  /** Publish: the version, the status and what goes with them, or nothing at all. */
+  commitRelease(release: ReleaseCommit): Promise<ReleaseCommitResult>;
   getLatestSnapshot(testId: string): Promise<TestSnapshot | undefined>;
   /** PRD-56 FR-19a: снимок по номеру версии — так прохождение из LMS находит свою версию. */
   getSnapshotByVersion(testId: string, version: number): Promise<TestSnapshot | undefined>;
   getSnapshot(id: string): Promise<TestSnapshot | undefined>;
-  getSnapshotsForTest(testId: string): Promise<TestSnapshot[]>;
-  /** Every snapshot in the database, for the media re-sync (Медиатека). */
-  getAllSnapshots(): Promise<TestSnapshot[]>;
-  deleteSnapshotsForTest(testId: string): Promise<void>;
-  /** Distinct snapshot ids still referenced by any attempt of the test (FR-17). */
-  getReferencedSnapshotIds(testId: string): Promise<string[]>;
-  deleteSnapshotById(id: string): Promise<void>;
+  /** Versions of a test without their content, newest first. */
+  getSnapshotVersions(testId: string): Promise<SnapshotVersion[]>;
+  /** Ids of every version in the database, for the media re-sync (Медиатека). */
+  getSnapshotIds(): Promise<string[]>;
 
   // Test Assignments
   getAssignment(id: string): Promise<TestAssignment | undefined>;
@@ -229,6 +225,8 @@ export interface IStorage {
   /** Assignments per test as the assignment window counts them; no key = none. */
   countAssignmentsByTests(testIds: string[]): Promise<Record<string, number>>;
   createTestAssignment(assignment: InsertTestAssignment & { assignedBy: string }): Promise<TestAssignment>;
+  /** Record the new last day of the link of an assignment; the due date is left alone. */
+  setAssignmentLinkExpiry(id: string, day: Date): Promise<void>;
   deleteTestAssignment(id: string): Promise<boolean>;
   getAssignedTestsForUser(userId: string): Promise<Test[]>;
   /** PRD-31 §5.3: assignment a new attempt belongs to; null = implicit legacy bucket. */
@@ -348,18 +346,22 @@ export interface IStorage {
   getTest(id: string): Promise<Test | undefined>;
   getTestPublicLink(testId: string): Promise<TestPublicLink | undefined>;
   getTestPublicLinkByToken(token: string): Promise<TestPublicLink | undefined>;
-  upsertTestPublicLink(
-    testId: string,
-    token: string,
-    createdBy: string,
-    extra?: { groupId?: string | null; packageId?: string | null },
-  ): Promise<TestPublicLink>;
+  /** Issue or replace the link, its group and its telemetry package, or nothing at all. */
+  replaceTestPublicLink(input: PublicLinkReplacement): Promise<TestPublicLink>;
   getTestPublicLinkByPackage(packageId: string): Promise<TestPublicLink | undefined>;
-  deleteTestPublicLink(testId: string): Promise<void>;
+  /** Disable the link and its telemetry package together. */
+  removeTestPublicLink(testId: string): Promise<void>;
   getMigrationHealth(): Promise<{ legacyStartPageCount: number }>;
   updateTest(id: string, test: Partial<InsertTest>): Promise<Test | undefined>;
-  /** Updates only the status field without bumping the version counter (PRD-7 §9). */
-  patchTestStatus(id: string, status: "draft" | "published" | "archived"): Promise<{ id: string; status: string; version: number } | undefined>;
+  /**
+   * Updates only the status field without bumping the version counter (PRD-7 §9). With
+   * `expectedVersion` the write requires it: `conflict` carries the current version otherwise.
+   */
+  patchTestStatus(
+    id: string,
+    status: "draft" | "published" | "archived",
+    expectedVersion?: number,
+  ): Promise<TestStatusPatch | { conflict: number } | undefined>;
   deleteTest(id: string): Promise<boolean>;
   /** PRD-15 FR-07a: what `deleteTest` would take with the test — numbers for the delete dialog. */
   getTestDeleteImpact(id: string): Promise<TestDeleteImpact>;
@@ -374,19 +376,17 @@ export interface IStorage {
   getTestSectionsByTopicIds(topicIds: string[]): Promise<TestSection[]>;
 
   createAttempt(attempt: InsertAttempt): Promise<Attempt>;
+  /** Drops the learner's open attempts of this test and creates a new one, in one transaction. */
+  replaceOpenAttempt(attempt: InsertAttempt): Promise<Attempt>;
   getAttempt(id: string): Promise<Attempt | undefined>;
-  updateAttempt(id: string, updates: Partial<Attempt>): Promise<Attempt | undefined>;
+  /** Writes only while the attempt is open. `undefined` — it is already finished or does not exist. */
+  updateOpenAttempt(id: string, updates: Partial<Attempt>): Promise<Attempt | undefined>;
   /** Stamp the start of the test-wide countdown once; returns the stored stamp. */
   startAttemptTimer(id: string): Promise<Date | null>;
   getAttemptsByIds(ids: string[]): Promise<Attempt[]>;
   getAttemptsByUser(userId: string): Promise<Attempt[]>;
   getAttemptsByUserAndTest(userId: string, testId: string): Promise<Attempt[]>;
   deleteAttemptsByUserAndTest(userId: string, testId: string): Promise<void>;
-  /**
-   * PRD-15 FR-14: annul (delete) in-progress attempts of a test; returns the count.
-   * `userId` narrows it to one learner (the start route drops its own abandoned run).
-   */
-  annulInProgressAttempts(testId: string, userId?: string): Promise<number>;
   getAllAttempts(): Promise<Attempt[]>;
   /** PRD-70 FR-01: attempts of the given tests, read by query (an empty list reads nothing). */
   getAttemptsByTests(testIds: string[]): Promise<Attempt[]>;
@@ -825,13 +825,8 @@ export class DatabaseStorage implements IStorage {
     return this.testsRepo.getTestsUsingQuestion(questionId);
   }
 
-  createTestSnapshot(snapshot: {
-    testId: string;
-    version: number;
-    contentJson: unknown;
-    publishedBy: string | null;
-  }): Promise<TestSnapshot> {
-    return this.testsRepo.createTestSnapshot(snapshot);
+  commitRelease(release: ReleaseCommit): Promise<ReleaseCommitResult> {
+    return this.testsRepo.commitRelease(release);
   }
 
   getLatestSnapshot(testId: string): Promise<TestSnapshot | undefined> {
@@ -846,24 +841,12 @@ export class DatabaseStorage implements IStorage {
     return this.testsRepo.getSnapshot(id);
   }
 
-  getSnapshotsForTest(testId: string): Promise<TestSnapshot[]> {
-    return this.testsRepo.getSnapshotsForTest(testId);
+  getSnapshotVersions(testId: string): Promise<SnapshotVersion[]> {
+    return this.testsRepo.getSnapshotVersions(testId);
   }
 
-  getAllSnapshots(): Promise<TestSnapshot[]> {
-    return this.testsRepo.getAllSnapshots();
-  }
-
-  deleteSnapshotsForTest(testId: string): Promise<void> {
-    return this.testsRepo.deleteSnapshotsForTest(testId);
-  }
-
-  getReferencedSnapshotIds(testId: string): Promise<string[]> {
-    return this.testsRepo.getReferencedSnapshotIds(testId);
-  }
-
-  deleteSnapshotById(id: string): Promise<void> {
-    return this.testsRepo.deleteSnapshotById(id);
+  getSnapshotIds(): Promise<string[]> {
+    return this.testsRepo.getSnapshotIds();
   }
 
   getTestAccessGrants(testId: string): Promise<TestAccessGrant[]> {
@@ -956,6 +939,10 @@ export class DatabaseStorage implements IStorage {
 
   createTestAssignment(assignment: InsertTestAssignment & { assignedBy: string }): Promise<TestAssignment> {
     return this.assignmentsRepo.createTestAssignment(assignment);
+  }
+
+  setAssignmentLinkExpiry(id: string, day: Date): Promise<void> {
+    return this.assignmentsRepo.setAssignmentLinkExpiry(id, day);
   }
 
   deleteTestAssignment(id: string): Promise<boolean> {
@@ -1248,21 +1235,16 @@ export class DatabaseStorage implements IStorage {
     return this.testsRepo.getTestPublicLinkByToken(token);
   }
 
-  upsertTestPublicLink(
-    testId: string,
-    token: string,
-    createdBy: string,
-    extra?: { groupId?: string | null; packageId?: string | null },
-  ): Promise<TestPublicLink> {
-    return this.testsRepo.upsertTestPublicLink(testId, token, createdBy, extra);
+  replaceTestPublicLink(input: PublicLinkReplacement): Promise<TestPublicLink> {
+    return this.testsRepo.replaceTestPublicLink(input);
   }
 
   getTestPublicLinkByPackage(packageId: string): Promise<TestPublicLink | undefined> {
     return this.testsRepo.getTestPublicLinkByPackage(packageId);
   }
 
-  deleteTestPublicLink(testId: string): Promise<void> {
-    return this.testsRepo.deleteTestPublicLink(testId);
+  removeTestPublicLink(testId: string): Promise<void> {
+    return this.testsRepo.removeTestPublicLink(testId);
   }
 
   getMigrationHealth(): Promise<{ legacyStartPageCount: number }> {
@@ -1273,8 +1255,12 @@ export class DatabaseStorage implements IStorage {
     return this.testsRepo.updateTest(id, updates);
   }
 
-  patchTestStatus(id: string, status: "draft" | "published" | "archived"): Promise<{ id: string; status: string; version: number } | undefined> {
-    return this.testsRepo.patchTestStatus(id, status);
+  patchTestStatus(
+    id: string,
+    status: "draft" | "published" | "archived",
+    expectedVersion?: number,
+  ): Promise<TestStatusPatch | { conflict: number } | undefined> {
+    return this.testsRepo.patchTestStatus(id, status, expectedVersion);
   }
 
   deleteTest(id: string): Promise<boolean> {
@@ -1331,8 +1317,12 @@ export class DatabaseStorage implements IStorage {
     return this.attemptsRepo.getAttempt(id);
   }
 
-  updateAttempt(id: string, updates: Partial<Attempt>): Promise<Attempt | undefined> {
-    return this.attemptsRepo.updateAttempt(id, updates);
+  replaceOpenAttempt(attempt: InsertAttempt): Promise<Attempt> {
+    return this.attemptsRepo.replaceOpenAttempt(attempt);
+  }
+
+  updateOpenAttempt(id: string, updates: Partial<Attempt>): Promise<Attempt | undefined> {
+    return this.attemptsRepo.updateOpenAttempt(id, updates);
   }
 
   startAttemptTimer(id: string): Promise<Date | null> {
@@ -1353,10 +1343,6 @@ export class DatabaseStorage implements IStorage {
 
   deleteAttemptsByUserAndTest(userId: string, testId: string): Promise<void> {
     return this.attemptsRepo.deleteAttemptsByUserAndTest(userId, testId);
-  }
-
-  annulInProgressAttempts(testId: string, userId?: string): Promise<number> {
-    return this.attemptsRepo.annulInProgressAttempts(testId, userId);
   }
 
   getAllAttempts(): Promise<Attempt[]> {

@@ -21,7 +21,7 @@ const { storageMock } = vi.hoisted(() => ({
     getTest: vi.fn(), getTestSections: vi.fn(),
     getAttemptsByUserAndTest: vi.fn().mockResolvedValue([]),
     getCurrentAssignmentId: vi.fn().mockResolvedValue(null),
-    createAttempt: vi.fn(),
+    replaceOpenAttempt: vi.fn(),
     recordDeliveries: vi.fn().mockResolvedValue(undefined),
     getDeliveryCounts: vi.fn().mockResolvedValue(new Map()),
     getUser: vi.fn(), getUserRoles: vi.fn().mockResolvedValue(["learner"]),
@@ -81,7 +81,7 @@ function q(id: string) {
 
 /** Id заданий, которые маршрут записал в вариант попытки. */
 function deliveredIds(callIndex = 0): string[] {
-  return storageMock.createAttempt.mock.calls[callIndex][0].variantJson.sections[0].questionIds;
+  return storageMock.replaceOpenAttempt.mock.calls[callIndex][0].variantJson.sections[0].questionIds;
 }
 
 let app: express.Express;
@@ -118,7 +118,7 @@ beforeEach(() => {
   storageMock.getTopics.mockResolvedValue([{ id: "t1", name: "JS" }]);
   storageMock.recordDeliveries.mockResolvedValue(undefined);
   storageMock.getDeliveryCounts.mockResolvedValue(new Map());
-  storageMock.createAttempt.mockResolvedValue({
+  storageMock.replaceOpenAttempt.mockResolvedValue({
     id: "atmp1", userId: "learner1", testId: "test1",
     variantJson: { sections: [] }, answersJson: {}, resultJson: null,
     startedAt: new Date(), finishedAt: null, testVersion: 1,
@@ -206,7 +206,7 @@ describe("адаптивный старт учитывает экспозици�
 
   /** Id заданий уровня — то, что маршрут записал в вариант адаптивной попытки. */
   function levelIds(callIndex = 0): string[] {
-    const variant = storageMock.createAttempt.mock.calls[callIndex][0].variantJson as {
+    const variant = storageMock.replaceOpenAttempt.mock.calls[callIndex][0].variantJson as {
       topics: Array<{ levelsState: Array<{ questionIds: string[] }> }>;
     };
     return variant.topics[0].levelsState[0].questionIds;
@@ -288,7 +288,7 @@ describe("адаптивный старт учитывает экспозици�
 
     await asLearner(request(app).post("/api/tests/test1/attempts/start-adaptive"));
 
-    const variant = storageMock.createAttempt.mock.calls[0][0].variantJson as {
+    const variant = storageMock.replaceOpenAttempt.mock.calls[0][0].variantJson as {
       topics: Array<{ levelsState: Array<{ questionIds: string[] }> }>;
     };
     expect(variant.topics[0].levelsState[0].questionIds).toEqual(["easy"]);

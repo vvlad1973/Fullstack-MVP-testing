@@ -27,7 +27,7 @@ vi.mock("../../server/db", () => ({
 import { DatabaseStorage } from "../../server/storage";
 // eslint-disable-next-line import/first
 import {
-  tests, testSections, testSnapshots, attempts, questions, questionMeasurements,
+  tests, testSections, testSnapshots, questions, questionMeasurements,
   contentPages, topics, scales,
 } from "@shared/schema";
 
@@ -63,6 +63,13 @@ async function insertTest(overrides: Record<string, unknown> = {}): Promise<stri
 async function insertTopic(): Promise<string> {
   const id = randomUUID();
   await h.current!.db.insert(topics).values({ id, name: "Topic" } as never);
+  return id;
+}
+
+/** Insert a publication version directly and return its id. */
+async function insertVersion(testId: string, version: number, contentJson: unknown = {}): Promise<string> {
+  const id = randomUUID();
+  await h.current!.db.insert(testSnapshots).values({ id, testId, version, contentJson } as never);
   return id;
 }
 
@@ -209,12 +216,13 @@ describe("TestsRepository — deleteTest", () => {
     const topicId = await insertTopic();
     const testId = await insertTest();
     await insertSection(testId, topicId);
-    await storage.createTestSnapshot({ testId, version: 1, contentJson: {}, publishedBy: null });
+    await insertVersion(testId, 1);
+    await insertVersion(testId, 2);
 
     expect(await storage.deleteTest(testId)).toBe(true);
     expect(await storage.getTest(testId)).toBeUndefined();
     expect(await storage.getTestSections(testId)).toHaveLength(0);
-    expect(await storage.getSnapshotsForTest(testId)).toHaveLength(0);
+    expect(await storage.getSnapshotVersions(testId)).toHaveLength(0);
   });
 });
 
@@ -332,24 +340,17 @@ describe("TestsRepository — where-used lookups", () => {
 });
 
 describe("TestsRepository — publication snapshots", () => {
-  it("createTestSnapshot / getSnapshot round-trip", async () => {
-    const testId = await insertTest();
-    const snap = await storage.createTestSnapshot({
-      testId, version: 1, contentJson: { hello: "world" }, publishedBy: "admin-1",
-    });
-    expect(snap.version).toBe(1);
-    expect(snap.publishedBy).toBe("admin-1");
-
-    const fetched = await storage.getSnapshot(snap.id);
-    expect(fetched?.contentJson).toEqual({ hello: "world" });
+  it("getSnapshot returns the stored content", async () => {
+    const id = await insertVersion(await insertTest(), 1, { hello: "world" });
+    expect((await storage.getSnapshot(id))?.contentJson).toEqual({ hello: "world" });
     expect(await storage.getSnapshot(randomUUID())).toBeUndefined();
   });
 
   it("getLatestSnapshot returns the highest version", async () => {
     const testId = await insertTest();
-    await storage.createTestSnapshot({ testId, version: 1, contentJson: {}, publishedBy: null });
-    await storage.createTestSnapshot({ testId, version: 3, contentJson: { v: 3 }, publishedBy: null });
-    await storage.createTestSnapshot({ testId, version: 2, contentJson: {}, publishedBy: null });
+    await insertVersion(testId, 1);
+    await insertVersion(testId, 3, { v: 3 });
+    await insertVersion(testId, 2);
 
     const latest = await storage.getLatestSnapshot(testId);
     expect(latest?.version).toBe(3);
@@ -357,55 +358,18 @@ describe("TestsRepository — publication snapshots", () => {
     expect(await storage.getLatestSnapshot(randomUUID())).toBeUndefined();
   });
 
-  it("getSnapshotsForTest returns all versions in descending order", async () => {
+  it("getSnapshotVersions lists the versions newest first, without their content", async () => {
     const testId = await insertTest();
-    await storage.createTestSnapshot({ testId, version: 1, contentJson: {}, publishedBy: null });
-    await storage.createTestSnapshot({ testId, version: 2, contentJson: {}, publishedBy: null });
+    await insertVersion(testId, 1, { heavy: true });
+    await insertVersion(testId, 2, { heavy: true });
 
-    const rows = await storage.getSnapshotsForTest(testId);
+    const rows = await storage.getSnapshotVersions(testId);
     expect(rows.map((r) => r.version)).toEqual([2, 1]);
+    expect(rows[0]).not.toHaveProperty("contentJson");
   });
 
-  it("deleteSnapshotById removes a single snapshot", async () => {
-    const testId = await insertTest();
-    const s1 = await storage.createTestSnapshot({ testId, version: 1, contentJson: {}, publishedBy: null });
-    const s2 = await storage.createTestSnapshot({ testId, version: 2, contentJson: {}, publishedBy: null });
-
-    await storage.deleteSnapshotById(s1.id);
-    expect(await storage.getSnapshot(s1.id)).toBeUndefined();
-    expect(await storage.getSnapshot(s2.id)).toBeDefined();
-  });
-
-  it("deleteSnapshotsForTest removes every snapshot of a test", async () => {
-    const testId = await insertTest();
-    await storage.createTestSnapshot({ testId, version: 1, contentJson: {}, publishedBy: null });
-    await storage.createTestSnapshot({ testId, version: 2, contentJson: {}, publishedBy: null });
-
-    await storage.deleteSnapshotsForTest(testId);
-    expect(await storage.getSnapshotsForTest(testId)).toHaveLength(0);
-  });
-
-  it("getReferencedSnapshotIds returns distinct non-null snapshot ids from attempts", async () => {
-    const testId = await insertTest();
-    const s1 = await storage.createTestSnapshot({ testId, version: 1, contentJson: {}, publishedBy: null });
-    const userId = randomUUID();
-    // Two attempts pin s1 (must be deduped), one attempt has no snapshot (excluded).
-    await h.current!.db.insert(attempts).values({
-      id: randomUUID(), userId, testId, snapshotId: s1.id, variantJson: {}, startedAt: new Date("2024-01-01"),
-    } as never);
-    await h.current!.db.insert(attempts).values({
-      id: randomUUID(), userId, testId, snapshotId: s1.id, variantJson: {}, startedAt: new Date("2024-01-02"),
-    } as never);
-    await h.current!.db.insert(attempts).values({
-      id: randomUUID(), userId, testId, snapshotId: null, variantJson: {}, startedAt: new Date("2024-01-03"),
-    } as never);
-
-    const ids = await storage.getReferencedSnapshotIds(testId);
-    expect(ids).toEqual([s1.id]);
-  });
-
-  it("getReferencedSnapshotIds returns empty when no attempt pins a snapshot", async () => {
-    const testId = await insertTest();
-    expect(await storage.getReferencedSnapshotIds(testId)).toEqual([]);
+  it("getSnapshotIds covers every test", async () => {
+    const ids = [await insertVersion(await insertTest(), 1), await insertVersion(await insertTest(), 1)];
+    expect((await storage.getSnapshotIds()).sort()).toEqual(ids.sort());
   });
 });

@@ -4,7 +4,7 @@
 :: every instance; prefer the deploy-prod.bat / deploy-test.bat wrappers.
 ::
 :: Usage:
-::   deploy.bat <user@server> <prod|test> [--reset-db] [--no-build]
+::   deploy.bat <user@server> <prod|test> [--reset-db] [--anonymize] [--no-build]
 ::   deploy.bat <user@server> mirror --name <label> --port <port>
 ::              [--domain <fqdn>] [--admin-email <email>] [--admin-password-b64 <b64>]
 ::              [--certbot-email <email>] [--reset-db] [--no-build]
@@ -17,6 +17,8 @@
 ::               own nginx vhost + Let's Encrypt certificate. Prefer the
 ::               deploy-mirror.bat wrapper, which asks for what deploy.env lacks.
 ::   --reset-db  test/mirror only: drop the database and re-create it
+::   --anonymize test only: anonymise the existing database in place (a freshly
+::               cloned one is anonymised without asking)
 ::   --no-build  reuse the existing dist/ and image (skip npm run build + docker build)
 ::
 :: What it does:
@@ -49,6 +51,7 @@ if "%DEPLOY_TARGET%"=="" goto :usage
 if "%INSTANCE%"=="" goto :usage
 
 set "RESET_DB="
+set "ANONYMIZE="
 set "SKIP_BUILD="
 set "MIRROR_LABEL="
 set "MIRROR_PORT="
@@ -60,6 +63,7 @@ shift & shift
 :parse_args
 if "%~1"=="" goto :args_done
 if /i "%~1"=="--reset-db" ( set "RESET_DB=--reset-db" & shift & goto :parse_args )
+if /i "%~1"=="--anonymize" ( set "ANONYMIZE=--anonymize" & shift & goto :parse_args )
 if /i "%~1"=="--no-build" ( set "SKIP_BUILD=1"        & shift & goto :parse_args )
 if /i "%~1"=="--name"     ( set "MIRROR_LABEL=%~2"       & shift & shift & goto :parse_args )
 if /i "%~1"=="--port"     ( set "MIRROR_PORT=%~2"        & shift & shift & goto :parse_args )
@@ -111,8 +115,8 @@ set "PROJECT=%TEST_PROJECT%"
 set "PORT=%TEST_PORT%"
 set "NODE_ENV_NAME=test"
 set "EXTRA_ARGS=--clone-from %PROJECT_NAME%"
-rem Optional: when absent the server derives the test secrets from the
-rem production instance (and aligns DATABASE_URL / ENCRYPTION_* to the clone).
+rem Optional: when absent the server derives the test secrets from the production
+rem instance. Database role, encryption keys and session secret become its own.
 set "ENV_SRC=.env.test"
 set "ENV_SRC_FALLBACK="
 goto :profile_done
@@ -181,6 +185,11 @@ if not "%RESET_DB%"=="" if /i not "%INSTANCE%"=="test" if /i not "%INSTANCE%"=="
     exit /b 1
 )
 
+if not "%ANONYMIZE%"=="" if /i not "%INSTANCE%"=="test" (
+    echo ERROR: --anonymize applies to the test instance only.
+    exit /b 1
+)
+
 set "IMAGE_NAME=%PROJECT%"
 set "IMAGE_FILE=%PROJECT%.tar"
 set "PACKAGE_FILE=deploy-%PROJECT%.tar"
@@ -205,6 +214,7 @@ if /i "%INSTANCE%"=="mirror" echo  Domain:    %MIRROR_DOMAIN%
 if /i "%INSTANCE%"=="mirror" echo  DB:        empty, created when missing
 if /i "%INSTANCE%"=="mirror" echo  Admin:     %MIRROR_ADMIN%
 if not "%RESET_DB%"==""  echo  Reset DB:  yes
+if not "%ANONYMIZE%"=="" echo  Anonymise: yes, the existing database
 if not "%SKIP_BUILD%"==""  echo  Build:     skipped (--no-build)
 echo ===================================================
 echo.
@@ -216,6 +226,7 @@ cd /d "%PROJECT_ROOT%"
 :: ---------------------------------------------------------------------------
 if not exist "scripts\deploy\deploy.sh"            ( echo ERROR: scripts\deploy\deploy.sh not found            & exit /b 1 )
 if not exist "scripts\deploy\run-deploy.sh"        ( echo ERROR: scripts\deploy\run-deploy.sh not found        & exit /b 1 )
+if not exist "scripts\deploy\rollback.sh"          ( echo ERROR: scripts\deploy\rollback.sh not found          & exit /b 1 )
 if not exist "docker\templates\docker-compose.yml" ( echo ERROR: docker\templates\docker-compose.yml not found & exit /b 1 )
 if not exist "config\config.jsonc"                 ( echo ERROR: config\config.jsonc not found                 & exit /b 1 )
 if not exist "config\%NODE_ENV_NAME%.config.jsonc" ( echo ERROR: config\%NODE_ENV_NAME%.config.jsonc not found & exit /b 1 )
@@ -249,7 +260,12 @@ if "%SKIP_BUILD%"=="1" (
 ) else (
     echo [2/5] Building Docker image %IMAGE_NAME%:latest...
     set "DOCKER_BUILDKIT=1"
-    docker build --build-arg "SERVICE_PORT=%PORT%" -t "%IMAGE_NAME%:latest" -f docker\Dockerfile --progress=plain .
+    rem The version names the image on the server and is what rollback.sh returns to.
+    rem Only the product's own tags count: the recorder has tags of its own.
+    set "APP_VERSION=unknown"
+    for /f "delims=" %%v in ('git describe --tags --always --dirty --match "v*"') do set "APP_VERSION=%%v"
+    echo       Version: !APP_VERSION!
+    docker build --label "org.opencontainers.image.version=!APP_VERSION!" --build-arg "SERVICE_PORT=%PORT%" -t "%IMAGE_NAME%:latest" -f docker\Dockerfile --progress=plain .
     if errorlevel 1 ( echo ERROR: docker build failed & goto :fail )
 
     echo       Saving image to %IMAGE_FILE%...
@@ -273,6 +289,7 @@ if errorlevel 1 ( echo ERROR: cannot create staging directory & exit /b 1 )
 copy /y "%IMAGE_FILE%"                        "%PACKAGE_STAGE%\%IMAGE_FILE%"       >nul
 copy /y "scripts\deploy\deploy.sh"            "%PACKAGE_STAGE%\deploy.sh"          >nul
 copy /y "scripts\deploy\run-deploy.sh"        "%PACKAGE_STAGE%\run-deploy.sh"      >nul
+copy /y "scripts\deploy\rollback.sh"          "%PACKAGE_STAGE%\rollback.sh"        >nul
 copy /y "docker\templates\docker-compose.yml" "%PACKAGE_STAGE%\docker-compose.yml" >nul
 copy /y "config\config.jsonc"                 "%PACKAGE_STAGE%\config\"            >nul
 copy /y "config\%NODE_ENV_NAME%.config.jsonc" "%PACKAGE_STAGE%\config\"            >nul
@@ -338,7 +355,7 @@ echo.
 :: Everything - unpack, deploy, cleanup - happens in this single connection.
 :: ---------------------------------------------------------------------------
 echo [5/5] Deploying on %DEPLOY_TARGET% ^(password prompt 2 of 2^)...
-ssh -tt "%DEPLOY_TARGET%" "rm -rf ~/%REMOTE_DIR% && mkdir -p ~/%REMOTE_DIR% && tar -xf ~/%REMOTE_PACKAGE% -C ~/%REMOTE_DIR% && bash ~/%REMOTE_DIR%/run-deploy.sh %PROJECT% %PORT% ~/%REMOTE_DIR%/%IMAGE_FILE% %NODE_ENV_NAME% %EXTRA_ARGS% %RESET_DB%; rc=$?; rm -rf ~/%REMOTE_DIR% ~/%REMOTE_PACKAGE%; exit $rc"
+ssh -tt "%DEPLOY_TARGET%" "rm -rf ~/%REMOTE_DIR% && mkdir -p ~/%REMOTE_DIR% && tar -xf ~/%REMOTE_PACKAGE% -C ~/%REMOTE_DIR% && bash ~/%REMOTE_DIR%/run-deploy.sh %PROJECT% %PORT% ~/%REMOTE_DIR%/%IMAGE_FILE% %NODE_ENV_NAME% %EXTRA_ARGS% %RESET_DB% %ANONYMIZE%; rc=$?; rm -rf ~/%REMOTE_DIR% ~/%REMOTE_PACKAGE%; exit $rc"
 if errorlevel 1 ( echo ERROR: remote deploy failed & exit /b 1 )
 
 echo.
@@ -363,12 +380,12 @@ exit /b 1
 
 :usage
 echo.
-echo Usage: deploy.bat ^<user@server^> ^<prod^|test^> [--reset-db] [--no-build]
+echo Usage: deploy.bat ^<user@server^> ^<prod^|test^> [--reset-db] [--anonymize] [--no-build]
 echo        deploy.bat ^<user@server^> mirror --name ^<label^> --port ^<port^> [options]
 echo.
 echo   Prefer the wrappers:
 echo     scripts\deploy\deploy-prod.bat   ^<user@server^> [--no-build]
-echo     scripts\deploy\deploy-test.bat   ^<user@server^> [--reset-db] [--no-build]
+echo     scripts\deploy\deploy-test.bat   ^<user@server^> [--reset-db] [--anonymize] [--no-build]
 echo     scripts\deploy\deploy-mirror.bat ^<user@server^> ^<label^> ^<port^> [--reset-db] [--no-build]
 echo.
 echo Example:

@@ -267,6 +267,43 @@ describe("<TestsListPage /> — mutation error branches", () => {
     expect(screen.queryByText(/Тест нельзя опубликовать/i)).toBeNull();
   });
 
+  it("a 422 with unfilled required fields names the pages and the fields, then leads to the structure", async () => {
+    installFetch({
+      tests: [buildApiTestRow()],
+      folders: [],
+      overrides: [
+        {
+          match: (u, m) => m === "PATCH" && u === "/api/tests/t-1/status",
+          res: okJson({
+            error: "required_fields_missing",
+            message: "Не заполнены обязательные поля страниц",
+            fields: [
+              { pageId: "p1", pageTitle: "Введение", templateKey: "intro.hero", fieldName: "title", fieldLabel: "Заголовок" },
+              { pageId: "p1", pageTitle: "Введение", templateKey: "intro.hero", fieldName: "note", fieldLabel: "Примечание" },
+              { pageId: "p2", pageTitle: "Итоги раздела", templateKey: "summary.text", fieldName: "result", fieldLabel: "Результат" },
+            ],
+          }, 422),
+        },
+      ],
+    });
+    renderPage();
+    await waitFor(() => screen.getByText("Основы информационной безопасности"));
+    fireEvent.click(screen.getByTestId("test-more-t-1"));
+    fireEvent.click(screen.getByTestId("menu-toggle-publish-t-1"));
+
+    await screen.findByText("Тест не опубликован");
+    const pages = screen.getByRole("list", { name: "Страницы с незаполненными полями" });
+    expect(pages).toHaveTextContent("Страница «Введение»");
+    expect(pages).toHaveTextContent("Заголовок");
+    expect(pages).toHaveTextContent("Примечание");
+    expect(pages).toHaveTextContent("Страница «Итоги раздела»");
+    expect(pages).toHaveTextContent("Результат");
+    // The tab is called as the editor calls it, or the author would look for one that is not there.
+    expect(screen.getByText(/на вкладке «Состав и сценарий»/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Открыть структуру теста" }));
+    await waitFor(() => expect(screen.getByTestId("test-editor-root")).toBeInTheDocument());
+  });
+
   it("a 409 with a non-JSON body hits the parse catch and toasts", async () => {
     installFetch({
       tests: [buildApiTestRow()],

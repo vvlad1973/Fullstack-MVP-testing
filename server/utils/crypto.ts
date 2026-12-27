@@ -40,22 +40,41 @@ async function getCryptoInstance() {
     );
   }
 
+  cryptoInstance = await createEmailCipher(config.encryption);
+  return cryptoInstance;
+}
+
+/** The pair of secrets the email column is encrypted with. */
+export interface EmailKeys {
+  password: string;
+  salt: string;
+}
+
+/**
+ * The cipher of the email column under given keys. The application itself always works with the
+ * keys of its config; other keys are needed where data moves from one instance's keys to another's.
+ *
+ * @param keys Password and salt.
+ * @returns The cipher; `decrypt` of a value encrypted under other keys throws or returns garbage.
+ */
+export async function createEmailCipher(
+  keys: EmailKeys,
+): Promise<{ encrypt(text: string): string; decrypt(text: string): string }> {
   // dev fallbacks (`||`: an unset reference resolves to "").
-  const password = encPassword || "dev-default-key";
-  const salt = encSalt || "dev-default-salt";
+  const password = keys.password || "dev-default-key";
+  const salt = keys.salt || "dev-default-salt";
   // Fixed IV derived from password+salt for reproducibility (16 bytes for AES).
   const ivSeed = createHash("sha256").update(password + salt).digest().slice(0, 16);
 
   const { default: Crypto } = await loadCryptoModule();
-  cryptoInstance = new Crypto({
+  return new Crypto({
     password,
     salt,
     algorithm: "SHA512",
     iterations: 10000,
     keyLength: 32,
     iv: ivSeed,
-  });
-  return cryptoInstance;
+  }) as never;
 }
 
 /**

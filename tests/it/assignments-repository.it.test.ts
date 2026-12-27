@@ -1,7 +1,8 @@
 /**
  * @module tests/it/assignments-repository.it.test
- * @description `countAssignmentsByTests` on a real database: the «Назначений» column of the test list
- * must show the same number as «Назначено (N)» of the assignment window.
+ * @description The assignments on a real database. `countAssignmentsByTests`: the «Назначений» column
+ * of the test list must show the same number as «Назначено (N)» of the assignment window. The term of
+ * the link: what the author picked is stored with the assignment, a resend reads it back.
  */
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -53,5 +54,33 @@ describe("countAssignmentsByTests", () => {
     expect(await repo.countAssignmentsByTests([])).toEqual({});
     expect(select).not.toHaveBeenCalled();
     select.mockRestore();
+  });
+});
+
+describe("срок ссылки назначения", () => {
+  const day = (value: string) => new Date(`${value}T00:00:00.000Z`);
+
+  it("записывается вместе с назначением и виден в списке", async () => {
+    const created = await repo.createTestAssignment({
+      testId: "t1", userId: "anna", groupId: null, dueDate: day("2027-03-01"), linkExpiresAt: day("2026-12-31"), assignedBy: "boris",
+    });
+    expect(created.linkExpiresAt).toEqual(day("2026-12-31"));
+    const [listed] = await repo.getTestAssignments("t1");
+    expect(listed).toMatchObject({ dueDate: day("2027-03-01"), linkExpiresAt: day("2026-12-31") });
+  });
+
+  it("без срока остаётся пустым", async () => {
+    const created = await repo.createTestAssignment({ testId: "t1", userId: "anna", groupId: null, assignedBy: "boris" });
+    expect(created.linkExpiresAt).toBeNull();
+  });
+
+  it("заменяется у одного назначения и не трогает срок сдачи", async () => {
+    const make = (userId: string) => repo.createTestAssignment({
+      testId: "t1", userId, groupId: null, dueDate: day("2026-12-01"), linkExpiresAt: null, assignedBy: "boris",
+    });
+    const [mine, other] = [await make("anna"), await make("boris")];
+    await repo.setAssignmentLinkExpiry(mine.id, day("2027-01-26"));
+    expect(await repo.getAssignment(mine.id)).toMatchObject({ dueDate: day("2026-12-01"), linkExpiresAt: day("2027-01-26") });
+    expect((await repo.getAssignment(other.id))?.linkExpiresAt).toBeNull();
   });
 });

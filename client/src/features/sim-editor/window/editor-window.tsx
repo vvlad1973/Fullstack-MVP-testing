@@ -25,6 +25,7 @@ import { ScenarioReadError, asScenario } from "@shared/sim/upgrade";
 import { scenarioHasGoal } from "@shared/sim/goal";
 import "@/styles/tb-sim-editor.css";
 import { useTheme } from "@/components/theme-provider";
+import { useAuth } from "@/lib/auth";
 import {
   addScene,
   deleteScene,
@@ -529,6 +530,8 @@ async function imageSize(file: File): Promise<{ w: number; h: number } | null> {
 
 /** Props of {@link EditorWindow}. */
 export interface EditorWindowProps {
+  /** The author at the window; the autosave kept in this browser is theirs alone. */
+  userId: string;
   questionId: string;
   view: DraftView;
 }
@@ -536,10 +539,10 @@ export interface EditorWindowProps {
 /**
  * The editor window over a read draft.
  *
- * @param p - The question and what was read.
+ * @param p - The author, the question and what was read.
  * @returns The window.
  */
-export function EditorWindow({ questionId, view: draft }: EditorWindowProps) {
+export function EditorWindow({ userId, questionId, view: draft }: EditorWindowProps) {
   const opened = useMemo(() => openDocument(draft), [draft]);
   const [st, dispatch] = useReducer(editorReducer, opened, (o): EditorState => ({
     ...initEditorState(o.scenario, { saved: !o.fresh && !o.staged, marks: readMarks(draft.importMarks) }),
@@ -554,6 +557,7 @@ export function EditorWindow({ questionId, view: draft }: EditorWindowProps) {
   const { theme, toggleTheme, setTheme } = useTheme();
 
   const save = useSave({
+    userId,
     questionId,
     view: draft,
     present,
@@ -4519,6 +4523,7 @@ function Icon16({ name, size = 16 }: { name: string; size?: number }) {
 export default function SimEditorPage() {
   const params = useParams<{ id: string }>();
   const id = params.id ?? "";
+  const { user } = useAuth();
   const [state, setState] = useState<{ view: DraftView } | { error: string } | null>(null);
   useEffect(() => {
     let live = true;
@@ -4536,7 +4541,8 @@ export default function SimEditorPage() {
     );
     return () => { live = false; };
   }, [id]);
-  if (!state) {
+  // The route is protected, so the user is absent only while the sign-out is on its way.
+  if (!state || !user) {
     return <div className="tb-simed-window tb-simed-window--center"><Spinner ariaLabel="Загрузка сценария" /></div>;
   }
   if ("error" in state) {
@@ -4546,5 +4552,5 @@ export default function SimEditorPage() {
       </div>
     );
   }
-  return <EditorWindow questionId={id} view={state.view} />;
+  return <EditorWindow userId={user.id} questionId={id} view={state.view} />;
 }

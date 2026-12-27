@@ -1,9 +1,18 @@
+/**
+ * @module server/middleware/auth
+ *
+ * The guards of the routes: a session, a user context, a capability.
+ *
+ * All of them go through one door, {@link loadOpenAccount}: the account is read once per request
+ * and refused when it is blocked or past its term. A guard that only looked at the session let a
+ * blocked person keep reading files and saving data until the session ran out.
+ */
 import { Request, Response, NextFunction } from "express";
 import { storage } from "../storage";
 import { getEffectiveRoles } from "../services/access";
 import { hasPermission, type Capability, type Role } from "@shared/access";
 import type { User } from "@shared/schema";
-import { isBlockedStatus } from "@shared/users/deleted-user";
+import { ACCOUNT_REFUSED, OPEN_SESSION_GRACE_MS, accountRefusal } from "../services/account-access";
 
 declare module "express-session" {
   interface SessionData {
@@ -14,7 +23,7 @@ declare module "express-session" {
 declare global {
   namespace Express {
     interface Request {
-      /** Resolved current user, attached by {@link requirePermission}. */
+      /** The account of the session, attached by the first guard of the route. */
       currentUser?: User;
       /** Effective roles (stored + configuration superadmin), attached by {@link requirePermission}. */
       effectiveRoles?: Role[];
@@ -23,11 +32,40 @@ declare global {
 }
 
 /**
- * Middleware: требует авторизации (любой пользователь)
+ * The account of the session, read at most once per request and checked to be open.
+ *
+ * @param req Request with a session; the account is remembered in `req.currentUser`.
+ * @param res Answered here when the account may not be used.
+ * @param missing Status for a session whose user no longer exists.
+ * @returns The account, or `null` when the answer has been sent.
  */
-export function requireAuth(req: Request, res: Response, next: NextFunction) {
+async function loadOpenAccount(req: Request, res: Response, missing: 401 | 403): Promise<User | null> {
+  const user = req.currentUser ?? (await storage.getUser(req.session.userId as string));
+  if (!user) {
+    res.status(missing).json({ error: missing === 401 ? "Unauthorized" : "Forbidden" });
+    return null;
+  }
+  const refusal = accountRefusal(user, new Date(), OPEN_SESSION_GRACE_MS);
+  if (refusal) {
+    res.status(403).json(ACCOUNT_REFUSED[refusal]);
+    return null;
+  }
+  req.currentUser = user;
+  return user;
+}
+
+/**
+ * Middleware: any signed-in user whose account is open. The account is left in
+ * `req.currentUser`, so a handler behind this guard does not read it again.
+ */
+export async function requireAuth(req: Request, res: Response, next: NextFunction) {
   if (!req.session.userId) {
     return res.status(401).json({ error: "Unauthorized" });
+  }
+  try {
+    if (!(await loadOpenAccount(req, res, 401))) return;
+  } catch {
+    return res.status(500).json({ error: "Authorization error" });
   }
   next();
 }
@@ -44,16 +82,13 @@ export async function requireUserContext(req: Request, res: Response, next: Next
     return res.status(401).json({ error: "Unauthorized" });
   }
   try {
-    const user = await storage.getUser(req.session.userId);
-    if (!user || isBlockedStatus(user.status)) {
-      return res.status(403).json({ error: "Forbidden" });
-    }
-    req.currentUser = user;
+    const user = await loadOpenAccount(req, res, 403);
+    if (!user) return;
     req.effectiveRoles = await getEffectiveRoles(user);
-    next();
-  } catch (error) {
+  } catch {
     return res.status(500).json({ error: "Authorization error" });
   }
+  next();
 }
 
 /**
@@ -85,19 +120,16 @@ export function requireAnyPermission(capabilities: readonly Capability[]) {
       return res.status(401).json({ error: "Unauthorized" });
     }
     try {
-      const user = await storage.getUser(req.session.userId);
-      if (!user || isBlockedStatus(user.status)) {
-        return res.status(403).json({ error: "Forbidden" });
-      }
+      const user = await loadOpenAccount(req, res, 403);
+      if (!user) return;
       const roles = await getEffectiveRoles(user);
       if (!capabilities.some(capability => hasPermission(roles, capability))) {
         return res.status(403).json({ error: "Forbidden" });
       }
-      req.currentUser = user;
       req.effectiveRoles = roles;
-      next();
-    } catch (error) {
+    } catch {
       return res.status(500).json({ error: "Authorization error" });
     }
+    next();
   };
 }

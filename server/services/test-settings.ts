@@ -3,7 +3,13 @@
  * @description Transactional service for creating and updating test settings
  * including sections and adaptive data in a single atomic operation.
  *
- * Implements version-conflict detection per PRD-7 §5.3 and §9.
+ * Implements version-conflict detection per PRD-7 §5.3 and §9: the version is compared by the
+ * UPDATE itself, the first write of the transaction, so of two saves made from the same state
+ * the second is refused and leaves nothing behind.
+ *
+ * The status is NOT a setting: a new test is a draft, and only `PATCH /api/tests/:id/status`
+ * (with its publication checks and snapshot) changes it. A save made from a tab opened before the
+ * test was published must not take it off.
  */
 import { sanitizeAllStringValues } from "./content-page-fields";
 import {
@@ -44,11 +50,6 @@ import {
   type SystemKind,
   type ExistingSystemPage,
 } from "@shared/content-pages/lifecycle";
-import {
-  findMissingRequiredFields,
-  RequiredFieldsMissingError,
-  type RequiredFieldsViolation,
-} from "./required-fields-validator";
 import {
   validateFlowPolicy,
   FlowPolicyValidationError,
@@ -181,10 +182,6 @@ export interface TestPayload {
    */
   breakdownGateEnabled?: boolean;
   webhookUrl?: string | null;
-  /** PRD-7 §4.1: primary status field. */
-  status?: "draft" | "published" | "archived";
-  /** @deprecated Use `status` instead. Accepted for backward compat; synced from status on write. */
-  published?: boolean;
   feedback?: string | null;
   feedbackJson?: unknown;
   flowPolicyJson?: unknown;
@@ -361,16 +358,25 @@ function sanitizeReportBlockOutcome(raw: unknown): ReportBlockOutcome {
 
 // ─── Service ─────────────────────────────────────────────────────────────────
 
-/** Resolves effective status from payload, syncing the legacy `published` flag. */
-function resolveStatus(test: TestPayload): { status: "draft" | "published" | "archived"; published: boolean } {
-  const status = test.status ?? (test.published ? "published" : "draft");
-  return { status, published: status === "published" };
+/**
+ * The columns a save writes: the payload without the status. The type already has no such fields,
+ * but the patch is a spread, and a caller that smuggles one in would publish a test past every
+ * publication check.
+ *
+ * @param test The test part of the payload.
+ * @returns The patch for `tests`.
+ */
+function settingsPatch(test: TestPayload): Record<string, unknown> {
+  const patch: Record<string, unknown> = { ...test };
+  delete patch.status;
+  delete patch.published;
+  return patch;
 }
 
 export class TestSettingsService {
   /**
    * Creates a test with its sections (and optionally adaptive settings) in one
-   * atomic transaction.
+   * atomic transaction. The new test is always a draft.
    */
   async create(payload: CreatePayload): Promise<Test> {
     // PRD-4 v1.1 L3 server-side guard: reject invalid (mode × flowMode)
@@ -386,7 +392,6 @@ export class TestSettingsService {
     let pageSync: PageReconcileResult = { created: [], deletedIds: [] };
     const newTest = await db.transaction(async (tx) => {
       const id = randomUUID();
-      const { status, published } = resolveStatus(payload.test);
 
       const [newTest] = await tx.insert(tests).values({
         id,
@@ -405,8 +410,8 @@ export class TestSettingsService {
         // PRD-50 FR-53: новый тест не судит темы подтемами, пока автор не включит.
         breakdownGateEnabled: payload.test.breakdownGateEnabled ?? false,
         webhookUrl: payload.test.webhookUrl ?? null,
-        status,
-        published,
+        status: "draft",
+        published: false,
         telemetryEnabled: payload.test.telemetryEnabled ?? false,
         simTraceRetentionDays: payload.test.simTraceRetentionDays ?? SIM_TRACE_RETENTION_DEFAULT_DAYS,
         feedbackJson: payload.test.feedbackJson ?? null,
@@ -488,8 +493,13 @@ export class TestSettingsService {
   }
 
   /**
-   * Updates a test atomically. Performs an optimistic version check when
-   * `payload.expectedVersion` is provided.
+   * Updates a test atomically, without touching its status. When `payload.expectedVersion` is
+   * provided, the write itself requires it.
+   *
+   * @param testId The test.
+   * @param payload The settings and the collections to replace.
+   * @returns The stored row.
+   * @throws {VersionConflictError} The test was changed since `expectedVersion` was read.
    */
   async save(testId: string, payload: SavePayload): Promise<Test> {
     // PRD-4 v1.1 L3 server-side guard: reject invalid (mode × flowMode)
@@ -509,35 +519,7 @@ export class TestSettingsService {
     }
     let pageSync: PageReconcileResult = { created: [], deletedIds: [] };
     const updatedTest = await db.transaction(async (tx) => {
-      const { status, published } = resolveStatus(payload.test);
-
-      // Read the pre-update row when needed: the optimistic-concurrency check
-      // (expectedVersion) and the publish-transition gate below both depend on
-      // state captured before the row is mutated.
-      let current:
-        | { version: number; status: string | null; published: boolean | null }
-        | undefined;
-      if (payload.expectedVersion !== undefined || status === "published") {
-        [current] = await tx
-          .select({
-            version: tests.version,
-            status: tests.status,
-            published: tests.published,
-          })
-          .from(tests)
-          .where(eq(tests.id, testId));
-      }
-
-      if (payload.expectedVersion !== undefined) {
-        if (!current) {
-          throw Object.assign(new Error("Test not found"), { status: 404 });
-        }
-        if (current.version !== payload.expectedVersion) {
-          throw new VersionConflictError(current.version, payload.expectedVersion);
-        }
-      }
-
-      const patch: Record<string, unknown> = { ...payload.test, status, published };
+      const patch = settingsPatch(payload.test);
 
       // PRD-59 FR-24: очистка разметки на СЕРВЕРЕ — ящик не единственный писатель
       // описания (книга Excel, перенос теста). Формат берётся из запроса, а когда его
@@ -555,13 +537,27 @@ export class TestSettingsService {
         patch.description = sanitizeDescription(payload.test.description, format) || null;
       }
 
+      // The FIRST write of the transaction, and the version is a condition of it: a concurrent
+      // save holds the row until it commits, and this statement then sees its version. A check
+      // made by a read before the write let both through.
+      const { expectedVersion } = payload;
       const [updated] = await tx
         .update(tests)
         .set({ ...(patch as object), version: sql`${tests.version} + 1`, updatedAt: new Date() })
-        .where(eq(tests.id, testId))
+        .where(
+          expectedVersion === undefined
+            ? eq(tests.id, testId)
+            : and(eq(tests.id, testId), eq(tests.version, expectedVersion)),
+        )
         .returning();
 
       if (!updated) {
+        const [current] = expectedVersion === undefined
+          ? []
+          : await tx.select({ version: tests.version }).from(tests).where(eq(tests.id, testId));
+        if (current && expectedVersion !== undefined) {
+          throw new VersionConflictError(current.version, expectedVersion);
+        }
         throw Object.assign(new Error("Test not found"), { status: 404 });
       }
 
@@ -640,23 +636,6 @@ export class TestSettingsService {
       if (payload.sections !== undefined || payload.scenarios !== undefined) {
         const rewritten = await this._pruneRouterCardImages(tx, testId);
         if (rewritten.length > 0) pageSync = { ...pageSync, updated: [...(pageSync.updated ?? []), ...rewritten] };
-      }
-
-      // Required-fields validation runs ONLY on an actual transition into
-      // `published` (draft/archived -> published). Re-saving an already
-      // published test must stay possible: otherwise a test left published in
-      // an incomplete state (e.g. without a template) could never be edited or
-      // fixed, because every save would re-trip the gate and roll back. Draft
-      // saves likewise allow incomplete state mid-edit. The hard rule
-      // (PRD-1 §4.3.6) applies at the publish boundary; the in-editor save
-      // button is gated by frontend indicators.
-      const prevStatus = current?.status ?? (current?.published ? "published" : "draft");
-      if (prevStatus !== "published" && status === "published") {
-        await this._validateAllRequiredFields(
-          tx,
-          testId,
-          extractTemplateId(payload.test.designSettingsJson ?? updated.designSettingsJson),
-        );
       }
 
       return updated;
@@ -901,70 +880,6 @@ export class TestSettingsService {
       } catch (error) {
         logger.error(`Media usage sync failed for content page ${id}: ${(error as Error).message}`);
       }
-    }
-  }
-
-  /**
-   * Loads every content_pages row of the test plus the active template's
-   * manifest, then checks each row against its variant's `required: true`
-   * placeholders. Throws {@link RequiredFieldsMissingError} on violations
-   * so the transaction rolls back and the route layer can surface a 422.
-   *
-   * Silently no-ops when the template manifest cannot be loaded — same
-   * fail-soft behaviour as {@link _reconcileSystemPages}.
-   */
-  private async _validateAllRequiredFields(
-    tx: Parameters<Parameters<typeof db.transaction>[0]>[0],
-    testId: string,
-    templateId: string,
-  ): Promise<void> {
-    const wantedIds = templateId === DEFAULT_TEMPLATE_ID
-      ? [DEFAULT_TEMPLATE_ID]
-      : [templateId, DEFAULT_TEMPLATE_ID];
-
-    const manifestRows = await tx
-      .select({ id: templates.id, manifest: templates.manifest })
-      .from(templates)
-      .where(inArray(templates.id, wantedIds));
-
-    const byId = new Map(manifestRows.map((r) => [r.id, r.manifest as TemplateManifest]));
-    const template = byId.get(templateId) ?? byId.get(DEFAULT_TEMPLATE_ID);
-    if (!template) return;
-
-    const variants = (template.contentTemplates ?? []) as Array<{
-      key: string;
-      placeholders?: Array<{ key: string; required?: boolean }>;
-    }>;
-    const variantByKey = new Map(variants.map((v) => [v.key, v]));
-
-    const rows = await tx
-      .select({
-        id: contentPages.id,
-        templateKey: contentPages.templateKey,
-        valuesJson: contentPages.valuesJson,
-      })
-      .from(contentPages)
-      .where(eq(contentPages.testId, testId));
-
-    const violations: RequiredFieldsViolation[] = [];
-    for (const row of rows) {
-      if (!row.templateKey) continue;
-      const variant = variantByKey.get(row.templateKey);
-      if (!variant?.placeholders?.length) continue;
-
-      const values = ((row.valuesJson ?? {}) as { values?: Record<string, unknown> }).values;
-      const missing = findMissingRequiredFields(variant.placeholders, values);
-      if (missing.length > 0) {
-        violations.push({
-          pageId: row.id,
-          templateKey: row.templateKey,
-          missingFields: missing,
-        });
-      }
-    }
-
-    if (violations.length > 0) {
-      throw new RequiredFieldsMissingError(violations);
     }
   }
 

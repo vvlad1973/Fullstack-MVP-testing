@@ -174,6 +174,71 @@ describe("<AssignTestDialog /> — current assignments tab", () => {
     );
   });
 
+  describe("что сказано после повторной отправки", () => {
+    /** Answer of the three resend endpoints. */
+    const answers = (body: Record<string, unknown>) => {
+      const rest = fetchMock.getMockImplementation() as typeof fetch;
+      fetchMock.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) =>
+        String(input).includes("/resend") ? jsonRes({ success: true, ...body }) : rest(input, init));
+    };
+    const one = { issued: true, delivered: true, expiresOn: "2027-01-26", renewed: false };
+
+    const resendOne = async () => {
+      assignmentsData = [userAssignment];
+      renderDialog();
+      await screen.findByText("assigned@example.com");
+      fireEvent.click(screen.getByRole("button", { name: "Отправить письмо повторно" }));
+    };
+
+    it.each([
+      ["срок назван", one, "Письмо отправлено", "Ссылка действует до 26.01.2027."],
+      ["срок истёк", { ...one, renewed: true }, "Письмо отправлено", "Прежний срок истёк, новая ссылка действует до 26.01.2027."],
+      ["письмо не ушло", { ...one, delivered: false }, "Письмо не отправлено",
+        "Участник не получил ссылку. Повторите отправку позже."],
+      ["учётка с правами", { issued: false, delivered: true, expiresOn: null, renewed: false }, "Письмо отправлено",
+        "Это аккаунт с правами: в письме обычная ссылка, вход по паролю."],
+    ])("одному: %s", async (_case, body, title, description) => {
+      answers(body);
+      await resendOne();
+      expect(await screen.findByText(title)).toBeInTheDocument();
+      expect(screen.getByText(description)).toBeInTheDocument();
+    });
+
+    it.each([
+      [{ sent: 1, notSent: 0, expiresOn: "2027-01-26", renewed: false }, "Отправлено 1 письмо. Ссылки действуют до 26.01.2027."],
+      [{ sent: 3, notSent: 0, expiresOn: "2027-01-26", renewed: true },
+        "Отправлено 3 письма. Прежний срок истёк, новые ссылки действуют до 26.01.2027."],
+      [{ sent: 5, notSent: 2, expiresOn: "2027-01-26", renewed: false },
+        "Отправлено 5 писем, не отправлено 2. Ссылки действуют до 26.01.2027."],
+      [{ sent: 2, notSent: 0, expiresOn: null, renewed: false }, "Отправлено 2 письма."],
+    ])("группе: %o", async (body, description) => {
+      answers(body);
+      assignmentsData = [groupAssignment];
+      renderDialog();
+      await screen.findByText("Группа Б");
+      fireEvent.click(screen.getByRole("button", { name: "Обновить ссылки для всей группы" }));
+      expect(await screen.findByText(description)).toBeInTheDocument();
+    });
+
+    it("одному из группы: назван срок и кому ушло письмо", async () => {
+      answers(one);
+      assignmentsData = [groupAssignment];
+      groupUsersData = [{ id: "m1", email: "member@example.com", name: "Член", status: "active", tokenStatus: "none" }];
+      renderDialog();
+      fireEvent.click(await screen.findByText("Группа Б"));
+      await screen.findByText("member@example.com");
+      fireEvent.click(screen.getByRole("button", { name: "Обновить ссылку" }));
+      expect(await screen.findByText("Письмо отправлено member@example.com. Ссылка действует до 26.01.2027.")).toBeInTheDocument();
+    });
+  });
+
+  it("«Ссылка до» и срок сдачи печатаются тем днём, что записан", async () => {
+    assignmentsData = [{ ...userAssignment, dueDate: "2027-03-01T00:00:00.000Z", linkExpiresAt: "2026-12-31T00:00:00.000Z" }];
+    renderDialog();
+    expect(await screen.findByText("31.12.2026")).toBeInTheDocument();
+    expect(screen.getByText("01.03.2027")).toBeInTheDocument();
+  });
+
   it("expands a group row and loads its members panel", async () => {
     assignmentsData = [groupAssignment];
     groupUsersData = [{ id: "m1", email: "member@example.com", name: "Член", status: "active", tokenStatus: "active" }];

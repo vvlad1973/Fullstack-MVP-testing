@@ -137,6 +137,29 @@ describe("SaveAsDialog", () => {
     expect(onClose).not.toHaveBeenCalled();
   });
 
+  it("незаполненные обязательные поля: баннер называет страницы и поля; окно не закрывается", async () => {
+    const onClose = vi.fn();
+    renderDialog(DRAFT_ONLY, { onClose });
+    fetchMock.mockImplementation(async (url: string) => (String(url).endsWith("/export/options")
+      ? new Response(JSON.stringify(DRAFT_ONLY), { status: 200, headers: { "Content-Type": "application/json" } })
+      : new Response(JSON.stringify({
+        error: "required_fields_missing",
+        message: "Не заполнены обязательные поля страниц",
+        fields: [
+          { pageId: "p1", pageTitle: "Введение", templateKey: "intro.hero", fieldName: "title", fieldLabel: "Заголовок" },
+          { pageId: "p1", pageTitle: "Введение", templateKey: "intro.hero", fieldName: "note", fieldLabel: "Примечание" },
+          { pageId: "p2", pageTitle: "Итоги раздела", templateKey: "summary.text", fieldName: "result", fieldLabel: "Результат" },
+        ],
+      }), { status: 422 })));
+    fireEvent.click(screen.getByRole("radio", { name: /SCORM/ }));
+    await screen.findByText("будет опубликована версия 1");
+    fireEvent.click(screen.getByRole("button", { name: "Сохранить" }));
+    expect(await screen.findByText(
+      "Тест не опубликован: не заполнены обязательные поля. Страница «Введение»: Заголовок, Примечание. Страница «Итоги раздела»: Результат.",
+    )).toBeInTheDocument();
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
   it("книга: версия — черновик, «Не переносит» и предупреждение", async () => {
     renderDialog(PUBLISHED);
     fireEvent.click(screen.getByRole("radio", { name: /Книга для правки/ }));

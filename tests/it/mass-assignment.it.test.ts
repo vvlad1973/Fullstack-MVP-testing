@@ -64,6 +64,23 @@ describe("update* — whitelist blocks mass-assignment", () => {
     expect(after.emailHash).toBe(before.emailHash); // not clobbered by a forbidden value
   });
 
+  it("the term of an account is stored, kept, moved and removed", async () => {
+    const day = new Date("2026-12-31T00:00:00.000Z");
+    const user = await storage.createUser({ email: "t@b.com", passwordHash: "pw", expiresAt: day } as never);
+    const stored = async () => (await storage.getUser(user.id))!.expiresAt;
+    expect(await stored()).toEqual(day);
+
+    await storage.updateUser(user.id, { name: "Renamed", expiresAt: undefined });
+    expect(await stored()).toEqual(day);
+
+    const later = new Date("2027-01-31T00:00:00.000Z");
+    await storage.updateUser(user.id, { expiresAt: later });
+    expect(await stored()).toEqual(later);
+
+    await storage.updateUser(user.id, { expiresAt: null });
+    expect(await stored()).toBeNull();
+  });
+
   it("updateGroup applies name, ignores createdBy/id", async () => {
     const g = await storage.createGroup({ name: "G", description: "d", createdBy: "orig" } as never);
 
@@ -75,12 +92,12 @@ describe("update* — whitelist blocks mass-assignment", () => {
     expect(after.id).toBe(g.id);
   });
 
-  it("updateAttempt applies finishedAt, ignores userId/testId", async () => {
+  it("updateOpenAttempt applies finishedAt, ignores userId/testId", async () => {
     const a = await storage.createAttempt({
       userId: "u1", testId: "t1", variantJson: {}, startedAt: new Date("2024-01-01"),
     } as never);
 
-    await storage.updateAttempt(a.id, {
+    await storage.updateOpenAttempt(a.id, {
       finishedAt: new Date("2024-06-01"), userId: "EVIL", testId: "EVIL",
     } as never);
 

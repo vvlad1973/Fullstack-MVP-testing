@@ -322,7 +322,7 @@ router.post(
       // guarantees it is non-null here.
       const importerId = req.currentUser?.id ?? req.session.userId ?? null;
       const test = await testSettingsService.create({
-        test: { title, mode: "standard", status: "draft", ownerId: importerId },
+        test: { title, mode: "standard", ownerId: importerId },
         sections: [],
       });
       // Redundant safety net — the INSERT above already owns the row; kept idempotent.

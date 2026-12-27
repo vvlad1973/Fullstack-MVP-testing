@@ -78,13 +78,13 @@ describe("startAttemptTimer", () => {
   it("a progress write of the whole variant does not drop the stamp", async () => {
     const id = await newAttempt();
     const stamp = await storage.startAttemptTimer(id);
-    await storage.updateAttempt(id, { variantJson: { sections: [], currentIndex: 1 } });
+    await storage.updateOpenAttempt(id, { variantJson: { sections: [], currentIndex: 1 } });
     expect((await storage.getAttempt(id))?.timerStartedAt?.getTime()).toBe(stamp!.getTime());
   });
 
   it("a progress write cannot set or move the stamp", async () => {
     const id = await newAttempt();
-    await storage.updateAttempt(id, { timerStartedAt: new Date(0) } as never);
+    await storage.updateOpenAttempt(id, { timerStartedAt: new Date(0) } as never);
     expect((await storage.getAttempt(id))?.timerStartedAt).toBeNull();
   });
 

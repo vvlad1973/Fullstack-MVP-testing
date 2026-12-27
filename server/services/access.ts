@@ -46,10 +46,10 @@ export function isReservedEmail(email: string): boolean {
   return isSuperadminEmailHash(hashEmail(email));
 }
 
-/** Answer body of a refused change of a protected account's password, address or status. */
+/** Answer body of a refused change of a protected account's password, address, term or status. */
 export const CREDENTIALS_PROTECTED = {
   code: "credentials_protected",
-  error: "Пароль, адрес и блокировку администратора меняет только суперадминистратор",
+  error: "Пароль, адрес, срок действия и блокировку администратора меняет только суперадминистратор",
 } as const;
 
 /** Answer body of a refused attempt to give an account a configured superadmin address. */

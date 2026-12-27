@@ -33,7 +33,11 @@ import {
   useToast,
 } from "@skillum/ui-kit";
 import { pluralize, t } from "@/lib/i18n";
+import { formatCalendarDay } from "@/lib/calendar-day";
 import { BulkInviteTab } from "@/features/tests/assign/bulk-invite-tab";
+import {
+  groupResendNotice, resendNotice, type GroupResendOutcome, type ResendOutcome,
+} from "@/features/tests/assign/resend-notice";
 
 interface User {
   id: string;
@@ -115,9 +119,9 @@ function GroupUserRow({ user, assignmentId, testId }: { user: GroupUser; assignm
       if (!res.ok) throw new Error("Failed");
       return res.json();
     },
-    onSuccess: () => {
+    onSuccess: (outcome: ResendOutcome) => {
       reloadLinks();
-      toast({ tone: "success", title: "Ссылка обновлена", description: `Письмо отправлено ${user.email}` });
+      toast(resendNotice(outcome, user.email));
     },
     onError: () => toast({ tone: "error", title: "Ошибка", description: "Не удалось обновить ссылку" }),
   });
@@ -404,11 +408,11 @@ export function AssignTestDialog({
       if (!res.ok) throw new Error("Failed to resend group");
       return res.json();
     },
-    onSuccess: (data, assignmentId) => {
+    onSuccess: (outcome: GroupResendOutcome, assignmentId) => {
       queryClient.invalidateQueries({ queryKey: [`/api/tests/${testId}/assignments`] });
       // The open members panel shows the same links one by one.
       queryClient.invalidateQueries({ queryKey: [`/api/assignments/${assignmentId}/group-users`] });
-      toast({ tone: "success", title: "Ссылки обновлены", description: `Отправлено ${data.sent} писем.` });
+      toast(groupResendNotice(outcome));
     },
     onError: () => {
       toast({ tone: "error", title: t.common.error, description: "Не удалось обновить ссылки." });
@@ -425,9 +429,9 @@ export function AssignTestDialog({
       if (!res.ok) throw new Error("Failed to resend");
       return res.json();
     },
-    onSuccess: () => {
+    onSuccess: (outcome: ResendOutcome) => {
       queryClient.invalidateQueries({ queryKey: [`/api/tests/${testId}/assignments`] });
-      toast({ tone: "success", title: "Письмо отправлено", description: "Новая ссылка отправлена пользователю." });
+      toast(resendNotice(outcome));
     },
     onError: () => {
       toast({ tone: "error", title: t.common.error, description: "Не удалось отправить письмо." });
@@ -469,15 +473,6 @@ export function AssignTestDialog({
   const availableGroups = allGroups.filter(
     (g) => !assignedGroupIds.includes(g.id)
   );
-
-  const formatDate = (date: string | null) => {
-    if (!date) return "—";
-    return new Date(date).toLocaleDateString("ru-RU", {
-      day: "2-digit",
-      month: "2-digit",
-      year: "numeric",
-    });
-  };
 
   const toggleExpand = (id: string) =>
     setExpandedGroupIds((prev) => {
@@ -559,7 +554,7 @@ export function AssignTestDialog({
       header: t.assignments.dueDate,
       render: (a) =>
         a.dueDate ? (
-          <Cluster as="span" gap={1} wrap={false}><Calendar size={12} />{formatDate(a.dueDate)}</Cluster>
+          <Cluster as="span" gap={1} wrap={false}><Calendar size={12} />{formatCalendarDay(a.dueDate)}</Cluster>
         ) : (
           <Text tone="muted">{t.assignments.noDueDate}</Text>
         ),
@@ -569,7 +564,7 @@ export function AssignTestDialog({
       header: "Ссылка до",
       render: (a) =>
         a.linkExpiresAt ? (
-          <Cluster as="span" gap={1} wrap={false}><Link size={12} />{formatDate(a.linkExpiresAt)}</Cluster>
+          <Cluster as="span" gap={1} wrap={false}><Link size={12} />{formatCalendarDay(a.linkExpiresAt)}</Cluster>
         ) : (
           <Text tone="muted">—</Text>
         ),

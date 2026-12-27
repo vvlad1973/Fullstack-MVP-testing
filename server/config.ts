@@ -49,6 +49,12 @@ export interface AppConfig {
     secure: boolean;
     from: string;
     auth: { user: string; pass: string };
+    /**
+     * Whom this instance may write to: addresses and whole domains (`@example.com`), lower case.
+     * `null` — everybody; an empty list — nobody. A stand and a development machine work on copies
+     * of real accounts, and a letter from them must not reach the people behind those accounts.
+     */
+    allowedRecipients: readonly string[] | null;
   };
   database: { url: string };
   session: { secret: string };
@@ -133,6 +139,16 @@ export interface AppConfig {
     participantsImportMaxRows: number;
     /** Password-setup letters per person per hour, shared by recovery and invitation. */
     passwordEmailsPerHour: number;
+    /**
+     * Failed sign-ins of ONE account from one address per fifteen minutes. Guards a password
+     * against guessing; correct sign-ins are not counted.
+     */
+    loginFailuresPerAccount: number;
+    /**
+     * Failed sign-ins of ALL accounts from one address per fifteen minutes. Much higher than the
+     * previous one on purpose: a class or an office sits behind a single address.
+     */
+    loginFailuresPerAddress: number;
     /**
      * PRD-57 FR-28v: how many characters a short answer holds.
      *
@@ -278,6 +294,8 @@ export function shape(raw: Record<string, unknown>): AppConfig {
       secure: asBool(email.secure, false),
       from: asString(email.from, ""),
       auth: { user: asString(emailAuth.user, ""), pass: asString(emailAuth.pass, "") },
+      // A value of a wrong type is an empty list, not «no restriction»: a typo must not open the mail.
+      allowedRecipients: email.allowedRecipients == null ? null : normalizeEmails(email.allowedRecipients),
     },
     database: { url: asString(database.url, "") },
     session: { secret: asString(session.secret, "") },
@@ -316,6 +334,9 @@ export function shape(raw: Record<string, unknown>): AppConfig {
     limits: {
       participantsImportMaxRows: asNumber(limits.participantsImportMaxRows, 500),
       passwordEmailsPerHour: asNumber(limits.passwordEmailsPerHour, 3),
+      // Zero would lock everyone out, so it is not accepted rather than «works as set».
+      loginFailuresPerAccount: asPositiveInt(limits.loginFailuresPerAccount, 10),
+      loginFailuresPerAddress: asPositiveInt(limits.loginFailuresPerAddress, 100),
       shortAnswerMaxLength: asNumber(limits.shortAnswerMaxLength, 250),
       answerCheckBudgetMs: asNumber(limits.answerCheckBudgetMs, 1000),
       answerCheckWarnMs: asNumber(limits.answerCheckWarnMs, 200),

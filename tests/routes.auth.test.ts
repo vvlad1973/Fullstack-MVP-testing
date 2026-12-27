@@ -116,6 +116,26 @@ describe("POST /api/auth/login", () => {
     expect(res.status).toBe(403);
   });
 
+  it("names the reason of a refusal: blocked or expired", async () => {
+    storageMock.validatePassword.mockResolvedValue({ ...baseUser, status: "inactive" });
+    const blocked = await request(app).post("/api/auth/login").send({ email: "x@x.com", password: "pw" });
+    expect(blocked.body.code).toBe("account_blocked");
+
+    storageMock.validatePassword.mockResolvedValue({ ...baseUser, expiresAt: new Date("2020-01-01") });
+    const expired = await request(app).post("/api/auth/login").send({ email: "x@x.com", password: "pw" });
+    expect(expired.status).toBe(403);
+    expect(expired.body.code).toBe("account_expired");
+    expect(expired.headers["set-cookie"]).toBeUndefined();
+    expect(storageMock.updateUserLastLogin).not.toHaveBeenCalled();
+  });
+
+  it("a new sign-in gets no grace period: the term closes the door at the end of its day", async () => {
+    storageMock.validatePassword.mockResolvedValue({ ...baseUser, expiresAt: new Date(Date.now() - 60 * 60 * 1000) });
+    const res = await request(app).post("/api/auth/login").send({ email: "x@x.com", password: "pw" });
+    expect(res.status).toBe(403);
+    expect(res.body.code).toBe("account_expired");
+  });
+
   it("returns user data on successful login", async () => {
     storageMock.validatePassword.mockResolvedValue(baseUser);
     storageMock.updateUserLastLogin.mockResolvedValue(undefined);
@@ -173,6 +193,20 @@ describe("GET /api/auth/me", () => {
     storageMock.getUser.mockResolvedValue({ ...baseUser, status: "deleted" });
     const res = await request(app).get("/api/auth/me").set("x-test-user", "u1");
     expect(res.status).toBe(403);
+  });
+  it("closes the session of an account past its term and says why", async () => {
+    storageMock.getUser.mockResolvedValue({ ...baseUser, expiresAt: new Date("2020-01-01") });
+    const agent = request.agent(app);
+    const res = await agent.get("/api/auth/me").set("x-test-user", "u1");
+    expect(res.status).toBe(403);
+    expect(res.body.code).toBe("account_expired");
+    storageMock.getUser.mockResolvedValue(baseUser);
+    expect((await agent.get("/api/auth/me")).status).toBe(401);
+  });
+  it("keeps an open session for a day past the term", async () => {
+    storageMock.getUser.mockResolvedValue({ ...baseUser, expiresAt: new Date(Date.now() - 60 * 60 * 1000) });
+    const res = await request(app).get("/api/auth/me").set("x-test-user", "u1");
+    expect(res.status).toBe(200);
   });
 });
 
@@ -393,6 +427,17 @@ describe("POST /api/auth/change-password", () => {
       .set("x-test-user", "u1")
       .send({ currentPassword: "old" });
     expect(res.status).toBe(400);
+  });
+
+  it("refuses a blocked account and reads it once", async () => {
+    storageMock.getUser.mockResolvedValue({ ...baseUser, status: "inactive" });
+    const res = await request(app).post("/api/auth/change-password")
+      .set("x-test-user", "u1")
+      .send({ currentPassword: "old", newPassword: "newpass123" });
+    expect(res.status).toBe(403);
+    expect(res.body.code).toBe("account_blocked");
+    expect(storageMock.validatePassword).not.toHaveBeenCalled();
+    expect(storageMock.getUser).toHaveBeenCalledTimes(1);
   });
 
   it("returns 401 when current password wrong", async () => {

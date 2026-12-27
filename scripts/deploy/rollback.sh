@@ -1,69 +1,112 @@
 #!/bin/bash
 # =============================================================================
-# rollback.sh - remove an instance from the server: container, image and all of
-# its host directories. Works for any instance (production or test) — the layout
-# is identical, so the project name is the only input.
+# rollback.sh - return an instance to a version that has already worked here.
 #
-# Usage: sudo bash rollback.sh <project>
+# Usage (deploy.sh keeps a copy of this script in the instance folder):
+#   sudo bash /srv/app/<project>/rollback.sh <project>             list the versions
+#   sudo bash /srv/app/<project>/rollback.sh <project> <version>   switch to one
 #
-# The DATABASE IS NOT TOUCHED: dropping it is a separate, deliberate act
-#   sudo -u postgres dropdb <db>
+# Only the image changes. Uploaded files, secrets, settings and the DATABASE stay
+# as they are: migrations have no way back. So a version that does not know a
+# migration which broke older code (a dropped or renamed column and the like) is
+# refused, and the copy of the database taken before that deploy is named instead.
 # =============================================================================
 
 set -euo pipefail
 
-PROJECT_NAME="${1:?Usage: sudo bash rollback.sh <project>}"
+PROJECT_NAME="${1:?Usage: sudo bash rollback.sh <project> [version]}"
+VERSION="${2:-}"
 
-APP_DIR="/srv/app/${PROJECT_NAME}"
-LOG_DIR="/srv/logs/${PROJECT_NAME}"
-DATA_DIR="/srv/data/${PROJECT_NAME}"
-CONTAINER_NAME="${PROJECT_NAME}"
-IMAGE_NAME="${PROJECT_NAME}"
+[[ "${PROJECT_NAME}" =~ ^[A-Za-z0-9][A-Za-z0-9_-]*$ ]] || { echo "Not an instance name: ${PROJECT_NAME}"; exit 1; }
+[ "$EUID" -ne 0 ] && { echo "Run with root privileges: sudo bash $0 $*"; exit 1; }
 
-[ "$EUID" -ne 0 ] && { echo "Run with root privileges: sudo $0 $*"; exit 1; }
+SRV_ROOT="${SRV_ROOT:-/srv}"
+APP_DIR="${SRV_ROOT}/app/${PROJECT_NAME}"
+BACKUP_DIR="${SRV_ROOT}/backup/${PROJECT_NAME}"
+COMPOSE_ENV="${APP_DIR}/.env"
+RELEASES="${APP_DIR}/releases.log"
 
-echo "=== Rollback ${PROJECT_NAME} ==="
-echo ""
-echo "WARNING! Will be deleted:"
-echo "  - Container:      ${CONTAINER_NAME}"
-echo "  - Image:          ${IMAGE_NAME}:latest"
-echo "  - App directory:  ${APP_DIR}   (compose, secrets, config)"
-echo "  - Log directory:  ${LOG_DIR}"
-echo "  - Data directory: ${DATA_DIR}  (including uploads!)"
-echo ""
-echo "The database is NOT dropped."
-echo ""
-read -p "Are you sure? This action is irreversible! [y/N] " -n 1 -r
-echo
-if [[ ! $REPLY =~ ^[Yy]$ ]]; then
-    echo "Cancelled."
+error() { echo "[rollback] $*" >&2; exit 1; }
+info()  { echo "[rollback] $*"; }
+
+[ -f "${COMPOSE_ENV}" ] || error "No instance ${PROJECT_NAME} on this server: ${COMPOSE_ENV} not found."
+[ -s "${RELEASES}" ] || error "No saved versions: ${RELEASES} is missing or empty."
+
+CURRENT_IMAGE="$(sed -n 's/^TB_IMAGE=//p' "${COMPOSE_ENV}" | tr -d '\r')"
+CURRENT="${CURRENT_IMAGE#"${PROJECT_NAME}:"}"
+
+if [ -z "${VERSION}" ]; then
+    echo "Versions of ${PROJECT_NAME} saved on this server:"
+    while IFS=$'\t' read -r version deployed; do
+        mark=""
+        [ "${version}" = "${CURRENT}" ] && mark="   <- current"
+        echo "  ${version}   ${deployed}${mark}"
+    done < "${RELEASES}"
+    echo "To switch: sudo bash $0 ${PROJECT_NAME} <version>"
     exit 0
 fi
 
-# Prefer compose so the network and any one-off containers go too.
-if [ -f "${APP_DIR}/docker-compose.yml" ]; then
-    echo "Stopping compose project..."
-    (cd "${APP_DIR}" && docker compose down --remove-orphans) || true
+[ ! -f "${APP_DIR}/.anonymize-pending" ] || \
+    error "The database of ${PROJECT_NAME} still holds real people: the anonymising has not finished. Deploy again."
+TARGET_IMAGE="${PROJECT_NAME}:${VERSION}"
+cut -f1 "${RELEASES}" | grep -qxF -- "${VERSION}" || error "No saved version ${VERSION}. Run without a version to see the list."
+[ "${VERSION}" != "${CURRENT}" ] || error "${VERSION} is already the current version."
+docker image inspect "${TARGET_IMAGE}" > /dev/null 2>&1 || error "The image ${TARGET_IMAGE} is no longer on this server."
+
+# ---------------------------------------------------------------------------
+# Which migrations does the current version have that the target does not know?
+# ---------------------------------------------------------------------------
+JOURNAL="$(mktemp)"
+trap 'rm -f "${JOURNAL}"' EXIT
+docker run --rm --entrypoint cat "${TARGET_IMAGE}" /app/drizzle/meta/_journal.json > "${JOURNAL}" || \
+    error "Cannot read the migration journal of ${VERSION}. Nothing was changed."
+chmod 644 "${JOURNAL}"
+EXTRA="$(docker run --rm -v "${JOURNAL}:/tmp/journal.json:ro" --entrypoint node "${CURRENT_IMAGE}" \
+         dist/migrate.cjs --compare /tmp/journal.json)" || \
+    error "Cannot compare the migrations of ${CURRENT} and ${VERSION}. Nothing was changed."
+
+if grep -q '^destructive' <<< "${EXTRA}"; then
+    LAST_DUMP="$(ls -1t "${BACKUP_DIR}"/*.dump 2>/dev/null | head -n1 || true)"
+    {
+        echo "[rollback] ${VERSION} cannot work on the present database. Migrations it does not know:"
+        grep '^destructive' <<< "${EXTRA}" | while IFS=$'\t' read -r _ tag reasons; do echo "  ${tag}: ${reasons}"; done
+        echo "Nothing was changed. The latest copy of the database: ${LAST_DUMP:-none, look in ${BACKUP_DIR}}"
+        echo "Restoring it loses everything entered since; the steps are in docker/README.md."
+    } >&2
+    exit 1
 fi
 
-if docker ps -a --format '{{.Names}}' | grep -q "^${CONTAINER_NAME}$"; then
-    echo "Removing container..."
-    docker rm -f "${CONTAINER_NAME}" || true
+# ---------------------------------------------------------------------------
+# Switch and wait for health; on failure put the current version back.
+# ---------------------------------------------------------------------------
+cd "${APP_DIR}"
+
+# Write through the file, never replace it: the owner and the mode must survive.
+start_image() {
+    local text
+    text="$(sed "s|^TB_IMAGE=.*|TB_IMAGE=$1|" "${COMPOSE_ENV}")"
+    printf '%s\n' "${text}" > "${COMPOSE_ENV}"
+    docker compose up -d
+}
+healthy() {
+    local status
+    for _ in $(seq 1 60); do
+        status="$(docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' "${PROJECT_NAME}" 2>/dev/null || true)"
+        case "${status}" in healthy|none) return 0 ;; esac
+        sleep 5
+    done
+    return 1
+}
+
+info "Switching ${PROJECT_NAME}: ${CURRENT} -> ${VERSION}"
+if ! { start_image "${TARGET_IMAGE}" && healthy; }; then
+    docker compose logs --tail 30 || true
+    info "${VERSION} did not start. Returning ${CURRENT}..."
+    start_image "${CURRENT_IMAGE}" && healthy || error "${CURRENT} did not start either: the instance is DOWN."
+    error "${VERSION} did not start; ${CURRENT} is running again."
 fi
 
-if docker images --format '{{.Repository}}' | grep -q "^${IMAGE_NAME}$"; then
-    echo "Removing image..."
-    docker rmi "${IMAGE_NAME}:latest" || true
-fi
-
-for dir in "${APP_DIR}" "${LOG_DIR}" "${DATA_DIR}"; do
-    if [ -d "${dir}" ]; then
-        echo "Removing ${dir}..."
-        rm -rf "${dir}"
-    fi
-done
-
-echo ""
-echo "=== Rollback complete ==="
-echo "Database left intact. To drop it as well:"
-echo "  sudo -u postgres dropdb <database>"
+# The version in use goes last: a deploy keeps the last three.
+LINES="$(awk -F'\t' -v v="${VERSION}" '$1 != v' "${RELEASES}")"
+{ [ -z "${LINES}" ] || printf '%s\n' "${LINES}"; printf '%s\t%s\n' "${VERSION}" "$(date -Iseconds)"; } > "${RELEASES}"
+info "${VERSION} is running. The database was not changed."

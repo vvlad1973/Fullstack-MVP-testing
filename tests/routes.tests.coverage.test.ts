@@ -77,11 +77,9 @@ const {
     getTopicEvents: vi.fn().mockResolvedValue([]),
     getQuestionsByIds: vi.fn().mockResolvedValue([]),
     getLatestSnapshot: vi.fn().mockResolvedValue(undefined),
-    createTestSnapshot: vi.fn().mockResolvedValue({ id: "snap-1", version: 1 }),
-    getSnapshotsForTest: vi.fn().mockResolvedValue([]),
-    getReferencedSnapshotIds: vi.fn().mockResolvedValue([]),
-    deleteSnapshotById: vi.fn().mockResolvedValue(undefined),
-    annulInProgressAttempts: vi.fn().mockResolvedValue(0),
+    getSnapshotVersions: vi.fn().mockResolvedValue([]),
+    commitRelease: vi.fn(),
+    replaceMediaUsages: vi.fn().mockResolvedValue(undefined),
     getTopic: vi.fn().mockResolvedValue({ id: "t1", name: "Тема" }),
     // PRD-15 block D: per-(test, question) scoring overrides.
     getQuestion: vi.fn(),
@@ -197,6 +195,10 @@ function resetDefaults() {
   storageMock.getScales.mockResolvedValue([]);
   storageMock.getQuestionMeasurements.mockResolvedValue([]);
   storageMock.getLatestSnapshot.mockResolvedValue(undefined);
+  storageMock.getSnapshotVersions.mockResolvedValue([]);
+  storageMock.commitRelease.mockResolvedValue({
+    ok: true, snapshotId: "snap-1", annulled: 0, updated: { id: "test1", status: "published", version: 1 },
+  });
   storageMock.getTestGrantForUser.mockResolvedValue(undefined);
   storageMock.getTestReviewGrant.mockResolvedValue(undefined);
   storageMock.isTestAssignedToUser.mockResolvedValue(false);
@@ -660,7 +662,7 @@ describe("PATCH /api/tests/:id/status — infeasible and error branches", () => 
     const res = await asAdmin(request(app).patch("/api/tests/test1/status").send({ status: "published" }));
     expect(res.status).toBe(409);
     expect(res.body.error).toBe("publish_infeasible");
-    expect(storageMock.patchTestStatus).not.toHaveBeenCalled();
+    expect(storageMock.commitRelease).not.toHaveBeenCalled();
   });
 
   it("500 when patchTestStatus throws", async () => {
@@ -680,8 +682,8 @@ describe("POST /api/tests/:id/republish-force — error branch", () => {
     app = makeApp();
   });
 
-  it("500 when annulling in-progress attempts throws", async () => {
-    storageMock.annulInProgressAttempts.mockRejectedValue(new Error("annul boom"));
+  it("500 when the publication is not written", async () => {
+    storageMock.commitRelease.mockRejectedValue(new Error("write boom"));
     const res = await asAdmin(request(app).post("/api/tests/test1/republish-force"));
     expect(res.status).toBe(500);
     expect(res.body.error).toBe("Failed to force republish");
@@ -744,6 +746,7 @@ describe("GET /api/tests/:id/export/options", () => {
 
   it("a published test: the snapshot version and the telemetry of each version", async () => {
     storageMock.getTest.mockResolvedValue({ ...dbTest, status: "published", telemetryEnabled: false, version: 1 });
+    storageMock.getSnapshotVersions.mockResolvedValue([{ id: "snap", version: 4 }]);
     storageMock.getLatestSnapshot.mockResolvedValue({
       id: "snap", version: 4, publishedAt: "2026-09-28T10:00:00.000Z",
       contentJson: { test: { telemetryEnabled: true, version: 1 }, sections: [], questionsByTopic: {} },
@@ -775,41 +778,45 @@ describe("GET /api/tests/:id/export/scorm", () => {
       expect(res.status).toBe(400);
       expect(res.body.field).toBe("source");
     }
-    expect(storageMock.patchTestStatus).not.toHaveBeenCalled();
+    expect(storageMock.commitRelease).not.toHaveBeenCalled();
     expect(buildExportMock).not.toHaveBeenCalled();
   });
 
-  it("Р7а: a draft is published by the export and baked from the new snapshot", async () => {
-    storageMock.patchTestStatus.mockResolvedValue({ id: "test1", status: "published", version: 1 });
+  it("Р7а: a draft is published by the export and baked from the version being published", async () => {
     const res = await asAdmin(request(app).get("/api/tests/test1/export/scorm"));
     expect(res.status).toBe(200);
-    expect(storageMock.patchTestStatus).toHaveBeenCalledWith("test1", "published");
-    expect(storageMock.createTestSnapshot).toHaveBeenCalledWith(expect.objectContaining({ testId: "test1", version: 1 }));
-    expect(buildExportMock).toHaveBeenLastCalledWith("test1", { source: "export", version: "published" });
+    expect(storageMock.commitRelease).toHaveBeenCalledWith(expect.objectContaining({ testId: "test1", version: 1 }));
+    expect(buildExportMock).toHaveBeenLastCalledWith("test1", {
+      source: "export", version: undefined, release: expect.objectContaining({ testId: "test1", version: 1 }),
+    });
+    // The package exists before anything is published.
+    expect(generateScormMock.mock.invocationCallOrder[0]).toBeLessThan(storageMock.commitRelease.mock.invocationCallOrder[0]);
   });
 
   it("Р7а: a published test edited after publication is republished as the next version", async () => {
     storageMock.getTest.mockResolvedValue({ ...dbTest, status: "published", version: 3 });
+    storageMock.getSnapshotVersions.mockResolvedValue([{ id: "snap", version: 4 }]);
     storageMock.getLatestSnapshot.mockResolvedValue({
       id: "snap", version: 4, contentJson: { test: { version: 2 }, sections: [], questionsByTopic: {} },
     });
-    storageMock.patchTestStatus.mockResolvedValue({ id: "test1", status: "published", version: 3 });
     const res = await asAdmin(request(app).get("/api/tests/test1/export/scorm"));
     expect(res.status).toBe(200);
-    expect(storageMock.createTestSnapshot).toHaveBeenCalledWith(expect.objectContaining({ version: 5 }));
-    expect(buildExportMock).toHaveBeenLastCalledWith("test1", { source: "export", version: "published" });
+    expect(storageMock.commitRelease).toHaveBeenCalledWith(expect.objectContaining({ version: 5 }));
+    expect(buildExportMock).toHaveBeenLastCalledWith("test1", {
+      source: "export", version: undefined, release: expect.objectContaining({ version: 5 }),
+    });
   });
 
   it("Р7а: an unchanged published test bakes its active snapshot, no new version", async () => {
     storageMock.getTest.mockResolvedValue({ ...dbTest, status: "published", version: 2 });
+    storageMock.getSnapshotVersions.mockResolvedValue([{ id: "snap", version: 4 }]);
     storageMock.getLatestSnapshot.mockResolvedValue({
       id: "snap", version: 4, contentJson: { test: { version: 2 }, sections: [], questionsByTopic: {} },
     });
     const res = await asAdmin(request(app).get("/api/tests/test1/export/scorm"));
     expect(res.status).toBe(200);
-    expect(storageMock.patchTestStatus).not.toHaveBeenCalled();
-    expect(storageMock.createTestSnapshot).not.toHaveBeenCalled();
-    expect(buildExportMock).toHaveBeenLastCalledWith("test1", { source: "export", version: "published" });
+    expect(storageMock.commitRelease).not.toHaveBeenCalled();
+    expect(buildExportMock).toHaveBeenLastCalledWith("test1", { source: "export", version: "published", release: undefined });
   });
 
   it("Р7а: an infeasible draw refuses the export like a publication — no package, no snapshot", async () => {
@@ -819,7 +826,7 @@ describe("GET /api/tests/:id/export/scorm", () => {
     expect(res.status).toBe(409);
     expect(res.body.error).toBe("publish_infeasible");
     expect(res.body.findings.length).toBeGreaterThan(0);
-    expect(storageMock.patchTestStatus).not.toHaveBeenCalled();
+    expect(storageMock.commitRelease).not.toHaveBeenCalled();
     expect(buildExportMock).not.toHaveBeenCalled();
     expect(generateScormMock).not.toHaveBeenCalled();
   });
@@ -828,8 +835,8 @@ describe("GET /api/tests/:id/export/scorm", () => {
     storageMock.getTest.mockResolvedValue({ ...dbTest, status: "archived" });
     const res = await asAdmin(request(app).get("/api/tests/test1/export/scorm"));
     expect(res.status).toBe(200);
-    expect(storageMock.patchTestStatus).not.toHaveBeenCalled();
-    expect(buildExportMock).toHaveBeenLastCalledWith("test1", { source: "export", version: undefined });
+    expect(storageMock.commitRelease).not.toHaveBeenCalled();
+    expect(buildExportMock).toHaveBeenLastCalledWith("test1", { source: "export", version: undefined, release: undefined });
   });
 
   it("404 when the build reports the test is missing", async () => {
@@ -858,7 +865,7 @@ describe("GET /api/tests/:id/export/scorm", () => {
     const res = await asAdmin(request(app).get("/api/tests/test1/export/scorm"));
     expect(res.status).toBe(200);
     expect(res.headers["content-type"]).toBe("application/zip");
-    expect(storageMock.createScormPackage).not.toHaveBeenCalled();
+    expect(storageMock.commitRelease).toHaveBeenCalledWith(expect.objectContaining({ scormPackage: null }));
   });
 
   it("ignores ?telemetry=true when the test's setting is off", async () => {
@@ -866,7 +873,7 @@ describe("GET /api/tests/:id/export/scorm", () => {
     // теперь решает настройка теста, и параметр не читается вовсе.
     const res = await asAdmin(request(app).get("/api/tests/test1/export/scorm?telemetry=true"));
     expect(res.status).toBe(200);
-    expect(storageMock.createScormPackage).not.toHaveBeenCalled();
+    expect(storageMock.commitRelease).toHaveBeenCalledWith(expect.objectContaining({ scormPackage: null }));
     const [payload] = generateScormMock.mock.calls[0] as [{ telemetry: unknown }];
     expect(payload.telemetry).toBeNull();
   });
@@ -888,10 +895,16 @@ describe("GET /api/tests/:id/export/scorm", () => {
       config.server.appUrl = "https://app.example";
       const res = await asAdmin(request(app).get("/api/tests/test1/export/scorm"));
       expect(res.status).toBe(200);
-      expect(storageMock.createScormPackage).toHaveBeenCalledTimes(1);
-      const [payload] = generateScormMock.mock.calls[0] as [{ telemetry: { enabled: boolean; apiBaseUrl: string } | null }];
+      const [payload] = generateScormMock.mock.calls[0] as [{ telemetry: { enabled: boolean; packageId: string; secretKey: string; apiBaseUrl: string } | null }];
       expect(payload.telemetry?.enabled).toBe(true);
       expect(payload.telemetry?.apiBaseUrl).toBe("https://telemetry.example");
+      // The record the package reports to goes into the database together with the publication.
+      expect(storageMock.commitRelease).toHaveBeenCalledWith(expect.objectContaining({
+        scormPackage: expect.objectContaining({
+          id: payload.telemetry?.packageId, secretKey: payload.telemetry?.secretKey, testId: "test1", createdBy: "admin1",
+        }),
+      }));
+      expect(storageMock.createScormPackage).not.toHaveBeenCalled();
     });
 
     it("falls back to server.appUrl when the telemetry address is empty", async () => {
@@ -909,7 +922,7 @@ describe("GET /api/tests/:id/export/scorm", () => {
       const res = await asAdmin(request(app).get("/api/tests/test1/export/scorm"));
       expect(res.status).toBe(422);
       expect(res.body.field).toBe("telemetryBaseUrl");
-      expect(storageMock.createScormPackage).not.toHaveBeenCalled();
+      expect(storageMock.commitRelease).not.toHaveBeenCalled();
       expect(generateScormMock).not.toHaveBeenCalled();
     });
   });

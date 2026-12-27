@@ -1,4 +1,4 @@
-import { Router } from "express";
+import { Router, type Response } from "express";
 import path from "node:path";
 import { logger } from "../logger";
 import { config } from "../config";
@@ -91,6 +91,7 @@ import type { FeedbackBlock } from "@shared/scales/interpretation";
 import { feedbackTextFor } from "@shared/template/feedback-banner";
 import { isReportEnabled } from "@shared/schema";
 import type {
+  Attempt,
   Test,
   Question,
   TestVariant,
@@ -108,6 +109,52 @@ import type {
 import "../middleware/magic-scope";
 
 const router = Router();
+
+/** How many questions an attempt was given; an adaptive run has no fixed set and counts 0. */
+function deliveredCount(variant: TestVariant | null): number {
+  return (variant?.sections ?? []).reduce((sum, section) => sum + (section.questionIds?.length ?? 0), 0);
+}
+
+/** Is `raw` the number of a question in an attempt of `total` questions? */
+function isQuestionIndex(raw: unknown, total: number): raw is number {
+  return typeof raw === "number" && Number.isInteger(raw) && raw >= 0 && raw < Math.max(1, total);
+}
+
+/**
+ * The question a resumed attempt opens at. Attempts saved before the number was checked may
+ * carry anything there: a number out of range lands on the nearest question, the rest — on
+ * the first one.
+ */
+function resumeIndexOf(raw: unknown, total: number): number {
+  if (typeof raw !== "number" || !Number.isFinite(raw)) return 0;
+  return Math.max(0, Math.min(Math.trunc(raw), total - 1));
+}
+
+/** What a write to a finished attempt is answered with; the client tells it from other refusals by `code`. */
+const ATTEMPT_FINISHED = { error: "Attempt already finished", code: "attempt_finished" } as const;
+
+/**
+ * Answer a request whose write was refused by the storage: the attempt was open when the
+ * request read it, so another request has finished or deleted it since. Re-read to tell
+ * the two apart — «already finished» and «gone» are different screens for the learner.
+ */
+async function refuseClosedAttempt(res: Response, attemptId: string): Promise<Response> {
+  const current = await storage.getAttempt(attemptId);
+  return current
+    ? res.status(400).json(ATTEMPT_FINISHED)
+    : res.status(404).json({ error: "Attempt not found" });
+}
+
+/** The answer an adaptive run that is already over gives to a late topic expiry. */
+function finishedAdaptiveState(attempt: Pick<Attempt, "resultJson">) {
+  return {
+    nextQuestion: null,
+    levelTransition: null,
+    topicTransition: null,
+    isFinished: true,
+    result: attempt.resultJson ?? null,
+  };
+}
 
 /**
  * PRD-19 (Block B): the runtime navigation settings the web learner host reads
@@ -794,11 +841,9 @@ router.get("/learner/tests", requirePermission("attempts.self.read"), async (req
         let resumeIndex: number | null = null;
         let resumeTotal: number | null = null;
         if (inProgressAttempt) {
-          const v = inProgressAttempt.variantJson as { currentIndex?: number; sections?: Array<{ questionIds?: string[] }> } | null;
-          resumeIndex = v?.currentIndex || 0;
-          resumeTotal = Array.isArray(v?.sections)
-            ? v!.sections.reduce((n, s) => n + (s.questionIds?.length || 0), 0)
-            : 0;
+          const v = inProgressAttempt.variantJson as (TestVariant & { currentIndex?: unknown }) | null;
+          resumeTotal = deliveredCount(v);
+          resumeIndex = resumeIndexOf(v?.currentIndex, resumeTotal);
         }
         // Most recent completed attempt — target of the start screen's "Мой результат".
         const lastCompleted = completed
@@ -1175,10 +1220,9 @@ router.post("/tests/:testId/attempts/start", requirePermission("attempts.take"),
     // The carried-over run is now superseded, and an abandoned row left behind would
     // both pile up orphans and give the resume lookup (`find(finishedAt === null)`) an
     // arbitrary one to return. Unfinished attempts never counted toward the limit, so
-    // dropping them consumes nothing (PRD-15 FR-14).
-    if (openAttempt) await storage.annulInProgressAttempts(test.id, req.session.userId!);
-
-    const attempt = await storage.createAttempt({
+    // dropping them consumes nothing (PRD-15 FR-14). One operation: a start that fails
+    // must leave the abandoned run where it was.
+    const attempt = await storage.replaceOpenAttempt({
       userId: req.session.userId!,
       testId: test.id,
       testVersion: test.version || 1,
@@ -1449,11 +1493,7 @@ router.post("/tests/:testId/attempts/start-adaptive", requirePermission("attempt
     // the adaptive variant is a level state machine drawn as the run progresses, so
     // there is no fixed delivered set to hand back. Unfinished attempts never counted
     // toward the limit, so dropping them consumes nothing (PRD-15 FR-14).
-    if (userAttempts.some((a) => a.finishedAt === null)) {
-      await storage.annulInProgressAttempts(test.id, req.session.userId!);
-    }
-
-    const attempt = await storage.createAttempt({
+    const attempt = await storage.replaceOpenAttempt({
       userId: req.session.userId!,
       testId: test.id,
       testVersion: test.version || 1,
@@ -1514,7 +1554,7 @@ router.post("/attempts/:attemptId/answer-adaptive", requirePermission("attempts.
     }
 
     if (attempt.finishedAt) {
-      return res.status(400).json({ error: "Attempt already finished" });
+      return res.status(400).json(ATTEMPT_FINISHED);
     }
 
     const { questionId, answer } = req.body;
@@ -1685,12 +1725,13 @@ router.post("/attempts/:attemptId/answer-adaptive", requirePermission("attempts.
       result = await buildAdaptiveResult(variant, test.id, src, updatedAnswers);
     }
 
-    await storage.updateAttempt(attempt.id, {
+    const saved = await storage.updateOpenAttempt(attempt.id, {
       variantJson: variant,
       answersJson: updatedAnswers,
       resultJson: isFinished ? result : null,
       finishedAt: isFinished ? new Date() : null,
     });
+    if (!saved) return refuseClosedAttempt(res, attempt.id);
 
     if (nextQuestionData?.id) await recordAdaptiveDelivery(nextQuestionData.id, test.id);
 
@@ -1750,15 +1791,7 @@ router.post("/attempts/:attemptId/expire-topic-adaptive", requirePermission("att
     }
 
     // Already finished (possibly by a prior expiry) — idempotent finished state.
-    if (attempt.finishedAt) {
-      return res.json({
-        nextQuestion: null,
-        levelTransition: null,
-        topicTransition: null,
-        isFinished: true,
-        result: attempt.resultJson ?? null,
-      });
-    }
+    if (attempt.finishedAt) return res.json(finishedAdaptiveState(attempt));
 
     const currentTopic = variant.topics[variant.currentTopicIndex];
     // Idempotent: the expired topic was already advanced past. Re-send the
@@ -1790,11 +1823,16 @@ router.post("/attempts/:attemptId/expire-topic-adaptive", requirePermission("att
       );
     }
 
-    await storage.updateAttempt(attempt.id, {
+    const saved = await storage.updateOpenAttempt(attempt.id, {
       variantJson: variant,
       resultJson: isFinished ? result : null,
       finishedAt: isFinished ? new Date() : null,
     });
+    if (!saved) {
+      const current = await storage.getAttempt(attempt.id);
+      if (!current) return res.status(404).json({ error: "Attempt not found" });
+      return res.json(finishedAdaptiveState(current));
+    }
 
     res.json({
       nextQuestion: nextQuestionData,
@@ -1854,10 +1892,15 @@ router.post("/attempts/:attemptId/finish-adaptive", requirePermission("attempts.
       (attempt.answersJson ?? {}) as Record<string, unknown>,
     );
 
-    await storage.updateAttempt(attempt.id, {
+    const saved = await storage.updateOpenAttempt(attempt.id, {
       resultJson: result,
       finishedAt: new Date(),
     });
+    if (!saved) {
+      const current = await storage.getAttempt(attempt.id);
+      if (!current) return res.status(404).json({ error: "Attempt not found" });
+      return res.json({ isFinished: true, result: current.resultJson ?? null });
+    }
 
     res.json({ isFinished: true, result });
   } catch (error) {
@@ -1878,7 +1921,7 @@ router.post("/attempts/:attemptId/section-timer", requirePermission("attempts.ta
     const attempt = await storage.getAttempt(req.params.attemptId);
     if (!attempt) return res.status(404).json({ error: "Attempt not found" });
     if (attempt.userId !== req.session.userId) return res.status(403).json({ error: "Forbidden" });
-    if (attempt.finishedAt) return res.status(400).json({ error: "Attempt already finished" });
+    if (attempt.finishedAt) return res.status(400).json(ATTEMPT_FINISHED);
 
     const topicId = typeof req.body?.topicId === "string" ? req.body.topicId : null;
     // PRD-67: identity of the page run. A different one while a section is open is how
@@ -1902,7 +1945,7 @@ router.post("/attempts/:attemptId/section-timer", requirePermission("attempts.ta
     const policy = await leavePolicyForAttempt(attempt.snapshotId, attempt.testId);
 
     const view = await pingSection(attempt.id, topicId, limitMinutes, runId, policy);
-    if (!view) return res.status(400).json({ error: "Attempt already finished" });
+    if (!view) return refuseClosedAttempt(res, attempt.id);
     res.json(view);
   } catch (error) {
     logger.error("Section timer ping error: " + (error as Error).message);
@@ -1919,10 +1962,10 @@ router.post("/attempts/:attemptId/timer-start", requirePermission("attempts.take
     const attempt = await storage.getAttempt(req.params.attemptId);
     if (!attempt) return res.status(404).json({ error: "Attempt not found" });
     if (attempt.userId !== req.session.userId) return res.status(403).json({ error: "Forbidden" });
-    if (attempt.finishedAt) return res.status(400).json({ error: "Attempt already finished" });
+    if (attempt.finishedAt) return res.status(400).json(ATTEMPT_FINISHED);
 
     const timerStartedAt = await storage.startAttemptTimer(attempt.id);
-    if (!timerStartedAt) return res.status(400).json({ error: "Attempt already finished" });
+    if (!timerStartedAt) return refuseClosedAttempt(res, attempt.id);
     res.json({ timerStartedAt: timerStartedAt.toISOString(), serverNow: new Date().toISOString() });
   } catch (error) {
     logger.error("Timer start error: " + (error as Error).message);
@@ -1943,15 +1986,16 @@ router.post("/attempts/:attemptId/save-progress", requirePermission("attempts.ta
     }
 
     if (attempt.finishedAt) {
-      return res.status(400).json({ error: "Attempt already finished" });
+      return res.status(400).json(ATTEMPT_FINISHED);
     }
 
     const { answers, currentIndex, shuffleMappings, questionStatus, sectionPositions, latencyMs, routerState } = req.body;
 
-    const updatedVariant: any = {
-      ...(attempt.variantJson as any),
-      currentIndex,
-    };
+    const storedVariant = attempt.variantJson as TestVariant | null;
+    const updatedVariant: any = { ...(storedVariant as any) };
+    // Only a real question of this attempt moves the resume point. A bad number does not
+    // cost the learner the answers that came with it: they are saved, the old point stays.
+    if (isQuestionIndex(currentIndex, deliveredCount(storedVariant))) updatedVariant.currentIndex = currentIndex;
 
     // PRD-66 FR-37a: время, проведённое на каждом задании, — материал анализа пунктов: оно
     // отличает задание, над которым думают, от того, что пролистывают не читая. Живёт рядом с
@@ -1987,16 +2031,17 @@ router.post("/attempts/:attemptId/save-progress", requirePermission("attempts.ta
     const frozenAnswers = freezeLockedAnswers(
       answers,
       attempt.answersJson as Record<string, unknown> | null,
-      ((attempt.variantJson as TestVariant | null)?.sections ?? []),
+      (storedVariant?.sections ?? []),
       attempt.sectionTimerJson,
     );
 
-    await storage.updateAttempt(attempt.id, {
+    const saved = await storage.updateOpenAttempt(attempt.id, {
       answersJson: frozenAnswers,
       variantJson: updatedVariant,
       // PRD-74: the return term counts from the last save.
       lastActivityAt: new Date(),
     });
+    if (!saved) return refuseClosedAttempt(res, attempt.id);
 
     res.json({ success: true });
   } catch (error) {
@@ -2020,8 +2065,9 @@ router.get("/tests/:testId/resume", requirePermission("attempts.take"), async (r
       return res.json({ hasInProgress: false });
     }
 
-    // PRD-15 block B: resume the in-progress attempt from its pinned snapshot,
-    // so the questions match exactly what was started.
+    // PRD-15 block B: resume the in-progress attempt from its pinned snapshot, so the
+    // questions AND the settings match exactly what was started. Everything below reads
+    // `pinnedTest`; the live test only names the attempt to look for.
     const src = await dataSourceForAttempt(inProgressAttempt.snapshotId);
 
     // PRD-74: an attempt left longer than the test's return term is not resumed. The answer
@@ -2033,10 +2079,17 @@ router.get("/tests/:testId/resume", requirePermission("attempts.take"), async (r
       return res.json({
         hasInProgress: true,
         closedByTerm: { hours: termHours },
-        attempt: { id: inProgressAttempt.id, testId: test.id },
+        attempt: {
+          id: inProgressAttempt.id,
+          testId: test.id,
+          // Whether the results screen is hidden decides where the learner goes next.
+          contentPages: (await flowPayload(src, pinnedTest)).contentPages,
+        },
       });
     }
-    await storage.updateAttempt(inProgressAttempt.id, { lastActivityAt: new Date() });
+    // Finished or deleted while this request was reading it: there is nothing to continue.
+    const stillOpen = await storage.updateOpenAttempt(inProgressAttempt.id, { lastActivityAt: new Date() });
+    if (!stillOpen) return res.json({ hasInProgress: false });
 
     const variant = inProgressAttempt.variantJson as any;
     const allQuestionIds = variant.sections.flatMap((s: any) => s.questionIds);
@@ -2046,19 +2099,22 @@ router.get("/tests/:testId/resume", requirePermission("attempts.take"), async (r
       hasInProgress: true,
       attempt: {
         ...inProgressAttempt,
-        testTitle: test.title,
-        showCorrectAnswers: test.showCorrectAnswers || false,
-        timeLimitMinutes: test.timeLimitMinutes || null,
+        testTitle: pinnedTest.title,
+        showCorrectAnswers: pinnedTest.showCorrectAnswers || false,
+        timeLimitMinutes: pinnedTest.timeLimitMinutes || null,
         // PRD-19 (Block B): runtime navigation settings for the web host.
-        ...prd19RuntimeSettings(test),
+        ...prd19RuntimeSettings(pinnedTest),
         // PRD-12 (FR-6): structure (content pages + flow mode) for the resumed run.
-        ...(await flowPayload(src, test)),
-        questions: await questionsForClient(src, test, allQuestions),
-        sectionConditions: await sectionConditionsPayload(src, test.id, variant, allQuestions),
-        passDecisionPolicy: test.passDecisionPolicy ?? null,
+        ...(await flowPayload(src, pinnedTest)),
+        questions: await questionsForClient(src, pinnedTest, allQuestions),
+        sectionConditions: await sectionConditionsPayload(src, pinnedTest.id, variant, allQuestions),
+        passDecisionPolicy: pinnedTest.passDecisionPolicy ?? null,
       },
+      // The remaining time is counted by the server's clock (`timerStartedAt` is stamped by
+      // it): a learner's clock running ahead would hand the attempt in before its time.
+      serverNow: new Date().toISOString(),
       savedAnswers: inProgressAttempt.answersJson || {},
-      currentIndex: variant.currentIndex || 0,
+      currentIndex: resumeIndexOf(variant.currentIndex, allQuestions.length),
       // PRD-19 (Block B): restore per-question statuses; absent = all-'unanswered'.
       questionStatus: variant.questionStatus || {},
       sectionPositions: variant.sectionPositions || {},
@@ -2174,6 +2230,10 @@ router.post("/attempts/:attemptId/finish", requirePermission("attempts.take"), a
     if (attempt.userId !== req.session.userId) {
       return res.status(403).json({ error: "Forbidden" });
     }
+
+    // A repeated finish (a double click, a retry after a lost response) gets the result the
+    // attempt already has: nothing is graded again and nothing is written.
+    if (attempt.finishedAt) return res.json({ success: true, result: attempt.resultJson });
 
     const variant = attempt.variantJson as TestVariant;
     // PRD-74: an attempt past its return term is graded on the answers SAVED before the
@@ -2412,7 +2472,7 @@ router.post("/attempts/:attemptId/finish", requirePermission("attempts.take"), a
     const measured = sanitizeLatency(req.body?.latencyMs);
     const variantChanged = reconciled || measured;
 
-    await storage.updateAttempt(attempt.id, {
+    const saved = await storage.updateOpenAttempt(attempt.id, {
       answersJson: answers,
       resultJson: result,
       ...(variantChanged
@@ -2426,6 +2486,13 @@ router.post("/attempts/:attemptId/finish", requirePermission("attempts.take"), a
         : {}),
       finishedAt: new Date(),
     });
+    if (!saved) {
+      // Another finish won while this one was being graded, or a forced republish deleted
+      // the attempt. The learner is shown what is stored, never a result nobody saved.
+      const current = await storage.getAttempt(attempt.id);
+      if (!current) return res.status(404).json({ error: "Attempt not found" });
+      return res.json({ success: true, result: current.resultJson });
+    }
 
     res.json({ success: true, result });
   } catch (error) {

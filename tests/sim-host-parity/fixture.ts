@@ -159,7 +159,6 @@ export async function createRouterTest(h: Harness, options: FixtureOptions = {},
     test: {
       title: "Паритет хостов",
       mode: "standard",
-      status: "published",
       questionOrder: "fixed",
       overallPassRuleJson: { type: "percent", value: 50 },
       allowAnswerChange: options.allowAnswerChange ?? false,

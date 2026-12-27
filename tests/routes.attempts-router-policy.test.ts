@@ -22,7 +22,7 @@ const { storageMock } = vi.hoisted(() => ({
     getTest: vi.fn(), getTestScenarios: vi.fn(async () => []), getTestScenariosByTopic: vi.fn(async () => []), getTestSections: vi.fn(),
     getAttemptsByUserAndTest: vi.fn().mockResolvedValue([]),
     getCurrentAssignmentId: vi.fn().mockResolvedValue(null),
-    createAttempt: vi.fn(),
+    replaceOpenAttempt: vi.fn(),
     getUser: vi.fn(), getUserRoles: vi.fn().mockResolvedValue(["learner"]),
     getTopics: vi.fn(), getQuestionsByTopic: vi.fn(), getQuestionsByIds: vi.fn(),
     getAdaptiveTopicSettingsByTest: vi.fn(), getAdaptiveLevelsByTest: vi.fn(),
@@ -85,7 +85,7 @@ function q(id: string, topicId: string) {
 
 /** The variant the route persisted. */
 function persistedVariant(): any {
-  return storageMock.createAttempt.mock.calls[0][0].variantJson;
+  return storageMock.replaceOpenAttempt.mock.calls[0][0].variantJson;
 }
 
 let app: express.Express;
@@ -101,7 +101,7 @@ beforeEach(() => {
     { id: "t2", name: "Финансы" },
   ]);
   storageMock.getQuestionsByTopic.mockImplementation(async (topicId: string) => [q(`${topicId}-q`, topicId)]);
-  storageMock.createAttempt.mockResolvedValue({
+  storageMock.replaceOpenAttempt.mockResolvedValue({
     id: "atmp1", userId: "learner1", testId: "test1",
     variantJson: { sections: [] }, answersJson: {}, resultJson: null,
     startedAt: new Date(), finishedAt: null, testVersion: 1,

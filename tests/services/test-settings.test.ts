@@ -4,8 +4,8 @@
  *
  * Covers (PRD-7 §5.3):
  *   - create(): wraps test + sections in one transaction
- *   - save(): optimistic version check, VersionConflictError on mismatch
- *   - save(): syncs status <-> published per §4.1
+ *   - save(): the version is compared by the write itself, VersionConflictError on mismatch
+ *   - save() and create() never touch the status (it belongs to PATCH /status)
  *   - save(): replaces sections atomically
  *   - media usage sync on system page reconciliation (Медиатека Задача N):
  *     created pages get indexed, deleted pages get their rows cleared —
@@ -23,7 +23,6 @@ import {
   adaptiveLevelLinks,
   testScenarios,
 } from "../../shared/schema";
-import { RequiredFieldsMissingError } from "../../server/services/required-fields-validator";
 
 // The real syncEntityUsages would reach into `storage`/`db` again (a SECOND,
 // unrelated db.transaction call) — mocked out so the page-reconciliation
@@ -137,7 +136,7 @@ describe("TestSettingsService.create()", () => {
     expect(tx.insert).toHaveBeenCalledTimes(3); // 1 test + 2 sections
   });
 
-  it("derives status from published flag when status absent", async () => {
+  it("creates a draft whatever status the caller sends along", async () => {
     const capturedValues: unknown[] = [];
     tx.insert.mockImplementation(() => {
       const c = makeChain([dbTest]);
@@ -150,29 +149,7 @@ describe("TestSettingsService.create()", () => {
     });
 
     await svc.create({
-      test: { title: "T", published: true, overallPassRuleJson: {} },
-      sections: [],
-    });
-
-    const testInsert = capturedValues[0] as Record<string, unknown>;
-    expect(testInsert.status).toBe("published");
-    expect(testInsert.published).toBe(true);
-  });
-
-  it("derives status='draft' when published=false", async () => {
-    const capturedValues: unknown[] = [];
-    tx.insert.mockImplementation(() => {
-      const c = makeChain([dbTest]);
-      const origValues = c.values as ReturnType<typeof vi.fn>;
-      (c as any).values = vi.fn().mockImplementation((v: unknown) => {
-        capturedValues.push(v);
-        return origValues(v); // keep chain intact — origValues returns c
-      });
-      return c;
-    });
-
-    await svc.create({
-      test: { title: "T", published: false, overallPassRuleJson: {} },
+      test: { title: "T", status: "published", published: true, overallPassRuleJson: {} } as never,
       sections: [],
     });
 
@@ -192,94 +169,62 @@ describe("TestSettingsService.save()", () => {
     svc = new TestSettingsService();
   });
 
-  it("throws VersionConflictError when version mismatches", async () => {
-    // select returns version=5, but expectedVersion=3
-    tx.select.mockReturnValue(makeChain([{ version: 5 }]));
-    tx.update.mockReturnValue(makeChain([dbTest]));
-    tx.delete.mockReturnValue(makeChain([]));
-    tx.insert.mockReturnValue(makeChain([]));
-
-    await expect(
-      svc.save("t1", { test: { title: "X" }, expectedVersion: 3 }),
-    ).rejects.toBeInstanceOf(VersionConflictError);
-  });
-
-  it("VersionConflictError exposes currentVersion and expectedVersion", async () => {
+  it("refuses the save when the write finds another version", async () => {
+    // The guarded write matched no row; the version is read only to name it in the refusal.
+    tx.update.mockReturnValue(makeChain([]));
     tx.select.mockReturnValue(makeChain([{ version: 7 }]));
-    tx.update.mockReturnValue(makeChain([dbTest]));
     tx.delete.mockReturnValue(makeChain([]));
     tx.insert.mockReturnValue(makeChain([]));
 
-    try {
-      await svc.save("t1", { test: {}, expectedVersion: 4 });
-    } catch (err) {
-      expect(err).toBeInstanceOf(VersionConflictError);
-      const e = err as VersionConflictError;
-      expect(e.currentVersion).toBe(7);
-      expect(e.expectedVersion).toBe(4);
-    }
+    const refused = svc.save("t1", {
+      test: { title: "X" },
+      sections: [{ topicId: "tp1", drawCount: 5 }],
+      expectedVersion: 4,
+    });
+
+    await expect(refused).rejects.toBeInstanceOf(VersionConflictError);
+    await expect(refused).rejects.toMatchObject({ currentVersion: 7, expectedVersion: 4 });
+    expect(tx.delete).not.toHaveBeenCalled();
+    expect(tx.insert).not.toHaveBeenCalled();
   });
 
-  it("saves successfully when version matches", async () => {
-    tx.select.mockReturnValue(makeChain([{ version: 3 }]));
+  it("compares the version in the write, not in a read made before it", async () => {
     tx.update.mockReturnValue(makeChain([{ ...dbTest, version: 4 }]));
-    tx.delete.mockReturnValue(makeChain([]));
-    tx.insert.mockReturnValue(makeChain([]));
+    tx.select.mockReturnValue(makeChain([{ version: 3 }]));
 
     const result = await svc.save("t1", { test: { title: "New" }, expectedVersion: 3 });
+
     expect(result.version).toBe(4);
-    expect(tx.update).toHaveBeenCalled();
-  });
-
-  it("skips version check when expectedVersion is undefined", async () => {
-    tx.select.mockReturnValue(makeChain([{ version: 99 }]));
-    tx.update.mockReturnValue(makeChain([dbTest]));
-    tx.delete.mockReturnValue(makeChain([]));
-    tx.insert.mockReturnValue(makeChain([]));
-
-    await expect(
-      svc.save("t1", { test: { title: "X" } }),
-    ).resolves.not.toThrow();
-
     expect(tx.select).not.toHaveBeenCalled();
   });
 
-  it("syncs published=true when status='published'", async () => {
-    const captured: unknown[] = [];
-    tx.update.mockImplementation(() => {
-      const c = makeChain([dbTest]);
-      (c as any).set = vi.fn().mockImplementation((v: unknown) => {
-        captured.push(v);
-        return c;
-      });
-      return c;
-    });
-    tx.delete.mockReturnValue(makeChain([]));
-    tx.insert.mockReturnValue(makeChain([]));
+  it("writes without a version check when expectedVersion is undefined", async () => {
+    tx.select.mockReturnValue(makeChain([{ version: 99 }]));
+    tx.update.mockReturnValue(makeChain([dbTest]));
 
-    await svc.save("t1", { test: { status: "published" } });
-
-    const patch = captured[0] as Record<string, unknown>;
-    expect(patch.published).toBe(true);
+    await expect(svc.save("t1", { test: { title: "X" } })).resolves.toBeTruthy();
+    expect(tx.select).not.toHaveBeenCalled();
   });
 
-  it("syncs status='draft' when published=false", async () => {
-    const captured: unknown[] = [];
+  it("leaves the status alone, even when an old client still sends one", async () => {
+    const captured: Record<string, unknown>[] = [];
     tx.update.mockImplementation(() => {
       const c = makeChain([dbTest]);
-      (c as any).set = vi.fn().mockImplementation((v: unknown) => {
+      (c as any).set = vi.fn().mockImplementation((v: Record<string, unknown>) => {
         captured.push(v);
         return c;
       });
       return c;
     });
-    tx.delete.mockReturnValue(makeChain([]));
-    tx.insert.mockReturnValue(makeChain([]));
 
-    await svc.save("t1", { test: { published: false } });
+    await svc.save("t1", { test: { title: "A" } });
+    await svc.save("t1", { test: { title: "B", status: "draft", published: false } as never });
 
-    const patch = captured[0] as Record<string, unknown>;
-    expect(patch.status).toBe("draft");
+    for (const patch of captured) {
+      expect(patch).not.toHaveProperty("status");
+      expect(patch).not.toHaveProperty("published");
+    }
+    expect(captured).toHaveLength(2);
   });
 
   it("replaces sections when sections array provided", async () => {
@@ -614,157 +559,6 @@ describe("TestSettingsService._reconcileSystemPages — via save()", () => {
 
     const cpInserts = inserts.filter((i) => i.table === contentPages);
     expect(cpInserts).toHaveLength(0);
-  });
-});
-
-// ─── Required fields validation (PRD-1 §4.3.6, PRD-7 §1.4) ────────────────────
-
-const manifestWithRequired = {
-  id: "default",
-  name: "Default",
-  version: "1.0.0",
-  templateApiVersion: "1.0",
-  contentTemplates: [
-    { key: "q.std", label: "Q", kind: "questions", isDefault: true, placeholders: [] },
-    {
-      key: "i.std", label: "I", kind: "intro",
-      placeholders: [
-        { key: "title", type: "text", required: true },
-        { key: "subtitle", type: "text", required: false },
-      ],
-    },
-    {
-      key: "s.std", label: "S", kind: "summary",
-      placeholders: [
-        { key: "title", type: "text", required: true },
-        { key: "result", type: "resultField", required: true },
-      ],
-    },
-  ],
-};
-
-describe("TestSettingsService — required fields validation on save", () => {
-  let svc: TestSettingsService;
-
-  beforeEach(() => {
-    vi.clearAllMocks();
-    resetTx();
-    svc = new TestSettingsService();
-  });
-
-  it("does NOT validate when status remains draft, even with missing required values", async () => {
-    setupSelectDispatch([
-      [templates, [{ id: "default", manifest: manifestWithRequired }]],
-      [contentPages, [
-        { id: "p-intro",   templateKey: "i.std", valuesJson: { values: {} } },
-        { id: "p-summary", templateKey: "s.std", valuesJson: { values: {} } },
-      ]],
-    ]);
-    tx.update.mockReturnValue(makeChain([{ ...dbTest, status: "draft" }]));
-    captureInserts();
-
-    await expect(svc.save("t1", { test: { status: "draft" } })).resolves.toBeTruthy();
-  });
-
-  it("validates and throws RequiredFieldsMissingError when transitioning to published with missing values", async () => {
-    setupSelectDispatch([
-      [templates, [{ id: "default", manifest: manifestWithRequired }]],
-      [contentPages, [
-        { id: "p-intro",   templateKey: "i.std", valuesJson: { values: { title: "Hello" } } },
-        { id: "p-summary", templateKey: "s.std", valuesJson: { values: { title: "Done" } } }, // missing `result`
-      ]],
-    ]);
-    tx.update.mockReturnValue(makeChain([{ ...dbTest, status: "published" }]));
-    captureInserts();
-
-    await expect(svc.save("t1", { test: { status: "published" } }))
-      .rejects.toBeInstanceOf(RequiredFieldsMissingError);
-  });
-
-  it("RequiredFieldsMissingError exposes per-page violations with templateKey and missing fields", async () => {
-    setupSelectDispatch([
-      [templates, [{ id: "default", manifest: manifestWithRequired }]],
-      [contentPages, [
-        { id: "p-intro",   templateKey: "i.std", valuesJson: { values: { /* title missing */ } } },
-        { id: "p-summary", templateKey: "s.std", valuesJson: { values: { title: "x" /* result missing */ } } },
-      ]],
-    ]);
-    tx.update.mockReturnValue(makeChain([{ ...dbTest, status: "published" }]));
-    captureInserts();
-
-    try {
-      await svc.save("t1", { test: { status: "published" } });
-      throw new Error("expected RequiredFieldsMissingError");
-    } catch (err) {
-      expect(err).toBeInstanceOf(RequiredFieldsMissingError);
-      const e = err as RequiredFieldsMissingError;
-      const byPage = new Map(e.violations.map((v) => [v.pageId, v]));
-      expect(byPage.get("p-intro")?.missingFields).toEqual(["title"]);
-      expect(byPage.get("p-intro")?.templateKey).toBe("i.std");
-      expect(byPage.get("p-summary")?.missingFields).toEqual(["result"]);
-    }
-  });
-
-  it("passes when publishing with all required fields filled", async () => {
-    setupSelectDispatch([
-      [templates, [{ id: "default", manifest: manifestWithRequired }]],
-      [contentPages, [
-        { id: "p-intro",   templateKey: "i.std", valuesJson: { values: { title: "Hello" } } },
-        { id: "p-summary", templateKey: "s.std", valuesJson: {
-          values: { title: "Done", result: { path: "result.scorePercent" } },
-        } },
-      ]],
-    ]);
-    tx.update.mockReturnValue(makeChain([{ ...dbTest, status: "published" }]));
-    captureInserts();
-
-    await expect(svc.save("t1", { test: { status: "published" } })).resolves.toBeTruthy();
-  });
-
-  it("silently no-ops validation when template manifest cannot be loaded", async () => {
-    setupSelectDispatch([
-      [templates, []], // no manifest available
-      [contentPages, []],
-    ]);
-    tx.update.mockReturnValue(makeChain([{ ...dbTest, status: "published" }]));
-    captureInserts();
-
-    // No throw — fail-soft on missing manifest (same behaviour as reconciliation).
-    await expect(svc.save("t1", { test: { status: "published" } })).resolves.toBeTruthy();
-  });
-
-  it("skips rows whose templateKey is no longer in the manifest", async () => {
-    setupSelectDispatch([
-      [templates, [{ id: "default", manifest: manifestWithRequired }]],
-      [contentPages, [
-        // Stale templateKey — variant was removed from the manifest. The
-        // validator can't check unknown variants; the row is skipped (the
-        // upcoming template-change rebind will pick up the orphan).
-        { id: "p-stale", templateKey: "unknown.key", valuesJson: { values: {} } },
-      ]],
-    ]);
-    tx.update.mockReturnValue(makeChain([{ ...dbTest, status: "published" }]));
-    captureInserts();
-
-    await expect(svc.save("t1", { test: { status: "published" } })).resolves.toBeTruthy();
-  });
-
-  it("does NOT re-validate an already-published test (no draft->published transition)", async () => {
-    // Regression (te-3): a test left published in an incomplete state must stay
-    // editable. The pre-update row reports status "published", so re-saving with
-    // status "published" is not a transition and skips the gate even though a
-    // required field is missing — otherwise every save would roll back.
-    setupSelectDispatch([
-      [testsTable, [{ version: 1, status: "published", published: true }]],
-      [templates, [{ id: "default", manifest: manifestWithRequired }]],
-      [contentPages, [
-        { id: "p-summary", templateKey: "s.std", valuesJson: { values: { title: "Done" } } }, // missing `result`
-      ]],
-    ]);
-    tx.update.mockReturnValue(makeChain([{ ...dbTest, status: "published" }]));
-    captureInserts();
-
-    await expect(svc.save("t1", { test: { status: "published" } })).resolves.toBeTruthy();
   });
 });
 

@@ -60,3 +60,15 @@ export const queryClient = new QueryClient({
     },
   },
 });
+
+/**
+ * Forget everything read for the user who has just left.
+ *
+ * Requests on their way are cancelled first: an answer that arrives after the next person has
+ * signed in must not land in the cache as theirs. The settings of the view kept elsewhere — the
+ * theme, the sorting of lists — stay: they belong to the browser.
+ */
+export async function resetSessionData(): Promise<void> {
+  await queryClient.cancelQueries();
+  queryClient.clear();
+}

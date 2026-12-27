@@ -36,7 +36,9 @@ import { DatabaseStorage } from "../../server/storage";
 // eslint-disable-next-line import/first
 import { testSettingsService, type ScenarioPayload } from "../../server/services/test-settings";
 // eslint-disable-next-line import/first
-import { buildSnapshotContent, createTestSnapshot, deliverySections } from "../../server/services/test-snapshot";
+import { buildSnapshotContent, deliverySections } from "../../server/services/test-snapshot";
+// eslint-disable-next-line import/first
+import { publishTest } from "../../server/services/test-publish";
 // eslint-disable-next-line import/first
 import { buildScormExportData } from "../../server/scorm/build-export-data";
 // eslint-disable-next-line import/first
@@ -222,7 +224,6 @@ describe("«Сценарий в ИС»: сквозной круг сохране
       test: {
         title: "Цепочка",
         mode: "standard",
-        status: "published",
         flowPolicyJson: {
           mode: "router_by_topics",
           router: {
@@ -267,8 +268,7 @@ describe("«Сценарий в ИС»: сквозной круг сохране
     expect((frozen.test.flowPolicyJson as { router: { sectionUnlockRules: unknown; itemOrder: unknown } }).router).toMatchObject({ sectionUnlockRules: UNLOCK_RULES, itemOrder: ITEM_ORDER });
     expect(frozen.test.simScoringJson).toEqual(PENALTIES);
 
-    const snapshotId = await createTestSnapshot(testId, null);
-    expect(snapshotId).toBeTruthy();
+    expect(await publishTest(testId, null)).toMatchObject({ ok: true, publicationVersion: 1 });
     // The stored (JSON-serialised) snapshot must say the same as the one just assembled.
     const stored = (await storage.getLatestSnapshot(testId))!.contentJson as typeof frozen;
     expect(stored.scenarios!.map((s) => s.passRuleJson)).toEqual([scenarioPassRule, scenarioPassRule]);
@@ -303,7 +303,7 @@ describe("«Сценарий в ИС»: сквозной круг сохране
     expect(afterBook.flowMode).toBe(saved.flowMode);
 
     // ── 4. SCORM-сборка: по живому состоянию и по новому снимку ─────────────
-    await createTestSnapshot(testId, null);
+    expect(await publishTest(testId, null)).toMatchObject({ ok: true, publicationVersion: 2 });
     for (const version of ["draft", "published"] as const) {
       const data = await buildScormExportData(testId, { source: "export", version });
       const pkg = JSON.parse(buildTestJson(data as never)) as {

@@ -75,7 +75,7 @@
 | FR-14 | Экстренная переопубликация без списания лимита PRD-6 | Авто: `routes.tests.test.ts` (emergency republish) |
 | FR-15 | Аналитика по версиям; вопросные статистики из снапшота | Авто: `routes.scorm-telemetry-analytics.test.ts` (per-version distribution) |
 | FR-16 | Экспорт SCORM из актуального снапшота | Авто: `test-snapshot-delivery.test.ts` (SCORM from snapshot); Локально: `scorm:sample` + `scorm:player` |
-| FR-17 | Удержание и очистка снапшотов; сжатие `content_json` | Авто: `test-snapshot-delivery.test.ts` (versioning and retention) |
+| FR-17 | Снапшоты хранятся, пока существует тест; сжатие `content_json` | Авто: `test-snapshot-delivery.test.ts` (versioning and retention) |
 
 ### Блок C: владение темами и гранты (FR-18 - FR-29)
 

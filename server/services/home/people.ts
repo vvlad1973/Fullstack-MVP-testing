@@ -7,13 +7,14 @@
  *
  * `test_assignments` has no state column (an assignment either exists or is
  * deleted), so «active» here means «not past its due date»: `dueDate === null` or
- * a due date in the future. «Not started» counts PERSONAL assignments ONLY — a
+ * a due date whose last day is not over yet. «Not started» counts PERSONAL assignments ONLY — a
  * group assignment carries a NULL `userId`, and expanding groups into their
  * members would cost a query per group on every landing, which is not a price a
  * counter is worth. The number is therefore a lower bound on the real backlog,
  * and the section labels it as a nudge, not as a report.
  */
 import { storage } from "../../storage";
+import { endOfCalendarDay } from "../../utils/calendar-day";
 
 /** Window for «new users», in days (FR-11). */
 const NEW_USER_WINDOW_DAYS = 7;
@@ -32,7 +33,7 @@ export async function buildPeople(): Promise<{
   const assignments = await storage.getAllAssignments();
   const now = Date.now();
   const active = assignments.filter(
-    (a) => a.dueDate === null || new Date(a.dueDate).getTime() >= now,
+    (a) => a.dueDate === null || endOfCalendarDay(a.dueDate).getTime() >= now,
   );
 
   const personal = active.filter((a) => a.userId !== null);

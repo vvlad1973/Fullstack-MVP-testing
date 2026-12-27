@@ -401,42 +401,6 @@ describe("useTestEditor — save-error surfaces", () => {
     expect(result.current.saveError?.status).toBe(0);
     expect(result.current.saveError?.message).toContain("network down");
   });
-
-  it("surfaces a create 422 required-fields payload", async () => {
-    installApi({
-      postHandler: () =>
-        jsonResponse(
-          { error: "required_fields_missing", fields: [{ pageId: "p1", templateKey: "intro", fieldName: "title" }] },
-          422,
-        ),
-    });
-    const { result } = renderHook(
-      () => useTestEditor({ mode: "create", folderId: null }),
-      { wrapper: wrapper() },
-    );
-    await waitFor(() => expect(result.current.model).not.toBeNull());
-
-    act(() => {
-      result.current.updateModel((m) => ({
-        ...m,
-        basic: { ...m.basic, title: "Свежий" },
-        sections: [
-          {
-            topicId: "topic-1", topicName: "Topic", maxQuestions: 10, drawCount: 1, drawAll: false,
-            required: true, timeLimit: { source: "inherit_test" }, feedback: { format: "plain", text: "" },
-            feedbackLinks: [], feedbackAssets: [], feedbackEvents: [], defaultPoints: null,
-          },
-        ],
-      }));
-    });
-    await act(async () => {
-      await result.current.save();
-    });
-
-    expect(result.current.requiredFieldsMissing).toEqual([
-      { pageId: "p1", templateKey: "intro", fieldName: "title" },
-    ]);
-  });
 });
 
 // ─── Conflict resolution ───────────────────────────────────────────────────

@@ -38,6 +38,7 @@ import {
   AUTOSAVE_DELAY_MS,
   browserStorage,
   clearLocalAutosave,
+  dropOwnerlessAutosave,
   pickAutosave,
   readLocalAutosave,
   writeLocalAutosave,
@@ -72,6 +73,8 @@ export interface SaveFailure {
 
 /** Inputs of {@link useSave}. */
 export interface UseSaveInput {
+  /** The author: the autosave kept in this browser is theirs alone. */
+  userId: string;
   questionId: string;
   /** What the window read when it opened. */
   view: DraftView;
@@ -150,7 +153,7 @@ function closeTab(): void {
  * @returns The server state and the actions on it.
  */
 export function useSave(input: UseSaveInput) {
-  const { questionId, view, present, dirty, dispatch, onFailure, onNotice } = input;
+  const { userId, questionId, view, present, dirty, dispatch, onFailure, onNotice } = input;
   const marks = input.marks ?? NO_MARKS;
   const storage = browserStorage();
 
@@ -165,7 +168,7 @@ export function useSave(input: UseSaveInput) {
   const patch = useCallback((p: Partial<ServerFacts>) => setFacts((f) => ({ ...f, ...p })), []);
   const [busy, setBusy] = useState(false);
   const [banner, setBanner] = useState<OfferedAutosave | null>(() => {
-    const offered = pickAutosave(view.autosave, readLocalAutosave(storage, questionId));
+    const offered = pickAutosave(view.autosave, readLocalAutosave(storage, userId, questionId));
     if (!offered) return null;
     const marks = offered.local ? [] : readMarks(view.autosave?.importMarks);
     return { scenario: offered.scenario, at: offered.at, marks };
@@ -187,19 +190,21 @@ export function useSave(input: UseSaveInput) {
   }, []);
   failure.current = onFailure;
 
+  useEffect(() => dropOwnerlessAutosave(storage, questionId), [storage, questionId]);
+
   /** Writes the autosave: to the server, else to this browser. */
   const writeAuto = useCallback(async (doc: Scenario, withMarks: readonly ImportMark[]) => {
     try {
       await writeAutosave(questionId, doc, pruneMarks(doc, withMarks));
-      clearLocalAutosave(storage, questionId);
+      clearLocalAutosave(storage, userId, questionId);
       patch({ offline: false });
     } catch (e) {
       if (e instanceof OfflineError) {
-        writeLocalAutosave(storage, questionId, doc);
+        writeLocalAutosave(storage, userId, questionId, doc);
         patch({ offline: true });
       }
     }
-  }, [questionId, storage, patch]);
+  }, [userId, questionId, storage, patch]);
 
   // The autosave after the last edit; none while the restore banner is up (decision Э2-18).
   useEffect(() => {
@@ -246,11 +251,11 @@ export function useSave(input: UseSaveInput) {
     }
     if (e instanceof OfflineError) {
       patch({ offline: true });
-      writeLocalAutosave(storage, questionId, present);
+      writeLocalAutosave(storage, userId, questionId, present);
       return;
     }
     failure.current({ title, description: reasonOf(e) });
-  }, [patch, storage, questionId, present]);
+  }, [patch, storage, userId, questionId, present]);
 
   /** «Сохранить»: the window's document becomes the draft (decision 102: errors do not stop it). */
   const save = useCallback(async (): Promise<boolean> => {
@@ -261,7 +266,7 @@ export function useSave(input: UseSaveInput) {
     try {
       const r = await saveDraft(questionId, doc, facts.revision, pruneMarks(doc, sent));
       dispatch({ type: "saved", scenario: doc, marks: sent });
-      clearLocalAutosave(storage, questionId);
+      clearLocalAutosave(storage, userId, questionId);
       patch({ revision: r.revision, savedAt: r.savedAt, hasDraft: true, offline: false });
       return true;
     } catch (e) {
@@ -270,7 +275,7 @@ export function useSave(input: UseSaveInput) {
     } finally {
       setBusy(false);
     }
-  }, [busy, present, marks, questionId, facts.revision, dispatch, storage, patch, refused]);
+  }, [busy, present, marks, userId, questionId, facts.revision, dispatch, storage, patch, refused]);
 
   /** «Опубликовать»: the saved draft becomes what participants get. */
   const publish = useCallback(async () => {
@@ -294,7 +299,7 @@ export function useSave(input: UseSaveInput) {
     setBusy(true);
     try {
       await revertDraft(questionId);
-      clearLocalAutosave(storage, questionId);
+      clearLocalAutosave(storage, userId, questionId);
       const after = await readDraft(questionId);
       const published = asScenario(after.scenario as never);
       const shown = opened(published);
@@ -307,7 +312,7 @@ export function useSave(input: UseSaveInput) {
     } finally {
       setBusy(false);
     }
-  }, [questionId, storage, dispatch, patch, refused, opened]);
+  }, [userId, questionId, storage, dispatch, patch, refused, opened]);
 
   /** «Восстановить»: the autosave replaces the edits of this session (Ctrl+Z returns them). */
   const restore = useCallback(() => {
@@ -325,13 +330,13 @@ export function useSave(input: UseSaveInput) {
   /** «Удалить»: the old autosave is erased; writing the autosave resumes. */
   const dropAutosave = useCallback(async () => {
     setBanner(null);
-    clearLocalAutosave(storage, questionId);
+    clearLocalAutosave(storage, userId, questionId);
     try {
       await clearAutosave(questionId);
     } catch (e) {
       if (!(e instanceof OfflineError)) failure.current({ title: "Автокопия не удалена", description: reasonOf(e) });
     }
-  }, [storage, questionId]);
+  }, [storage, userId, questionId]);
 
   /** «Скачать мою версию» and «Файл › Выгрузить»: the window's document, unsaved edits included (decision 92). */
   const exportFile = useCallback(async () => {
@@ -391,10 +396,10 @@ export function useSave(input: UseSaveInput) {
   const closeWithoutSaving = useCallback(async () => {
     setAskClose(false);
     leaving.current = true;
-    clearLocalAutosave(storage, questionId);
+    clearLocalAutosave(storage, userId, questionId);
     try { await clearAutosave(questionId); } catch { /* the window closes anyway */ }
     closeTab();
-  }, [storage, questionId]);
+  }, [storage, userId, questionId]);
 
   /** «Сохранить» of the close question: closes only when saved. */
   const saveAndClose = useCallback(async () => {

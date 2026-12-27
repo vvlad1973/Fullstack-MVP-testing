@@ -8,6 +8,8 @@
  * link logged, returns false).
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 
 const m = vi.hoisted(() => ({
   sendMail: vi.fn(),
@@ -36,6 +38,7 @@ import {
   sendPasswordResetEmail,
   sendAssignmentEmail,
   sendInviteEmail,
+  sendReviewInviteEmail,
   verifySmtpConnection,
 } from "../server/email";
 
@@ -118,6 +121,45 @@ describe("sendAssignmentEmail", () => {
     const html = m.sendMail.mock.calls[0][0].html as string;
     expect(html).toContain("desc");
     expect(html).toContain("2026");
+  });
+
+  describe("сроки в письме", () => {
+    const zone = process.env.TZ;
+    afterEach(() => { if (zone === undefined) delete process.env.TZ; else process.env.TZ = zone; });
+    const letter = () => {
+      const { html, text } = m.sendMail.mock.calls[0][0] as { html: string; text: string };
+      return { html, text };
+    };
+
+    it("срок ссылки и срок сдачи — разные даты, каждая на своём месте", async () => {
+      await sendAssignmentEmail({
+        ...base, dueDate: new Date("2027-03-01T00:00:00Z"), linkExpiresAt: new Date("2026-12-31T23:59:59.999"),
+      });
+      const { html, text } = letter();
+      expect(html).toContain("Срок сдачи:</strong> 01 марта 2027");
+      expect(html).toContain("Ссылка действительна до 31 декабря 2026");
+      expect(text).toContain("Срок сдачи: 01 марта 2027");
+      expect(text).toContain("Ссылка действительна до 31 декабря 2026");
+    });
+
+    it("срок ссылки назван и без срока сдачи", async () => {
+      await sendAssignmentEmail({ ...base, linkExpiresAt: new Date("2027-01-26T23:59:59.999") });
+      const { html } = letter();
+      expect(html).toContain("Ссылка действительна до 26 января 2027");
+      expect(html).not.toContain("Срок сдачи");
+    });
+
+    it("без ссылки её срок не печатается", async () => {
+      const { magicLink: _link, ...withheld } = base;
+      await sendAssignmentEmail({ ...withheld, linkExpiresAt: new Date("2027-01-26T23:59:59.999") });
+      expect(letter().html).not.toContain("Ссылка действительна");
+    });
+
+    it("день не сдвигается в поясе западнее Гринвича", async () => {
+      process.env.TZ = "America/New_York";
+      await sendAssignmentEmail({ ...base, dueDate: new Date("2026-08-01T00:00:00Z") });
+      expect(letter().html).toContain("Срок сдачи:</strong> 01 августа 2026");
+    });
   });
 
   it("sends without an optional due date/description", async () => {
@@ -375,5 +417,77 @@ describe("verifySmtpConnection", () => {
   it("returns false when verify throws", async () => {
     m.verify.mockRejectedValueOnce(new Error("auth failed"));
     expect(await verifySmtpConnection()).toBe(false);
+  });
+});
+
+// A stand holds a copy of real people: a letter from it must reach nobody but the testers.
+describe("список разрешённых получателей", () => {
+  const link = "https://app.test/access/deadbeefdeadbeef";
+  const letters: Array<[string, (to: string) => Promise<boolean>]> = [
+    ["сброс пароля", (to) => sendPasswordResetEmail(to, link)],
+    ["приглашение", (to) => sendInviteEmail({ to, inviteLink: link })],
+    ["назначение", (to) => sendAssignmentEmail({ to, testId: "t1", testTitle: "Quiz", magicLink: link })],
+    ["рецензирование", (to) => sendReviewInviteEmail({ to, testTitle: "Quiz", magicLink: link, expiresAt: new Date() })],
+  ];
+  const allow = (list: string[] | null) => { config.email = { ...config.email, allowedRecipients: list }; };
+
+  for (const [letter, send] of letters) {
+    it(`${letter}: адрес не из списка — письма нет, в журнале скрытый адрес и причина`, async () => {
+      allow(["tester@x.test", "@allowed.test"]);
+      expect(await send("person@real.test")).toBe(false);
+      expect(m.sendMail).not.toHaveBeenCalled();
+      const lines = loggedLines();
+      expect(lines).toContain("pe*****@real.test");
+      expect(lines).toContain("allowedRecipients");
+      expect(lines).not.toContain("person@real.test");
+      expect(lines).not.toContain("deadbeefdeadbeef");
+    });
+
+    it(`${letter}: адрес из списка, регистр не важен`, async () => {
+      allow(["tester@x.test"]);
+      expect(await send("Tester@X.test")).toBe(true);
+      expect(m.sendMail).toHaveBeenCalledTimes(1);
+    });
+  }
+
+  it.each([
+    ["person@allowed.test", true],
+    ["Person@ALLOWED.test", true],
+    ["person@sub.allowed.test", false],
+    ["person@notallowed.test", false],
+    // Two addresses in one field: the mail server would write to both.
+    ["person@real.test,tester@allowed.test", false],
+  ])("домен «@allowed.test», адрес %s — %s", async (to, sent) => {
+    allow(["@allowed.test"]);
+    expect(await sendPasswordResetEmail(to, link)).toBe(sent);
+  });
+
+  it("пустой список — никому, без списка — всем", async () => {
+    allow([]);
+    expect(await sendPasswordResetEmail("tester@x.test", link)).toBe(false);
+    allow(null);
+    expect(await sendPasswordResetEmail("person@real.test", link)).toBe(true);
+  });
+
+  it("в разработке ссылка остаётся в журнале: иначе её негде взять", async () => {
+    const savedEnv = process.env.NODE_ENV;
+    process.env.NODE_ENV = "development";
+    try {
+      allow([]);
+      await sendAssignmentEmail({ to: "person@real.test", testId: "t1", testTitle: "Quiz", magicLink: link });
+      expect(loggedLines()).toContain(link);
+    } finally {
+      process.env.NODE_ENV = savedEnv;
+    }
+  });
+});
+
+describe("отправка писем", () => {
+  it("идёт через одно место: проверка получателя не обходится", () => {
+    const callers = readdirSync("server", { recursive: true, encoding: "utf8" })
+      .filter((file) => file.endsWith(".ts"))
+      .map((file) => [file, readFileSync(join("server", file), "utf8").split(".sendMail(").length - 1] as const)
+      .filter(([, calls]) => calls > 0);
+    expect(callers).toEqual([["email.ts", 1]]);
   });
 });

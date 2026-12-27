@@ -17,6 +17,7 @@ import session from "express-session";
 const { storageMock, loggerMock } = vi.hoisted(() => ({
   storageMock: {
     getAssignmentAccessToken: vi.fn(),
+    getUser: vi.fn(),
   },
   loggerMock: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
 }));
@@ -78,6 +79,7 @@ function makeRecord(overrides: Partial<{
 describe("GET /access/:token", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    storageMock.getUser.mockResolvedValue({ id: "learner1", status: "active", expiresAt: null });
   });
 
   it("returns 400 for a token shorter than 32 chars", async () => {
@@ -109,6 +111,36 @@ describe("GET /access/:token", () => {
     const res = await request(makeApp()).get(`/access/${validToken}`);
     expect(res.status).toBe(403);
     expect(res.text).toContain("истёк");
+  });
+
+  it.each([
+    ["inactive", { status: "inactive", expiresAt: null }, "Учётная запись отключена", "blocked"],
+    ["deleted", { status: "deleted", expiresAt: null }, "Учётная запись отключена", "blocked"],
+    [
+      "expired",
+      { status: "active", expiresAt: new Date(Date.now() - 60 * 60 * 1000) },
+      "Срок действия учётной записи истёк",
+      "expired",
+    ],
+  ])("a live link of an %s account opens no session and says why", async (_name, account, title, reason) => {
+    storageMock.getAssignmentAccessToken.mockResolvedValue(makeRecord());
+    storageMock.getUser.mockResolvedValue({ id: "learner1", ...account });
+    const res = await request(makeApp()).get(`/access/${validToken}`);
+    expect(res.status).toBe(403);
+    expect(res.text).toContain(`<h1>${title}</h1>`);
+    expect(res.text).toContain(`<title>${title}</title>`);
+    expect(res.text).not.toContain("Ссылка недействительна");
+    expect(res.headers["set-cookie"]).toBeUndefined();
+    expect(loggerMock.warn.mock.calls[0][0]).toContain(`reason=account_${reason}`);
+  });
+
+  it("a link whose user no longer exists is an unknown link", async () => {
+    storageMock.getAssignmentAccessToken.mockResolvedValue(makeRecord());
+    storageMock.getUser.mockResolvedValue(undefined);
+    const res = await request(makeApp()).get(`/access/${validToken}`);
+    expect(res.status).toBe(404);
+    expect(res.text).toContain("Ссылка не найдена");
+    expect(res.headers["set-cookie"]).toBeUndefined();
   });
 
   it("establishes the session and redirects to the test on success", async () => {

@@ -20,7 +20,7 @@ const { storageMock } = vi.hoisted(() => ({
     getTest: vi.fn(), getTestSections: vi.fn(),
     getAttemptsByUserAndTest: vi.fn().mockResolvedValue([]),
     getCurrentAssignmentId: vi.fn().mockResolvedValue(null),
-    createAttempt: vi.fn(),
+    replaceOpenAttempt: vi.fn(),
     recordDeliveries: vi.fn().mockResolvedValue(undefined),
     getDeliveryCounts: vi.fn().mockResolvedValue(new Map()),
     getUser: vi.fn(), getUserRoles: vi.fn().mockResolvedValue(["learner"]),
@@ -94,7 +94,7 @@ beforeEach(() => {
   storageMock.getTopics.mockResolvedValue([{ id: "t1", name: "JS" }]);
   storageMock.recordDeliveries.mockResolvedValue(undefined);
   storageMock.getDeliveryCounts.mockResolvedValue(new Map());
-  storageMock.createAttempt.mockResolvedValue({
+  storageMock.replaceOpenAttempt.mockResolvedValue({
     id: "atmp1", userId: "learner1", testId: "test1",
     variantJson: { sections: [] }, answersJson: {}, resultJson: null,
     startedAt: new Date(), finishedAt: null, testVersion: 1,

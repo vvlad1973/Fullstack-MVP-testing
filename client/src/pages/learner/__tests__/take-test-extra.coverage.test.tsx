@@ -266,20 +266,6 @@ describe("<TakeTestPage /> resume variants", () => {
     expect(counter()).toContain("Вопрос 1 из 1");
   });
 
-  it("aborts resume with a toast when the elapsed time already exceeds the limit", async () => {
-    const stale = resumeAttempt([qSingle("q1", "В1")], ["q1"]);
-    (stale.attempt as any).timeLimitMinutes = 30;
-    // The clock runs from the first question (`timerStartedAt`), not from «Начать».
-    (stale.attempt as any).timerStartedAt = new Date(Date.now() - 60 * 60 * 1000).toISOString();
-    await renderToStart({
-      tests: [standardTest({ inProgressAttemptId: "attempt-r", resumeIndex: 0, resumeTotal: 1 })],
-      resume: jsonRes(stale),
-    });
-    fireEvent.click(screen.getByTestId("ts-resume"));
-    await waitFor(() => expect(navigateSpy).toHaveBeenCalledWith("/learner"));
-    expect(toastSpy).toHaveBeenCalledWith(expect.objectContaining({ title: "Время истекло" }));
-  });
-
   it("an attempt that never reached a question does not expire on its start: the clock waits for it", async () => {
     const early = resumeAttempt([qSingle("q1", "В1")], ["q1"]);
     (early.attempt as any).timeLimitMinutes = 30;
@@ -295,8 +281,8 @@ describe("<TakeTestPage /> resume variants", () => {
     await waitFor(() =>
       expect(fetchMock.mock.calls.some(([u]) => String(u) === "/api/attempts/attempt-r/timer-start")).toBe(true),
     );
-    expect(navigateSpy).not.toHaveBeenCalledWith("/learner");
-    expect(toastSpy).not.toHaveBeenCalledWith(expect.objectContaining({ title: "Время истекло" }));
+    expect(navigateSpy).not.toHaveBeenCalled();
+    expect(toastSpy).not.toHaveBeenCalledWith(expect.objectContaining({ title: "Время теста истекло" }));
   });
 
   it("toasts a restore error when the resume request fails", async () => {

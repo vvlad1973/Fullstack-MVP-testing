@@ -23,27 +23,62 @@ import { appBaseUrl } from "../config";
 import { storage } from "../storage";
 import { sendAssignmentEmail } from "../email";
 import { mayReceiveAssignmentLink } from "./access";
-import type { User } from "@shared/schema";
+import { endOfCalendarDay } from "../utils/calendar-day";
+import type { TestAssignment, User } from "@shared/schema";
 import type { RichTextFormat } from "@shared/template/rich-text";
 
-/** Default lifetime of an assignment access token when nothing else says otherwise. */
-const DEFAULT_TOKEN_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+/** How many days a link lives when neither the link nor the assignment has a term. */
+const DEFAULT_LINK_DAYS = 30;
+
+/** The end of the last day of a link nobody set a term for. */
+function defaultExpiry(now: Date): Date {
+  return new Date(now.getFullYear(), now.getMonth(), now.getDate() + DEFAULT_LINK_DAYS, 23, 59, 59, 999);
+}
 
 /**
  * When a freshly minted assignment link stops working: the operator's explicit
- * choice, else the due date of the assignment, else 30 days from now.
+ * choice, else the due date of the assignment, else 30 days from now. The last
+ * day counts in full: «до 31.12» works on 31 December until midnight.
  *
  * Lives next to the minting itself rather than at the call sites, so the senders
  * — the assignment routes and the bulk participant run (PRD-28) — cannot come to
  * disagree about how long a link lasts.
+ *
+ * @param linkExpiresAt Term of the link, as stored.
+ * @param dueDate Due date of the assignment, as stored.
+ * @param now The current moment.
  */
 export function resolveAssignmentTokenExpiry(
   linkExpiresAt?: Date | null,
   dueDate?: Date | null,
+  now: Date = new Date(),
 ): Date {
-  if (linkExpiresAt) return linkExpiresAt;
-  if (dueDate) return dueDate;
-  return new Date(Date.now() + DEFAULT_TOKEN_TTL_MS);
+  const term = linkExpiresAt ?? dueDate;
+  return term ? endOfCalendarDay(term) : defaultExpiry(now);
+}
+
+/** Term of a link that is sent again (see {@link resendTokenExpiry}). */
+export interface ResendTerm {
+  /** When the new link stops working. */
+  expiresAt: Date;
+  /** The term of the assignment has passed, so the new link got 30 days instead. */
+  renewed: boolean;
+}
+
+/**
+ * Term of a link that is sent again: the one the assignment already has. A term that has passed
+ * would make the letter carry a dead link, so it is replaced by 30 days, and `renewed` says so —
+ * the person who pressed the button has to know that the term they once picked no longer holds.
+ *
+ * @param assignment The assignment the link belongs to.
+ * @param now The current moment.
+ */
+export function resendTokenExpiry(
+  assignment: Pick<TestAssignment, "linkExpiresAt" | "dueDate">,
+  now: Date = new Date(),
+): ResendTerm {
+  const expiresAt = resolveAssignmentTokenExpiry(assignment.linkExpiresAt, assignment.dueDate, now);
+  return expiresAt > now ? { expiresAt, renewed: false } : { expiresAt: defaultExpiry(now), renewed: true };
 }
 
 /** Input to {@link deliverAssignmentLink}. */
@@ -142,7 +177,6 @@ export async function deliverAssignmentLink(
       testDescriptionFormat,
       dueDate,
     });
-    logger.info(`Assignment email sent to ${email} for test "${testTitle}"`, "assignments");
     return { issued: false, delivered };
   }
 
@@ -175,8 +209,8 @@ export async function deliverAssignmentLink(
     testDescriptionFormat,
     dueDate,
     magicLink,
+    linkExpiresAt: expiresAt,
   });
-  logger.info(`Assignment email sent to ${email} for test "${testTitle}"`, "assignments");
 
   return { issued: true, magicLink, delivered };
 }

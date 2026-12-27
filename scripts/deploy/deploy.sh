@@ -19,6 +19,8 @@
 #                   but raised from scratch — its own database, its own freshly
 #                   generated secrets (there is nothing to decrypt, so the source
 #                   encryption keys are NOT copied) and its own domain.
+#   --anonymize     with --clone-from: anonymise the EXISTING database of the instance in
+#                   place. A database cloned by this run is anonymised without asking
 #   --reset-db      drop the database and re-create it (requires --clone-from or
 #                   --init-db-from — the script never drops what it cannot rebuild)
 #   --domain        publish the instance at this FQDN: writes the nginx vhost from
@@ -53,6 +55,7 @@ shift 4
 CLONE_FROM=""
 INIT_DB_FROM=""
 RESET_DB=false
+ANONYMIZE=false
 SITE_DOMAIN=""
 CERTBOT_EMAIL=""
 SEED_ADMIN=""
@@ -62,6 +65,7 @@ while [ $# -gt 0 ]; do
         --clone-from)   CLONE_FROM="${2:?--clone-from needs a source project}"; shift 2 ;;
         --init-db-from) INIT_DB_FROM="${2:?--init-db-from needs a source project}"; shift 2 ;;
         --reset-db)     RESET_DB=true; shift ;;
+        --anonymize)    ANONYMIZE=true; shift ;;
         --domain)       SITE_DOMAIN="${2:?--domain needs an FQDN}"; shift 2 ;;
         --certbot-email) CERTBOT_EMAIL="${2:?--certbot-email needs an address}"; shift 2 ;;
         --seed-admin)   SEED_ADMIN="${2:?--seed-admin needs an email}"; shift 2 ;;
@@ -73,9 +77,19 @@ while [ $# -gt 0 ]; do
 done
 
 IMAGE_NAME="${PROJECT_NAME}"
-APP_DIR="/srv/app/${PROJECT_NAME}"
-LOG_DIR="/srv/logs/${PROJECT_NAME}"
-DATA_DIR="/srv/data/${PROJECT_NAME}"
+# Overridden only by the rehearsal of this script (tests/deploy-scripts.test.ts).
+SRV_ROOT="${SRV_ROOT:-/srv}"
+APP_DIR="${SRV_ROOT}/app/${PROJECT_NAME}"
+LOG_DIR="${SRV_ROOT}/logs/${PROJECT_NAME}"
+DATA_DIR="${SRV_ROOT}/data/${PROJECT_NAME}"
+# Copies of the database taken before migrations; the versions rollback.sh can return to.
+BACKUP_DIR="${SRV_ROOT}/backup/${PROJECT_NAME}"
+BACKUPS_KEPT=3
+RELEASES="${APP_DIR}/releases.log"
+RELEASES_KEPT=3
+# Exists while the database of a clone still holds real people: keeps the keys it is
+# encrypted with. Nothing starts the application until it is gone.
+ANONYMIZE_PENDING="${APP_DIR}/.anonymize-pending"
 ENV_FILE="${APP_DIR}/env/.env"
 CONFIG_DIR="${APP_DIR}/config"
 CONFIG_BACKUP_DIR="${APP_DIR}/config-backup"
@@ -152,22 +166,142 @@ ensure_secret() {
     info "  generated ${1}"
 }
 
-# Is the session secret in env file ($1) one the app will accept? Mirrors
-# server/session-secret.ts: empty, blank and published template values are refused.
-# The value is unwrapped the way dotenv does it: outer spaces, one pair of quotes,
-# and a trailing comment of an unquoted value.
-session_secret_usable() {
+# The session secret of env file ($1), unwrapped the way dotenv does it: outer
+# spaces, one pair of quotes, and a trailing comment of an unquoted value.
+session_secret_of() {
     local value
     value="$(read_env SESSION_SECRET "$1" | sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//')"
     case "${value}" in
         \"*|\'*) value="$(printf '%s' "${value}" | sed -E "s/^\"([^\"]*)\".*$/\1/; s/^'([^']*)'.*$/\1/")" ;;
         *)       value="$(printf '%s' "${value}" | sed -E 's/#.*$//')" ;;
     esac
-    value="$(printf '%s' "${value}" | sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//')"
-    case "${value}" in
+    printf '%s' "${value}" | sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//'
+}
+# Is the session secret in env file ($1) one the app will accept? Mirrors
+# server/session-secret.ts: empty, blank and published template values are refused.
+session_secret_usable() {
+    case "$(session_secret_of "$1")" in
         ""|scorm-test-constructor-secret|your-secret-key-change-in-production) return 1 ;;
     esac
     return 0
+}
+
+# Does config file ($1) name whom the instance may write to? A list, even an empty one,
+# does; null or no setting means everybody. Comments are dropped before looking.
+recipients_limited() {
+    [ -f "$1" ] && sed -E 's#^[[:space:]]*//.*$##; s#[[:space:]]//.*$##' "$1" | tr '\r\n' '  ' \
+        | grep -qE '"allowedRecipients"[[:space:]]*:[[:space:]]*\['
+}
+
+# Version of an image ($1): its label (set by deploy.bat from `git describe`), or a
+# name made of its id for an image built before versions were labelled.
+image_version() {
+    local version id
+    version="$(docker image inspect -f '{{index .Config.Labels "org.opencontainers.image.version"}}' "$1" 2>/dev/null || true)"
+    if [ -z "${version}" ] || [ "${version}" = "<no value>" ]; then
+        id="$(docker image inspect -f '{{.Id}}' "$1")"
+        id="${id#sha256:}"
+        version="unversioned-${id:0:12}"
+    fi
+    printf '%s' "${version}" | tr -c 'A-Za-z0-9_.-' '-'
+}
+# Write down a version ($1) that has proved to work: the last ${RELEASES_KEPT} are kept.
+record_release() {
+    local lines=""
+    [ -f "${RELEASES}" ] && lines="$(awk -F'\t' -v v="$1" '$1 != v' "${RELEASES}")"
+    lines="$({ [ -z "${lines}" ] || printf '%s\n' "${lines}"; printf '%s\t%s\n' "$1" "$(date -Iseconds)"; } | tail -n "${RELEASES_KEPT}")"
+    printf '%s\n' "${lines}" > "${RELEASES}"
+    chown root:"${APP_GROUP}" "${RELEASES}"
+    chmod 640 "${RELEASES}"
+}
+# Drop the images of versions that are no longer on the list (failed ones included).
+prune_images() {
+    local image
+    docker images --format '{{.Repository}}:{{.Tag}}' "${IMAGE_NAME}" | while read -r image; do
+        [ "${image}" = "${IMAGE_NAME}:latest" ] && continue
+        cut -f1 "${RELEASES}" | grep -qxF -- "${image#"${IMAGE_NAME}:"}" && continue
+        docker rmi "${image}" < /dev/null > /dev/null 2>&1 || true
+    done
+}
+# Start the version that was running before this deploy. Only for a failure BEFORE the
+# schema was touched: after that the previous code may not fit the database.
+restore_previous() {
+    [ -n "${PREV_IMAGE}" ] || return 0
+    warn "Starting the previous version again: ${PREV_IMAGE}"
+    sed -i "s|^TB_IMAGE=.*|TB_IMAGE=${PREV_IMAGE}|" "${APP_DIR}/.env"
+    docker compose up -d || warn "The previous version did not start: the instance is DOWN."
+}
+
+# Give the instance a PostgreSQL role of its own (named after the project) with a fresh
+# password and put it into its DATABASE_URL: the role of the source must not open a clone,
+# nor the other way round. ${1} — "host:port" of the server, ${2} — "?query" or nothing.
+give_own_role() {
+    local password
+    password="$(gen_secret)"
+    DB_USER="${PROJECT_NAME}"
+    [ "${DB_USER}" != "${SRC_DB_USER}" ] || DB_USER="${PROJECT_NAME}_app"
+    sudo -u postgres psql -v ON_ERROR_STOP=1 > /dev/null << SQL
+DO \$\$ BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '${DB_USER}') THEN CREATE ROLE "${DB_USER}" LOGIN; END IF;
+END \$\$;
+ALTER ROLE "${DB_USER}" LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE PASSWORD '${password}';
+SQL
+    upsert_env DATABASE_URL "postgresql://${DB_USER}:${password}@${1}/${DB_NAME}${2}" "${ENV_FILE}"
+    seal_env_file "${ENV_FILE}"
+    ok "Database role '${DB_USER}' has its own password"
+}
+# Make ${DB_USER} the owner of the database and of everything in it. OWNERSHIP, not grants:
+# migrations ALTER these tables and keep their ledger in a schema of its own. Objects of
+# extensions belong to the extension and are left alone.
+own_database() {
+    sudo -u postgres psql -v ON_ERROR_STOP=1 "${DB_NAME}" > /dev/null << SQL
+ALTER DATABASE "${DB_NAME}" OWNER TO "${DB_USER}";
+DO \$\$
+DECLARE r RECORD;
+BEGIN
+  FOR r IN SELECT nspname FROM pg_namespace WHERE nspname !~ '^pg_' AND nspname <> 'information_schema' LOOP
+    EXECUTE format('ALTER SCHEMA %I OWNER TO "${DB_USER}"', r.nspname);
+  END LOOP;
+  -- Tables first: a sequence of a column follows its table and refuses to move alone.
+  FOR r IN SELECT c.oid::regclass AS name, c.relkind FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+           WHERE c.relkind IN ('r', 'p', 'v', 'm', 'S') AND n.nspname !~ '^pg_' AND n.nspname <> 'information_schema'
+             AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.objid = c.oid AND d.deptype = 'e')
+           ORDER BY c.relkind = 'S' LOOP
+    EXECUTE format('ALTER %s %s OWNER TO "${DB_USER}"',
+      CASE r.relkind WHEN 'v' THEN 'VIEW' WHEN 'm' THEN 'MATERIALIZED VIEW' WHEN 'S' THEN 'SEQUENCE' ELSE 'TABLE' END, r.name);
+  END LOOP;
+  FOR r IN SELECT p.oid::regprocedure AS name FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+           WHERE n.nspname !~ '^pg_' AND n.nspname <> 'information_schema'
+             AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.objid = p.oid AND d.deptype = 'e') LOOP
+    EXECUTE format('ALTER ROUTINE %s OWNER TO "${DB_USER}"', r.name);
+  END LOOP;
+  FOR r IN SELECT t.oid::regtype AS name FROM pg_type t JOIN pg_namespace n ON n.oid = t.typnamespace
+           WHERE t.typtype IN ('e', 'd') AND n.nspname !~ '^pg_' AND n.nspname <> 'information_schema'
+             AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.objid = t.oid AND d.deptype = 'e') LOOP
+    EXECUTE format('ALTER TYPE %s OWNER TO "${DB_USER}"', r.name);
+  END LOOP;
+END \$\$;
+SQL
+    ok "'${DB_NAME}' belongs to '${DB_USER}'"
+}
+# Mark the database as holding real people and give the instance new encryption keys. ${1} —
+# the env file with the keys the data is encrypted with now. The mark goes first: a run cut
+# short at any point is finished by the next deploy, which finds the old keys here.
+begin_anonymizing() {
+    local key own
+    if [ -n "$1" ]; then
+        (umask 077; for key in ENCRYPTION_PASSWORD ENCRYPTION_SALT; do
+            printf 'OLD_%s=%s\n' "${key}" "$(read_env "${key}" "$1")"
+        done > "${ANONYMIZE_PENDING}.tmp")
+        mv "${ANONYMIZE_PENDING}.tmp" "${ANONYMIZE_PENDING}"
+    fi
+    for key in ENCRYPTION_PASSWORD ENCRYPTION_SALT; do
+        own="$(read_env "${key}" "${ENV_FILE}")"
+        if [ -z "${own}" ] || [ "${own}" = "$(read_env "OLD_${key}" "${ANONYMIZE_PENDING}")" ]; then
+            upsert_env "${key}" "$(gen_secret)" "${ENV_FILE}"
+        fi
+    done
+    seal_env_file "${ENV_FILE}"
 }
 
 [ "$EUID" -ne 0 ] && error "Run with root privileges: sudo $0 $*"
@@ -175,6 +309,8 @@ session_secret_usable() {
     error "--clone-from and --init-db-from are mutually exclusive: a database is either copied or created empty."
 [ "${RESET_DB}" = true ] && [ -z "${CLONE_FROM}" ] && [ -z "${INIT_DB_FROM}" ] && \
     error "--reset-db requires --clone-from or --init-db-from: this script never drops a database it cannot re-create."
+[ "${ANONYMIZE}" = true ] && [ -z "${CLONE_FROM}" ] && \
+    error "--anonymize requires --clone-from: only a copy may be anonymised, never the database people work in."
 [ -n "${SITE_DOMAIN}" ] && [ -z "${CERTBOT_EMAIL}" ] && \
     error "--domain requires --certbot-email: certbot registers the ACME account against it and sends expiry notices there."
 [ -n "${SEED_ADMIN}" ] && [ -z "${SEED_ADMIN_PW_B64}" ] && \
@@ -184,7 +320,6 @@ info "========================================"
 info "Project:   ${PROJECT_NAME}"
 info "Port:      ${SERVICE_PORT}"
 info "NODE_ENV:  ${NODE_ENV_NAME}"
-info "Image:     ${IMAGE_NAME}:latest"
 [ -n "${CLONE_FROM}" ] && info "DB source: ${CLONE_FROM} (clone if missing, reset=${RESET_DB})"
 [ -n "${INIT_DB_FROM}" ] && info "DB:        empty, created if missing (coordinates from ${INIT_DB_FROM}, reset=${RESET_DB})"
 [ -n "${SITE_DOMAIN}" ] && info "Domain:    ${SITE_DOMAIN} (nginx vhost + Let's Encrypt certificate)"
@@ -196,11 +331,36 @@ info "========================================"
 # ---------------------------------------------------------------------------
 info "Loading Docker image..."
 [ -f "${IMAGE_TAR}" ] || error "Image tar not found: ${IMAGE_TAR}"
+
+# The running image gets a name of its own BEFORE the load: the load moves `latest` away
+# from it, and without a name there would be nothing to go back to.
+PREV_IMAGE=""
+PREV_ID="$(docker inspect -f '{{.Image}}' "${PROJECT_NAME}" 2>/dev/null || true)"
+if [ -n "${PREV_ID}" ]; then
+    # A rebuilt version has a longer tag than its label, so the tag in use wins.
+    PREV_IMAGE="$(sed -n 's/^TB_IMAGE=//p' "${APP_DIR}/.env" 2>/dev/null || true)"
+    if [ -z "${PREV_IMAGE}" ] || [ "${PREV_IMAGE}" = "${IMAGE_NAME}:latest" ] || \
+       [ "$(docker image inspect -f '{{.Id}}' "${PREV_IMAGE}" 2>/dev/null || true)" != "${PREV_ID}" ]; then
+        PREV_IMAGE="${IMAGE_NAME}:$(image_version "${PREV_ID}")"
+        docker tag "${PREV_ID}" "${PREV_IMAGE}"
+    fi
+fi
+
 docker load -i "${IMAGE_TAR}"
-ok "Image loaded: ${IMAGE_NAME}:latest"
+VERSION="$(image_version "${IMAGE_NAME}:latest")"
+NEW_ID="$(docker image inspect -f '{{.Id}}' "${IMAGE_NAME}:latest")"
+TAGGED_ID="$(docker image inspect -f '{{.Id}}' "${IMAGE_NAME}:${VERSION}" 2>/dev/null || true)"
+if [ -n "${TAGGED_ID}" ] && [ "${TAGGED_ID}" != "${NEW_ID}" ]; then
+    # Another build of the same version: the image already saved under it stays.
+    SHORT_ID="${NEW_ID#sha256:}"
+    VERSION="${VERSION}-${SHORT_ID:0:12}"
+fi
+IMAGE="${IMAGE_NAME}:${VERSION}"
+docker tag "${IMAGE_NAME}:latest" "${IMAGE}"
+ok "Image loaded: ${IMAGE}"
 
 info "Validating Docker image entrypoint..."
-docker run --rm --entrypoint /bin/sh "${IMAGE_NAME}:latest" -c \
+docker run --rm --entrypoint /bin/sh "${IMAGE}" -c \
     'test -f /app/docker/entrypoint.sh &&
      test -x /app/docker/entrypoint.sh &&
      ! head -n 1 /app/docker/entrypoint.sh | grep -q "$(printf "\r")"' \
@@ -250,13 +410,16 @@ ok "  app:   ${APP_DIR}  (root:${APP_GROUP} 2750)"
 ok "  logs:  ${LOG_DIR}  (${APP_UID}:${APP_GROUP} 2770)"
 ok "  data:  ${DATA_DIR}  (${APP_UID}:${APP_GROUP} 2770)"
 
+# The first deploy that keeps a list enters the version it replaces, whatever comes of
+# this one: that version has been working here.
+if [ ! -f "${RELEASES}" ] && [ -n "${PREV_IMAGE}" ]; then record_release "${PREV_IMAGE#"${IMAGE_NAME}:"}"; fi
+
 # ---------------------------------------------------------------------------
 # 4. Secrets (env/.env) — HOST-OWNED, never overwritten by a deploy
 #
 # First deploy takes them from the package; an instance with --clone-from that
-# got no secrets of its own inherits the source instance's file (its DATABASE_URL
-# and encryption keys are aligned below — the clone is encrypted with the source
-# keys, so reusing them is what makes the cloned emails decryptable).
+# got no secrets of its own starts from the source instance's file; its database
+# role, encryption keys and session secret are replaced by its own below.
 # ---------------------------------------------------------------------------
 info "Deploying secrets (env/.env)..."
 
@@ -266,8 +429,8 @@ if [ ! -f "${ENV_FILE}" ]; then
     if [ -f "${ENV_SRC}" ]; then
         cp "${ENV_SRC}" "${ENV_FILE}"
         ok "env/.env deployed from the package (new)"
-    elif [ -n "${CLONE_FROM}" ] && [ -f "/srv/app/${CLONE_FROM}/env/.env" ]; then
-        cp "/srv/app/${CLONE_FROM}/env/.env" "${ENV_FILE}"
+    elif [ -n "${CLONE_FROM}" ] && [ -f "${SRV_ROOT}/app/${CLONE_FROM}/env/.env" ]; then
+        cp "${SRV_ROOT}/app/${CLONE_FROM}/env/.env" "${ENV_FILE}"
         ok "env/.env derived from ${CLONE_FROM} (new)"
     elif [ -n "${INIT_DB_FROM}" ]; then
         # A mirror starts with an EMPTY secrets file rather than a copy: the block
@@ -276,7 +439,7 @@ if [ ! -f "${ENV_FILE}" ]; then
         # Copying the source file would drag its DATABASE_URL and encryption keys
         # along, and an instance holding production's keys is a leak with no upside:
         # it has no production data to decrypt.
-        [ -f "/srv/app/${INIT_DB_FROM}/env/.env" ] || \
+        [ -f "${SRV_ROOT}/app/${INIT_DB_FROM}/env/.env" ] || \
             error "Source instance secrets not found: /srv/app/${INIT_DB_FROM}/env/.env
        --init-db-from borrows the PostgreSQL coordinates from that instance, so it must be deployed first."
         printf '%s\n' \
@@ -309,7 +472,7 @@ sed -i -E '/^(PORT|NODE_ENV)=/d' "${ENV_FILE}"
 # Done here, before the database section, because that section reads DATABASE_URL
 # from this file like it does for every other instance.
 if [ -n "${INIT_DB_FROM}" ]; then
-    SRC_ENV="/srv/app/${INIT_DB_FROM}/env/.env"
+    SRC_ENV="${SRV_ROOT}/app/${INIT_DB_FROM}/env/.env"
     [ -f "${SRC_ENV}" ] || error "Source instance secrets not found: ${SRC_ENV}"
     SRC_URL="$(read_env DATABASE_URL "${SRC_ENV}")"
     [ -n "${SRC_URL}" ] || error "DATABASE_URL not found in ${SRC_ENV}"
@@ -373,6 +536,20 @@ fi
 # secrets off world-read.
 seal_env_file "${ENV_FILE}"
 
+# A clone signs its sessions with a secret of its OWN: under the source's one a session
+# cookie of either instance would be accepted by the other. Replaced once — after that the
+# two differ — and everybody signed in to the clone has to sign in again.
+if [ -n "${CLONE_FROM}" ]; then
+    SRC_SECRETS="${SRV_ROOT}/app/${CLONE_FROM}/env/.env"
+    OWN_SECRET="$(session_secret_of "${ENV_FILE}")"
+    if [ -z "${OWN_SECRET}" ] || \
+       { [ -f "${SRC_SECRETS}" ] && [ "${OWN_SECRET}" = "$(session_secret_of "${SRC_SECRETS}")" ]; }; then
+        upsert_env SESSION_SECRET "$(gen_secret)" "${ENV_FILE}"
+        seal_env_file "${ENV_FILE}"
+        ok "SESSION_SECRET generated: a clone must not share it with ${CLONE_FROM}"
+    fi
+fi
+
 # The app does not start on such a secret. Said HERE, while the previous version is
 # still running: past `docker compose down` the instance would simply stay down.
 session_secret_usable "${ENV_FILE}" || \
@@ -380,6 +557,18 @@ session_secret_usable "${ENV_FILE}" || \
        Put a random value there and re-run (every signed-in user will have to sign in again):
          openssl rand -hex 32
        The running version has not been touched."
+
+# A clone holds the addresses of real people. Without a list of recipients its letters
+# would go to them, so the deploy stops while the previous version is still running.
+if [ -n "${CLONE_FROM}" ]; then
+    RECIPIENTS_CONFIG="${PACKAGE_DIR}/${CONFIG_FILE_REL}"
+    [ -f "${RECIPIENTS_CONFIG}" ] || RECIPIENTS_CONFIG="${APP_DIR}/${CONFIG_FILE_REL}"
+    recipients_limited "${RECIPIENTS_CONFIG}" || \
+        error "email.allowedRecipients is not a list in ${CONFIG_FILE_REL}.
+       This instance holds a copy of ${CLONE_FROM}: its letters would reach real people.
+       List the addresses allowed to receive mail (an empty list stops all mail) and deploy again.
+       The running version has not been touched."
+fi
 
 # ---------------------------------------------------------------------------
 # 5. Non-secret config — the REPO is the source of truth, refreshed every deploy
@@ -448,7 +637,76 @@ find "${CONFIG_DIR}" -type f -exec chmod 644 {} +
 ok "Config ready: ${CONFIG_DIR}  (repo is the source of truth; each deploy refreshes it)"
 
 # ---------------------------------------------------------------------------
-# 6. Compose file + its variables
+# 6. Database coordinates and the copy before migrations
+#
+# Everything here only looks, so a refusal leaves the previous version running. The
+# copy itself is taken after the stop (section 7a), when nobody writes any more.
+# ---------------------------------------------------------------------------
+DATABASE_URL="$(read_env DATABASE_URL "${ENV_FILE}")"
+[ -n "${DATABASE_URL}" ] || error "DATABASE_URL not found in ${ENV_FILE}"
+
+DB_NAME="${DATABASE_URL##*/}"
+DB_NAME="${DB_NAME%%\?*}"
+DB_URL_NOSCHEME="${DATABASE_URL#*://}"
+DB_USER="${DB_URL_NOSCHEME%%:*}"
+[ -n "${DB_NAME}" ] || error "Cannot parse the database name from DATABASE_URL"
+
+if [ -n "${CLONE_FROM}" ]; then
+    SRC_ENV="${SRV_ROOT}/app/${CLONE_FROM}/env/.env"
+    [ -f "${SRC_ENV}" ] || error "Source instance secrets not found: ${SRC_ENV}"
+    SRC_URL="$(read_env DATABASE_URL "${SRC_ENV}")"
+    [ -n "${SRC_URL}" ] || error "DATABASE_URL not found in ${SRC_ENV}"
+    SRC_DB_NAME="${SRC_URL##*/}"; SRC_DB_NAME="${SRC_DB_NAME%%\?*}"
+    SRC_DB_USER="${SRC_URL#*://}"; SRC_DB_USER="${SRC_DB_USER%%:*}"
+    [ "${SRC_DB_NAME}" != "${PROJECT_NAME}" ] || \
+        error "The database of ${CLONE_FROM} is named like this instance: a copy would replace the original."
+
+    # A cloned instance never points at the source database, whatever its secrets say.
+    # Nothing else of the source gets in: keys and role are the instance's own.
+    if [ "${DB_NAME}" != "${PROJECT_NAME}" ]; then
+        DB_URL_QUERY=""
+        [[ "${DATABASE_URL}" == *\?* ]] && DB_URL_QUERY="?${DATABASE_URL#*\?}"
+        DB_NAME="${PROJECT_NAME}"
+        DATABASE_URL="${DATABASE_URL%/*}/${DB_NAME}${DB_URL_QUERY}"
+        upsert_env DATABASE_URL "${DATABASE_URL}" "${ENV_FILE}"
+        seal_env_file "${ENV_FILE}"
+        ok "DATABASE_URL points at the instance's own database: ${DB_NAME}"
+    fi
+fi
+
+info "Database: ${DB_NAME} (user ${DB_USER})"
+
+command -v psql > /dev/null 2>&1 || \
+    error "psql not found on this host — the database tooling below (existence check, clone) needs it."
+
+DB_EXISTS="$(sudo -u postgres psql -tAc "SELECT 1 FROM pg_database WHERE datname='${DB_NAME}'" 2>/dev/null || true)"
+DB_EXISTS="${DB_EXISTS// /}"
+
+DUMP_NEEDED=false
+if [ "${DB_EXISTS}" = "1" ] && [ "${RESET_DB}" != true ]; then
+    # The migrator decides by time, and so does this question.
+    LAST_APPLIED="$(sudo -u postgres psql -d "${DB_NAME}" -tAc \
+        'SELECT coalesce(max(created_at), 0) FROM drizzle.__drizzle_migrations' < /dev/null 2>/dev/null | tr -d '[:space:]' || true)"
+    PENDING="$(docker run --rm --entrypoint node "${IMAGE}" dist/migrate.cjs --pending-after "${LAST_APPLIED:-0}")" || \
+        error "Cannot list the migrations of ${VERSION}. The running version has not been touched."
+    if [ -n "${PENDING}" ]; then
+        DUMP_NEEDED=true
+        info "Migrations to apply:"
+        printf '%s\n' "${PENDING}"
+        mkdir -p "${BACKUP_DIR}"
+        chmod 700 "${BACKUP_DIR}"
+        # The size of the database is the upper bound: a copy is compressed.
+        DB_BYTES="$(sudo -u postgres psql -tAc "SELECT pg_database_size('${DB_NAME}')" < /dev/null | tr -d '[:space:]')"
+        FREE_BYTES="$(df --output=avail -B1 "${BACKUP_DIR}" | tail -n1 | tr -d '[:space:]')"
+        [ "${FREE_BYTES}" -gt "${DB_BYTES}" ] || \
+            error "Not enough space for a copy of the database in ${BACKUP_DIR}:
+       ${DB_BYTES} bytes needed, ${FREE_BYTES} free. Free some space and deploy again.
+       The running version has not been touched."
+    fi
+fi
+
+# ---------------------------------------------------------------------------
+# 7. Compose file + its variables
 #
 # The compose file is copied verbatim (same file for every instance); everything
 # instance-specific lives in the generated .env that compose reads from the
@@ -465,7 +723,7 @@ cat > "${APP_DIR}/.env" << EOF
 # This file configures compose only; the application's secrets are env/.env.
 # Edit + 'docker compose up -d' to change the port or bind address.
 TB_PROJECT=${PROJECT_NAME}
-TB_IMAGE=${IMAGE_NAME}:latest
+TB_IMAGE=${IMAGE}
 TB_PORT=${SERVICE_PORT}
 TB_NODE_ENV=${NODE_ENV_NAME}
 TB_CONFIG_FILE=${CONFIG_FILE_REL}
@@ -477,11 +735,34 @@ chmod 640 "${APP_DIR}/.env"
 chmod 644 "${APP_DIR}/docker-compose.yml"
 ok "docker-compose.yml + .env written to ${APP_DIR}"
 
+# Kept next to the instance: it is needed when the deploy package is long gone.
+if [ -f "${PACKAGE_DIR}/rollback.sh" ]; then
+    sed 's/\r$//' "${PACKAGE_DIR}/rollback.sh" > "${APP_DIR}/rollback.sh"
+    chown root:"${APP_GROUP}" "${APP_DIR}/rollback.sh"
+    chmod 750 "${APP_DIR}/rollback.sh"
+fi
+
 cd "${APP_DIR}"
 docker compose down --remove-orphans 2>/dev/null || true
 
 # ---------------------------------------------------------------------------
-# 7. Database — THE ONLY PART THAT DIFFERS BETWEEN INSTANCES
+# 7a. The copy of the database
+# ---------------------------------------------------------------------------
+if [ "${DUMP_NEEDED}" = true ]; then
+    DB_DUMP="${BACKUP_DIR}/${DB_NAME}-$(date +%Y%m%d-%H%M%S)-before-${VERSION}.dump"
+    info "Copying '${DB_NAME}' to ${DB_DUMP}..."
+    if ! (umask 077; sudo -u postgres pg_dump -Fc "${DB_NAME}" > "${DB_DUMP}.partial"); then
+        rm -f "${DB_DUMP}.partial"
+        restore_previous
+        error "The database could not be copied (see above); no migration was applied."
+    fi
+    mv "${DB_DUMP}.partial" "${DB_DUMP}"
+    { ls -1t "${BACKUP_DIR}"/*.dump | tail -n +$((BACKUPS_KEPT + 1)) | xargs -r rm -f; } || true
+    ok "Database copied (the last ${BACKUPS_KEPT} copies are kept)"
+fi
+
+# ---------------------------------------------------------------------------
+# 7b. Database — THE ONLY PART THAT DIFFERS BETWEEN INSTANCES
 #
 # Without --clone-from the database must already exist (production is never
 # created implicitly). With --clone-from a MISSING database is created and cloned
@@ -489,54 +770,11 @@ docker compose down --remove-orphans 2>/dev/null || true
 # is left alone unless --reset-db is given. Both paths then run the same
 # migrations, so schema handling is identical everywhere.
 # ---------------------------------------------------------------------------
-DATABASE_URL="$(read_env DATABASE_URL "${ENV_FILE}")"
-[ -n "${DATABASE_URL}" ] || error "DATABASE_URL not found in ${ENV_FILE}"
-
-DB_NAME="${DATABASE_URL##*/}"
-DB_NAME="${DB_NAME%%\?*}"
-DB_URL_NOSCHEME="${DATABASE_URL#*://}"
-DB_USER="${DB_URL_NOSCHEME%%:*}"
-[ -n "${DB_NAME}" ] || error "Cannot parse the database name from DATABASE_URL"
-
-if [ -n "${CLONE_FROM}" ]; then
-    # A cloned instance must not point at the source database: force its own name
-    # (the project name) and inherit the source's encryption keys, otherwise the
-    # cloned, source-encrypted emails cannot be decrypted.
-    SRC_ENV="/srv/app/${CLONE_FROM}/env/.env"
-    [ -f "${SRC_ENV}" ] || error "Source instance secrets not found: ${SRC_ENV}"
-    SRC_URL="$(read_env DATABASE_URL "${SRC_ENV}")"
-    [ -n "${SRC_URL}" ] || error "DATABASE_URL not found in ${SRC_ENV}"
-
-    SRC_DB_NAME="${SRC_URL##*/}"; SRC_DB_NAME="${SRC_DB_NAME%%\?*}"
-    DB_NAME="${PROJECT_NAME}"
-    DB_URL_PREFIX="${SRC_URL%/*}"
-    DB_URL_QUERY=""
-    [[ "${SRC_URL}" == *\?* ]] && DB_URL_QUERY="?${SRC_URL#*\?}"
-    DATABASE_URL="${DB_URL_PREFIX}/${DB_NAME}${DB_URL_QUERY}"
-    DB_URL_NOSCHEME="${DATABASE_URL#*://}"
-    DB_USER="${DB_URL_NOSCHEME%%:*}"
-
-    upsert_env DATABASE_URL "${DATABASE_URL}" "${ENV_FILE}"
-    for key in ENCRYPTION_PASSWORD ENCRYPTION_SALT; do
-        value="$(read_env "${key}" "${SRC_ENV}")"
-        [ -n "${value}" ] && upsert_env "${key}" "${value}" "${ENV_FILE}"
-    done
-    seal_env_file "${ENV_FILE}"
-    ok "Secrets aligned to the clone: DATABASE_URL -> .../${DB_NAME}, ENCRYPTION_* from ${CLONE_FROM}"
-fi
-
-info "Database: ${DB_NAME} (user ${DB_USER})"
-
-command -v psql > /dev/null 2>&1 || \
-    error "psql not found on this host — the database tooling below (existence check, clone) needs it."
-
-DB_EXISTS="$(sudo -u postgres psql -tAc "SELECT 1 FROM pg_database WHERE datname='${DB_NAME}'" 2>/dev/null || true)"
-DB_EXISTS="${DB_EXISTS// /}"
-
 # Whether THIS run brought the database into existence. The seeding step keys off
 # it: a bootstrap login belongs to an empty database, never to one that has been
 # in use — otherwise every redeploy would silently reset a live password.
 DB_CREATED=false
+ANONYMIZING=false
 
 if [ "${DB_EXISTS}" = "1" ] && [ "${RESET_DB}" = true ]; then
     info "Terminating connections to '${DB_NAME}'..."
@@ -550,38 +788,38 @@ fi
 
 if [ "${DB_EXISTS}" = "1" ]; then
     ok "Database '${DB_NAME}' exists — keeping data"
+    if [ "${ANONYMIZE}" = true ] || [ -f "${ANONYMIZE_PENDING}" ]; then
+        ANONYMIZING=true
+        # Already marked: the mark keeps the right keys, the secrets may hold the new ones.
+        if [ -f "${ANONYMIZE_PENDING}" ]; then begin_anonymizing ""; else begin_anonymizing "${ENV_FILE}"; fi
+        DB_HOST="${DATABASE_URL%%\?*}"; DB_HOST="${DB_HOST%/*}"
+        DB_URL_QUERY=""
+        [[ "${DATABASE_URL}" == *\?* ]] && DB_URL_QUERY="?${DATABASE_URL#*\?}"
+        give_own_role "${DB_HOST##*@}" "${DB_URL_QUERY}"
+        own_database
+    fi
 elif [ -n "${CLONE_FROM}" ]; then
     info "Creating '${DB_NAME}' and cloning from '${SRC_DB_NAME}' (may take a while)..."
+    ANONYMIZING=true
+    begin_anonymizing "${SRC_ENV}"
+    DB_HOST="${SRC_URL%%\?*}"; DB_HOST="${DB_HOST%/*}"
+    DB_URL_QUERY=""
+    [[ "${SRC_URL}" == *\?* ]] && DB_URL_QUERY="?${SRC_URL#*\?}"
+    give_own_role "${DB_HOST##*@}" "${DB_URL_QUERY}"
+
+    DUMP_FILE="$(mktemp "/tmp/pg_dump_${SRC_DB_NAME}.XXXXXX.sql")"
+    CLONED=false
+    # The whole source database in one file: it must not outlive this run, failed or not.
+    # Neither must half a copy: the next deploy would take it for the instance's database.
+    trap 'rm -f "${DUMP_FILE}"; [ "${CLONED}" = true ] || sudo -u postgres dropdb --if-exists "${DB_NAME}"' EXIT
     sudo -u postgres createdb "${DB_NAME}"
-    DUMP_FILE="$(mktemp /tmp/pg_dump_${SRC_DB_NAME}.XXXXXX.sql)"
     sudo -u postgres pg_dump --no-owner --no-privileges "${SRC_DB_NAME}" > "${DUMP_FILE}"
     sudo -u postgres psql "${DB_NAME}" < "${DUMP_FILE}" > /dev/null
     rm -f "${DUMP_FILE}"
     ok "Database cloned: ${SRC_DB_NAME} -> ${DB_NAME}"
-
-    # After a --no-owner restore every object belongs to postgres. The app user
-    # needs OWNERSHIP (not just grants) so migrations can ALTER these tables, and
-    # CREATE on the DATABASE because the migrator keeps its ledger in a
-    # separate `drizzle` schema.
-    info "Reassigning ownership of '${DB_NAME}' to '${DB_USER}'..."
-    sudo -u postgres psql -v ON_ERROR_STOP=1 "${DB_NAME}" << SQL
-GRANT CREATE ON DATABASE "${DB_NAME}" TO "${DB_USER}";
-GRANT USAGE, CREATE ON SCHEMA public TO "${DB_USER}";
-DO \$\$
-DECLARE r RECORD;
-BEGIN
-  FOR r IN SELECT tablename FROM pg_tables WHERE schemaname='public' LOOP
-    EXECUTE format('ALTER TABLE public.%I OWNER TO "${DB_USER}"', r.tablename);
-  END LOOP;
-  FOR r IN SELECT sequencename FROM pg_sequences WHERE schemaname='public' LOOP
-    EXECUTE format('ALTER SEQUENCE public.%I OWNER TO "${DB_USER}"', r.sequencename);
-  END LOOP;
-  FOR r IN SELECT viewname FROM pg_views WHERE schemaname='public' LOOP
-    EXECUTE format('ALTER VIEW public.%I OWNER TO "${DB_USER}"', r.viewname);
-  END LOOP;
-END \$\$;
-SQL
-    ok "Ownership reassigned to '${DB_USER}'"
+    # After a --no-owner restore every object belongs to postgres.
+    own_database
+    CLONED=true
     DB_CREATED=true
 elif [ -n "${INIT_DB_FROM}" ]; then
     # An EMPTY database, owned by the app role from the start — no restore happened,
@@ -605,7 +843,7 @@ else
 fi
 
 # ---------------------------------------------------------------------------
-# 7b. Let the container reach a host-local PostgreSQL (idempotent)
+# 7c. Let the container reach a host-local PostgreSQL (idempotent)
 #
 # BEFORE the first database access — which is a correction, not a preference. This
 # used to run after the application had started, and that worked only for an
@@ -623,7 +861,7 @@ fi
 # of all) is one the app — UID 1500 — can no longer write to. That is how the first
 # deploy with the file sink left app.log root-owned and the running app logging nowhere.
 DOCKER_NETWORK="${PROJECT_NAME}_default"
-# Compose creates the network on its first `run`; none has happened yet (section 6
+# Compose creates the network on its first `run`; none has happened yet (section 7
 # ended with `down`), so materialise it with a no-op container to learn the subnet.
 docker network inspect "${DOCKER_NETWORK}" > /dev/null 2>&1 || \
     docker compose run --rm -T --no-deps --user nodejs --entrypoint sh app -c 'true' > /dev/null 2>&1 || true
@@ -701,9 +939,32 @@ if ! docker compose run --rm -T --no-deps --user nodejs --entrypoint sh app \
     warn "     cd ${APP_DIR} && docker compose run --rm -T --no-deps --user nodejs --entrypoint sh \\"
     warn "       app -c 'node scripts/db/run-sql.cjs drizzle/baseline-existing-db.sql'"
     warn "  See drizzle/README.md."
+    [ "${DUMP_NEEDED}" = true ] && warn "  The copy of the database taken before the migrations: ${DB_DUMP}"
     error "Aborting before start — the schema is not in a known state."
 fi
 ok "DB migrations applied"
+
+# ---------------------------------------------------------------------------
+# 8a. A copy of the production database is anonymised before anybody can see it
+#
+# After the migrations, because the step knows only the present schema. The old keys go
+# through the environment: on the command line they would show in the process list.
+# ---------------------------------------------------------------------------
+if [ "${ANONYMIZING}" = true ]; then
+    info "Anonymising '${DB_NAME}'..."
+    OLD_ENCRYPTION_PASSWORD="$(read_env OLD_ENCRYPTION_PASSWORD "${ANONYMIZE_PENDING}")"
+    OLD_ENCRYPTION_SALT="$(read_env OLD_ENCRYPTION_SALT "${ANONYMIZE_PENDING}")"
+    export OLD_ENCRYPTION_PASSWORD OLD_ENCRYPTION_SALT
+    docker compose run --rm -T --no-deps --user nodejs -e OLD_ENCRYPTION_PASSWORD -e OLD_ENCRYPTION_SALT \
+        --entrypoint sh app -c "node dist/anonymize-clone.cjs --database ${DB_NAME} --source-database ${SRC_DB_NAME} > /tmp/anonymize.log 2>&1; ec=\$?; cat /tmp/anonymize.log; exit \$ec" || \
+        error "Anonymising FAILED — see above. The database still holds real people, so the application was NOT started.
+       Fix the cause and deploy again: the step will be repeated."
+    unset OLD_ENCRYPTION_PASSWORD OLD_ENCRYPTION_SALT
+    rm -f "${ANONYMIZE_PENDING}"
+    # The copies taken before hold the same people, under keys that are gone.
+    rm -f "${BACKUP_DIR}"/*.dump
+    ok "Database anonymised; earlier copies of it are removed"
+fi
 
 # ---------------------------------------------------------------------------
 # 8b. Data step that SQL cannot express: canonical page text
@@ -874,17 +1135,20 @@ done
 
 if [ "${HEALTH}" = "healthy" ] || [ "${HEALTH}" = "none" ]; then
     ok "Service is up"
+    record_release "${VERSION}"
+    prune_images
 else
     warn "Container is not healthy after ~5 min (status: ${HEALTH:-unknown}). Recent logs:"
     docker compose logs --tail 30 || true
-    error "Deployment finished but the service is not healthy — investigate before announcing it."
+    error "Deployment finished but the service is not healthy — investigate before announcing it.
+       To return to a version that worked: sudo bash ${APP_DIR}/rollback.sh ${PROJECT_NAME}"
 fi
 
 # ---------------------------------------------------------------------------
-# 11. (was: pg_hba for the docker subnet — moved to step 7b)
+# 11. (was: pg_hba for the docker subnet — moved to step 7c)
 #
 # It has to happen BEFORE the migrations, not after the app is up: here it was too
-# late to help the very instance that needs it. See step 7b for the full story.
+# late to help the very instance that needs it. See step 7c for the full story.
 # ---------------------------------------------------------------------------
 
 # ---------------------------------------------------------------------------
@@ -950,6 +1214,7 @@ else
 fi
 [ -n "${SEED_ADMIN}" ] && [ "${SEED_NEEDED}" = true ] && \
     info "Login:   ${SEED_ADMIN} (password as given to the deploy)"
+info "Version: ${VERSION}   (return to another: sudo bash ${APP_DIR}/rollback.sh ${PROJECT_NAME})"
 info "Logs:    cd ${APP_DIR} && docker compose logs -f"
 info "Config:  nano ${CONFIG_DIR}/$(basename "${CONFIG_FILE_REL}") && docker compose restart"
 info "         (repo is the source of truth — every deploy refreshes it)"

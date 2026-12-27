@@ -81,16 +81,6 @@ async function isRecording(packageId: string | null | undefined): Promise<boolea
   return (await storage.getScormPackage(packageId))?.isActive === true;
 }
 
-/** Deactivate the telemetry package of a link, if it has one; a failure is logged, not thrown. */
-async function deactivatePackage(packageId: string | null | undefined): Promise<void> {
-  if (!packageId) return;
-  try {
-    await storage.updateScormPackage(packageId, { isActive: false });
-  } catch (error) {
-    logger.warn(`Public link package ${packageId} not deactivated: ${(error as Error).message}`, "public-link");
-  }
-}
-
 router.get("/:id/public-link", ...gate, async (req, res) => {
   try {
     const [link, published, groups] = await Promise.all([
@@ -123,25 +113,27 @@ router.post("/:id/public-link", ...gate, async (req, res) => {
     if ("error" in picked) return res.status(400).json({ error: picked.error, field: "groupId" });
     const group = picked.group;
 
-    const previous = await storage.getTestPublicLink(test.id);
-    await deactivatePackage(previous?.packageId);
-
     const packageId = randomUUID();
-    await storage.createScormPackage({
-      id: packageId,
-      testId: test.id,
-      testTitle: test.title,
-      testMode: test.mode || "standard",
-      secretKey: randomBytes(32).toString("hex"),
-      // Same-origin: the package is served by this server under /p/:token.
-      apiBaseUrl: "",
-      exportedAt: new Date(),
-      createdBy: req.session.userId!,
-      isActive: true,
-    });
-
     const token = randomBytes(32).toString("hex");
-    await storage.upsertTestPublicLink(test.id, token, req.session.userId!, { groupId: group?.id ?? null, packageId });
+    // The old link keeps working until the new one is there with everything it needs.
+    await storage.replaceTestPublicLink({
+      testId: test.id,
+      token,
+      createdBy: req.session.userId!,
+      groupId: group?.id ?? null,
+      pkg: {
+        id: packageId,
+        testId: test.id,
+        testTitle: test.title,
+        testMode: test.mode || "standard",
+        secretKey: randomBytes(32).toString("hex"),
+        // Same-origin: the package is served by this server under /p/:token.
+        apiBaseUrl: "",
+        exportedAt: new Date(),
+        createdBy: req.session.userId!,
+        isActive: true,
+      },
+    });
     logger.info(
       `Public link issued: test=${test.id} group=${group?.id ?? "none"} package=${packageId} by user=${req.session.userId}`,
       "public-link",
@@ -161,9 +153,7 @@ router.post("/:id/public-link", ...gate, async (req, res) => {
 
 router.delete("/:id/public-link", ...gate, async (req, res) => {
   try {
-    const link = await storage.getTestPublicLink(req.params.id);
-    await deactivatePackage(link?.packageId);
-    await storage.deleteTestPublicLink(req.params.id);
+    await storage.removeTestPublicLink(req.params.id);
     logger.info(`Public link disabled: test=${req.params.id} by user=${req.session.userId}`, "public-link");
     const [published, groups] = await Promise.all([isPublished(req.params.id), groupOptions()]);
     res.json({ url: null, published, recording: false, group: null, groups });

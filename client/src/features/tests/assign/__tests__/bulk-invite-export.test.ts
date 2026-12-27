@@ -40,7 +40,7 @@ describe("buildLinksWorkbook", () => {
           magicLink: "https://host/access/abc", delivered: false,
         },
       ],
-      expiresAt: "2026-09-01T00:00:00.000Z",
+      expiresAt: "2026-09-01",
     });
 
     const rows = await readSheetRows(buf);

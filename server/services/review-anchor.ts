@@ -18,6 +18,7 @@
 
 import { storage } from "../storage";
 import type { ReviewAnchor } from "@shared/review/anchor";
+import { contentPageTitle } from "./content-page-title";
 import { questionReviewHash, sha256 } from "./review-content-hash";
 
 /** Что сохраняется рядом с комментарием в момент создания. */
@@ -33,36 +34,6 @@ const LABEL_MAX = 160;
 function clamp(value: string, max: number): string {
   const text = value.replace(/\s+/g, " ").trim();
   return text.length <= max ? text : text.slice(0, max - 1).trimEnd() + "…";
-}
-
-/** Подписи системных страниц, когда автор не задал собственный заголовок. */
-const PAGE_KIND_LABEL: Record<string, string> = {
-  start: "Стартовая",
-  intro: "Вводная",
-  info: "Информационная",
-  summary: "Итоговая",
-  results: "Итоги теста",
-  review: "Обзор",
-  "section-results": "Итоги раздела",
-  router: "Выбор темы",
-  questions: "Вопросы",
-};
-
-/**
- * Заголовок страницы контента. Собственного поля `title` у страницы нет — текст
- * живёт в значениях плейсхолдеров варианта, поэтому правило берётся то же, что в
- * редакторе структуры (`start-pages-section.tsx`): `title`, затем `heading`, затем
- * подпись вида страницы. Вторая конвенция здесь недопустима: страница называлась бы
- * в списке комментариев иначе, чем в самом редакторе.
- */
-function contentPageTitle(page: { valuesJson?: unknown; kind?: string }): string {
-  const values = (page.valuesJson as { values?: Record<string, unknown> } | undefined)?.values ?? {};
-  return (
-    (values.title as string | undefined) ||
-    (values.heading as string | undefined) ||
-    (page.kind ? PAGE_KIND_LABEL[page.kind] : undefined) ||
-    "Страница"
-  );
 }
 
 /**

@@ -337,58 +337,62 @@ export async function buildSnapshotContent(
   };
 }
 
-/**
- * Creates the next snapshot for a test (version = latest + 1) and persists it.
- * Returns the new snapshot id, or null if the test is missing.
- */
-export async function createTestSnapshot(
-  testId: string,
-  publishedBy: string | null,
-): Promise<string | null> {
-  const content = await buildSnapshotContent(testId);
-  if (!content) return null;
-  const latest = await storage.getLatestSnapshot(testId);
-  const version = (latest?.version ?? 0) + 1;
-  const row = await storage.createTestSnapshot({ testId, version, contentJson: content, publishedBy });
-
-  // Медиатека: index the frozen deliverable NOW that it is fixed in the DB. Without
-  // this, an asset that only survives inside the published snapshot (replaced or
-  // removed from live content since) reads as an orphan and can be deleted out from
-  // under an in-flight/delivered attempt (spec §8.2/§4.3). Best-effort like every
-  // other save-path sync — a failed index write must not fail publication, since the
-  // full re-sync (`reindexAllUsages`) is the safety net.
-  try {
-    await syncEntityUsages("snapshot", row.id, content);
-  } catch (error) {
-    logger.error(`Media usage sync failed for snapshot ${row.id}: ${(error as Error).message}`, "test-snapshot");
-  }
-
-  await pruneSnapshots(testId, row.id);
-  return row.id;
+/** The next publication of a test, assembled but not written yet. */
+export interface PreparedRelease {
+  testId: string;
+  /** `tests.version` the content was read at: an edit made since then means the content is stale. */
+  testVersion: number;
+  /** Whether the test was in the archive when the content was read. */
+  archived: boolean;
+  /** The publication version this release becomes: the latest one plus one. */
+  version: number;
+  /** What the learner gets; its test row already says `published`. */
+  content: TestSnapshotContent;
 }
 
 /**
- * Retention (FR-17): keep the active snapshot plus any still referenced by an
- * attempt; delete the rest. Called after a new snapshot is created so stale
- * versions no in-flight attempt plays do not accumulate.
+ * Assembles the next publication of a test. Nothing is published here: the version, the status and
+ * whatever goes with them are written together by `storage.commitRelease`, which refuses a release
+ * that went stale in the meantime. That is what lets a SCORM package be built BEFORE the test is
+ * published — a build that fails leaves the test as it was.
+ *
+ * The content goes through JSON, the way it will be read back from the database: a package baked
+ * from a release is then the same as one baked later from the stored version.
+ *
+ * @param testId the test
+ * @returns the release; `null` when there is no such test
  */
-export async function pruneSnapshots(testId: string, keepId: string): Promise<void> {
-  const [all, referenced] = await Promise.all([
-    storage.getSnapshotsForTest(testId),
-    storage.getReferencedSnapshotIds(testId),
-  ]);
-  const keep = new Set<string>([keepId, ...referenced]);
-  for (const snap of all) {
-    if (keep.has(snap.id)) continue;
-    await storage.deleteSnapshotById(snap.id);
-    // Медиатека: the deleted snapshot's own usage rows have no FK cascade onto
-    // `media_usages` (deliberate — see shared/schema.ts), so clear them here or
-    // they dangle, pointing at a snapshot id that no longer exists.
-    try {
-      await syncEntityUsages("snapshot", snap.id, null);
-    } catch (error) {
-      logger.error(`Media usage sync failed for snapshot ${snap.id}: ${(error as Error).message}`, "test-snapshot");
-    }
+export async function prepareRelease(testId: string): Promise<PreparedRelease | null> {
+  const content = await buildSnapshotContent(testId);
+  if (!content) return null;
+  const [latest] = await storage.getSnapshotVersions(testId);
+  return {
+    testId,
+    testVersion: content.test.version,
+    archived: content.test.status === "archived",
+    version: (latest?.version ?? 0) + 1,
+    content: JSON.parse(JSON.stringify({
+      ...content,
+      test: { ...content.test, status: "published", published: true },
+    })) as TestSnapshotContent,
+  };
+}
+
+/**
+ * Медиатека: index the frozen deliverable now that it is fixed in the DB. Without this, an asset
+ * that only survives inside the published version (replaced or removed from live content since)
+ * reads as an orphan and can be deleted out from under a delivered attempt (spec §8.2/§4.3). Best
+ * effort like every other save-path sync: the version is already published, and the full re-sync
+ * (`reindexAllUsages`) is the safety net.
+ *
+ * @param snapshotId the version that has just been written
+ * @param content its content
+ */
+export async function indexReleaseMedia(snapshotId: string, content: TestSnapshotContent): Promise<void> {
+  try {
+    await syncEntityUsages("snapshot", snapshotId, content);
+  } catch (error) {
+    logger.error(`Media usage sync failed for snapshot ${snapshotId}: ${(error as Error).message}`, "test-snapshot");
   }
 }
 

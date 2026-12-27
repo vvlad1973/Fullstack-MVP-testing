@@ -4,7 +4,7 @@
  * Unit tests of the snapshot read facade (PRD-15 block B, T-14): the
  * snapshotDataSource serves the runtime's storage getters purely from the
  * frozen blob, so a published attempt reads exactly the captured state. The
- * builder/persistence (buildSnapshotContent/createTestSnapshot) is covered by
+ * builder/persistence (buildSnapshotContent/prepareRelease) is covered by
  * the integration tests; here we pin the pure facade behaviour.
  */
 

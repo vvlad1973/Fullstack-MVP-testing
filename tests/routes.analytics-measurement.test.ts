@@ -38,7 +38,7 @@ const { storageMock } = vi.hoisted(() => ({
     getTopics: vi.fn().mockResolvedValue([]),
     getTestSections: vi.fn().mockResolvedValue([]),
     getTestQuestionScoring: vi.fn().mockResolvedValue([]),
-    getSnapshotsForTest: vi.fn().mockResolvedValue([]),
+    getSnapshotVersions: vi.fn().mockResolvedValue([]),
     getSnapshot: vi.fn().mockResolvedValue(undefined),
     getTestGrantForUser: vi.fn().mockResolvedValue(undefined),
     getScales: vi.fn().mockResolvedValue([]),
@@ -169,7 +169,7 @@ beforeEach(() => {
   storageMock.getTopics.mockResolvedValue([]);
   storageMock.getTestSections.mockResolvedValue([]);
   storageMock.getTestQuestionScoring.mockResolvedValue([]);
-  storageMock.getSnapshotsForTest.mockResolvedValue([]);
+  storageMock.getSnapshotVersions.mockResolvedValue([]);
   storageMock.getSnapshot.mockResolvedValue(undefined);
   storageMock.getScales.mockResolvedValue([]);
   storageMock.getQuestionMeasurements.mockResolvedValue([]);

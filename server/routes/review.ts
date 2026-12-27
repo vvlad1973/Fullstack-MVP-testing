@@ -31,6 +31,8 @@ import {
 } from "../services/review-anchor";
 import { openRunSession, servePackageFile, closeRunSession } from "../scorm/debug-player/run-session";
 import { inviteReviewers } from "../services/review-invite";
+import { resolveAssignmentTokenExpiry } from "../services/assignment-link";
+import { calendarDayOf, InvalidDayError, parseDay } from "../utils/calendar-day";
 import {
   classifyParticipants,
   ParticipantsInviteError,
@@ -456,9 +458,6 @@ router.get("/:id/review/inspector-compute.js", ...reviewGate, (_req: Request, re
 
 // ─── Приглашение рецензентов ─────────────────────────────────────────────────
 
-/** Сколько живёт ревью-ссылка, если срок не задан явно. */
-const REVIEW_LINK_DAYS = 30;
-
 /** Книга со списком рецензентов приходит тем же полем, что и книга участников. */
 const reviewerListUpload = workbookUploadSingle("file");
 
@@ -586,9 +585,9 @@ router.post("/:id/review/invite", requirePermission("tests.review.invite"), asyn
   try {
     if (!(await ensureInviteScope(req, res))) return;
 
-    const expiresAt = typeof req.body?.linkExpiresAt === "string"
-      ? new Date(req.body.linkExpiresAt)
-      : new Date(Date.now() + REVIEW_LINK_DAYS * 24 * 60 * 60 * 1000);
+    // Правило срока то же, что у ссылки на прохождение: выбранный день действует целиком, без
+    // выбора — 30 дней.
+    const expiresAt = resolveAssignmentTokenExpiry(parseDay(req.body?.linkExpiresAt));
 
     const report = await inviteReviewers({
       testId: req.params.id,
@@ -614,7 +613,7 @@ router.post("/:id/review/invite", requirePermission("tests.review.invite"), asyn
       reused: report.results.filter((r) => !r.accountCreated).length,
       assigned: report.invited,
       groupId: null,
-      linksExpireAt: expiresAt.toISOString(),
+      linksExpireAt: calendarDayOf(expiresAt),
       results: report.results.map((r) => ({
         email: r.email,
         name: null,
@@ -630,6 +629,11 @@ router.post("/:id/review/invite", requirePermission("tests.review.invite"), asyn
       })),
     });
   } catch (error) {
+    if (error instanceof InvalidDayError) {
+      return res.status(400).json({
+        code: "invalid_date", field: "linkExpiresAt", error: "Срок ссылки указан неверно: такой даты нет",
+      });
+    }
     logger.error("Review invite failed: " + (error as Error).message, "review");
     res.status(500).json({ error: "Не удалось пригласить рецензентов" });
   }

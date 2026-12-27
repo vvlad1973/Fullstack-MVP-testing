@@ -24,7 +24,7 @@ const { storageMock } = vi.hoisted(() => ({
     getScales: vi.fn().mockResolvedValue([]),
     getResultVariables: vi.fn().mockResolvedValue([]),
     getQuestionMeasurements: vi.fn().mockResolvedValue([]),
-    getSnapshotsForTest: vi.fn().mockResolvedValue([]),
+    getSnapshotVersions: vi.fn().mockResolvedValue([]),
     selectObservations: vi.fn(), selectAnswersForTest: vi.fn(), selectDeliveredQuestionIds: vi.fn(),
     // План оргструктуры: хранящиеся написания оргполей.
     selectOrgSpellings: vi.fn().mockResolvedValue({

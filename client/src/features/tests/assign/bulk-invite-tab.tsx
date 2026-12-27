@@ -96,7 +96,7 @@ export interface ParticipantsReport {
   assigned: number;
   groupId: string | null;
   /**
-   * When the links of this run stop working (ISO), as the server resolved it;
+   * The last day of the links of this run (`YYYY-MM-DD`), as the server resolved it;
    * `null` when no link was issued. Not the value from the form: with the
    * expiry field left empty the real one is the due date, or 30 days out.
    */
@@ -159,6 +159,11 @@ const ERROR_PRESENTATION: Record<string, { label: string; effect: string; reason
     label: "Деактивирован",
     effect: "Учётная запись деактивирована — строка не обрабатывается",
     reason: "Учётная запись деактивирована",
+  },
+  "Срок действия учётной записи истёк": {
+    label: "Срок истёк",
+    effect: "Срок действия учётной записи истёк — строка не обрабатывается",
+    reason: "Срок действия учётной записи истёк",
   },
 };
 

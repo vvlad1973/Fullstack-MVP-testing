@@ -55,7 +55,7 @@ router.get(
         .filter((id): id is string => typeof id === "string" && id.trim() !== "");
       const [sections, snapshots, questions] = await Promise.all([
         storage.getTestSections(testId),
-        storage.getSnapshotsForTest(testId),
+        storage.getSnapshotVersions(testId),
         questionIds.length ? storage.getQuestionsByIds(questionIds) : Promise.resolve([]),
       ]);
 
@@ -106,7 +106,7 @@ router.get(
         loadObservations(filter, scope),
         loadObservations({ testIds: [testId] }, scope),
         storage.getTestSections(testId),
-        storage.getSnapshotsForTest(testId),
+        storage.getSnapshotVersions(testId),
         storage.getTopics(),
       ]);
       const topicNames = new Map(topics.map(topic => [topic.id, topic.name]));

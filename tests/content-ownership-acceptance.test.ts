@@ -67,8 +67,7 @@ const { storageMock, serviceMock } = vi.hoisted(() => ({
     getTestQuestionScoring: vi.fn().mockResolvedValue([]),
     getContentPages: vi.fn().mockResolvedValue([]),
     getLatestSnapshot: vi.fn().mockResolvedValue(undefined),
-    getSnapshotsForTest: vi.fn().mockResolvedValue([]),
-    getReferencedSnapshotIds: vi.fn().mockResolvedValue([]),
+    getSnapshotVersions: vi.fn().mockResolvedValue([]),
   },
   serviceMock: {
     create: vi.fn(),

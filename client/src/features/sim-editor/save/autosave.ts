@@ -1,9 +1,10 @@
 /**
  * @module features/sim-editor/save/autosave
  * @description The autosave of the editor window when the server cannot be reached (subsection 5.1,
- * plan Э2 decision Э2-8): edits are written to `localStorage` under the question and moved to the
- * server by the next successful write. Pure helpers over a storage, so they are tested without a
- * browser.
+ * plan Э2 decision Э2-8): edits are written to `localStorage` under the author and the question and
+ * moved to the server by the next successful write. The author is a part of the key because the
+ * browser may be shared: without it the next person to open the question was offered somebody
+ * else's edits. Pure helpers over a storage, so they are tested without a browser.
  */
 import type { Scenario } from "@shared/sim/contract";
 
@@ -17,24 +18,47 @@ export interface LocalAutosave {
 /** Debounce of the autosave after the last edit, ms. */
 export const AUTOSAVE_DELAY_MS = 1500;
 
+const KEY_PREFIX = "tb.simEditor.autosave.";
+
 /**
- * The storage key of a question's autosave.
+ * The storage key of an author's autosave of a question.
  *
+ * @param userId - The author.
  * @param questionId - The question.
  * @returns The key.
  */
-export const autosaveKey = (questionId: string) => `tb.simEditor.autosave.${questionId}`;
+export const autosaveKey = (userId: string, questionId: string) => `${KEY_PREFIX}${userId}.${questionId}`;
+
+/**
+ * Drops the autosave of the former kind, kept under the question alone. Whose it was cannot be told
+ * any more, and showing it to somebody else is the very mistake the author in the key prevents.
+ *
+ * @param storage - The storage.
+ * @param questionId - The question.
+ */
+export function dropOwnerlessAutosave(storage: Pick<Storage, "removeItem"> | null, questionId: string): void {
+  try {
+    storage?.removeItem(`${KEY_PREFIX}${questionId}`);
+  } catch {
+    // Nothing to drop.
+  }
+}
 
 /**
  * Reads the autosave kept in this browser.
  *
  * @param storage - The storage.
+ * @param userId - The author.
  * @param questionId - The question.
  * @returns The autosave, or `null`.
  */
-export function readLocalAutosave(storage: Pick<Storage, "getItem"> | null, questionId: string): LocalAutosave | null {
+export function readLocalAutosave(
+  storage: Pick<Storage, "getItem"> | null,
+  userId: string,
+  questionId: string,
+): LocalAutosave | null {
   try {
-    const raw = storage?.getItem(autosaveKey(questionId));
+    const raw = storage?.getItem(autosaveKey(userId, questionId));
     if (!raw) return null;
     const v = JSON.parse(raw) as LocalAutosave;
     return v && typeof v === "object" && v.scenario && typeof v.at === "string" ? v : null;
@@ -47,13 +71,20 @@ export function readLocalAutosave(storage: Pick<Storage, "getItem"> | null, ques
  * Keeps the autosave in this browser.
  *
  * @param storage - The storage.
+ * @param userId - The author.
  * @param questionId - The question.
  * @param scenario - The document.
  * @param at - When.
  */
-export function writeLocalAutosave(storage: Pick<Storage, "setItem"> | null, questionId: string, scenario: Scenario, at: Date = new Date()): void {
+export function writeLocalAutosave(
+  storage: Pick<Storage, "setItem"> | null,
+  userId: string,
+  questionId: string,
+  scenario: Scenario,
+  at: Date = new Date(),
+): void {
   try {
-    storage?.setItem(autosaveKey(questionId), JSON.stringify({ scenario, at: at.toISOString() }));
+    storage?.setItem(autosaveKey(userId, questionId), JSON.stringify({ scenario, at: at.toISOString() }));
   } catch {
     // A full storage: the edits stay in the window only.
   }
@@ -63,11 +94,16 @@ export function writeLocalAutosave(storage: Pick<Storage, "setItem"> | null, que
  * Drops the autosave kept in this browser.
  *
  * @param storage - The storage.
+ * @param userId - The author.
  * @param questionId - The question.
  */
-export function clearLocalAutosave(storage: Pick<Storage, "removeItem"> | null, questionId: string): void {
+export function clearLocalAutosave(
+  storage: Pick<Storage, "removeItem"> | null,
+  userId: string,
+  questionId: string,
+): void {
   try {
-    storage?.removeItem(autosaveKey(questionId));
+    storage?.removeItem(autosaveKey(userId, questionId));
   } catch {
     // Nothing to drop.
   }

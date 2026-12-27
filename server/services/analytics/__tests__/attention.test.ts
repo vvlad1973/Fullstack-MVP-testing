@@ -82,6 +82,23 @@ describe("buildAttentionQueue", () => {
     expect(queue).toHaveLength(0);
   });
 
+  it("срок «до 14.09» действует весь этот день по времени сервера", () => {
+    // Форма отдаёт дату полуночью UTC; прочитанная как момент, она гасила срок в 03:00 по Москве.
+    const zone = process.env.TZ;
+    process.env.TZ = "Europe/Moscow";
+    try {
+      const assignments = [{ id: "a1", testId: "test1", userId: "u2", dueDate: new Date("2026-09-14T00:00:00Z") }];
+      const at = (moscow: string) =>
+        buildAttentionQueue(input({ assignments, now: new Date(`${moscow}+03:00`) }));
+      expect(at("2026-09-14T03:30:00")).toHaveLength(0);
+      expect(at("2026-09-14T23:59:00")).toHaveLength(0);
+      expect(at("2026-09-15T00:00:01")).toHaveLength(1);
+    } finally {
+      if (zone === undefined) delete process.env.TZ;
+      else process.env.TZ = zone;
+    }
+  });
+
   it("снимает просрочку, когда к тесту всё же приступили", () => {
     const queue = buildAttentionQueue(input({
       assignments: [{ id: "a1", testId: "test1", userId: "u1", dueDate: hoursAgo(48) }],

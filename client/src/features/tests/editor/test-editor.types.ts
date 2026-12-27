@@ -819,7 +819,6 @@ export type TestSettingsPayload = {
   description: string | null;
   /** PRD-59 FR-02: формат, в котором написано описание. */
   descriptionFormat: RichTextFormat;
-  status: TestStatus;
   mode: TestMode;
   flowMode: FlowMode;
   /** PRD-30 FR-16: the test-wide delivery order. */

@@ -2496,10 +2496,7 @@ export async function importWorkbook(
   );
   const saves = sections.length > 0 || Object.keys(patch).length > 0;
   const payload = {
-    test: {
-      status: (currentTest?.status as "draft" | "published" | "archived") ?? "draft",
-      ...patch,
-    },
+    test: patch,
     // The service rewrites sections only when the payload names them.
     ...(sections.length > 0 ? { sections } : {}),
     // Same rule for the levels, and for the same reason: `adaptiveSettings` is a

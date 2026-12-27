@@ -25,7 +25,7 @@ const { storageMock } = vi.hoisted(() => ({
     getTestSections: vi.fn().mockResolvedValue([]),
     getTestQuestionScoring: vi.fn().mockResolvedValue([]),
     // PRD-15 T-20: publication-version resolution.
-    getSnapshotsForTest: vi.fn().mockResolvedValue([]),
+    getSnapshotVersions: vi.fn().mockResolvedValue([]),
     getSnapshot: vi.fn().mockResolvedValue(undefined),
     // Object-level scope resolution (author owner/grant paths).
     getTestGrantForUser: vi.fn().mockResolvedValue(undefined),
@@ -76,7 +76,7 @@ beforeEach(() => {
   storageMock.getTopics.mockResolvedValue([]);
   storageMock.getTestSections.mockResolvedValue([]);
   storageMock.getTestQuestionScoring.mockResolvedValue([]);
-  storageMock.getSnapshotsForTest.mockResolvedValue([]);
+  storageMock.getSnapshotVersions.mockResolvedValue([]);
   storageMock.getSnapshot.mockResolvedValue(undefined);
   storageMock.getTestGrantForUser.mockResolvedValue(undefined);
   storageMock.getTestIdsByOwner.mockResolvedValue([]);

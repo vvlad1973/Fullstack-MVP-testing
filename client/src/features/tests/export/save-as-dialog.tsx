@@ -22,7 +22,12 @@ import { ChevronRight, Download } from "lucide-react";
 
 import { Banner, Button, ChoiceCard, ChoiceCardGroup, ModalDialog, Select, Stack, Text } from "@skillum/ui-kit";
 import { ContentImpactDialog } from "@/features/content-protection/content-impact-dialog";
-import type { PublishCheckFinding, PublishInfeasibleError } from "@/features/content-protection/types";
+import { describeMissingFields } from "@/features/content-protection/issue-text";
+import type {
+  PublishCheckFinding,
+  PublishInfeasibleError,
+  RequiredFieldsMissingBody,
+} from "@/features/content-protection/types";
 
 /** Формат выгрузки. */
 export type SaveAsFormat = "scorm" | "xlsx" | "tbtest";
@@ -206,6 +211,9 @@ export function SaveAsDialog({ open, onClose, test, canExportScorm, onOpenSettin
         if (response.status === 409 && data.error === "publish_infeasible") {
           setPublishImpact((data as PublishInfeasibleError).findings ?? []);
           return;
+        }
+        if (response.status === 422 && data.error === "required_fields_missing") {
+          throw new Error(describeMissingFields((data as RequiredFieldsMissingBody).fields));
         }
         throw new Error(data.error ?? "Не удалось собрать файл");
       }

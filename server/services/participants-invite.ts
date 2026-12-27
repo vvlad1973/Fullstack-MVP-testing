@@ -17,7 +17,8 @@ import type { IStorage } from "../storage";
 import type { User } from "@shared/schema";
 import { ORG_FIELDS, normalizeOrgValue } from "@shared/org-fields";
 import { readOrgColumns } from "../utils/org-columns";
-import { isBlockedStatus } from "@shared/users/deleted-user";
+import { accountRefusal, type AccountRefusal } from "./account-access";
+import { calendarDayOf } from "../utils/calendar-day";
 
 /** What the pipeline refused on, told apart without reading the message. */
 export type ParticipantsInviteErrorKind =
@@ -195,6 +196,15 @@ async function collectAssignmentsByUser(
 const CLASSIFY_CHUNK_SIZE = 16;
 
 /**
+ * Row error of an account the link in the letter would not open (`server/routes/access.ts` refuses
+ * it by the same rule). The screen keys its wording by these messages.
+ */
+const REFUSED_ACCOUNT: Readonly<Record<AccountRefusal, string>> = {
+  blocked: "Учётная запись деактивирована",
+  expired: "Срок действия учётной записи истёк",
+};
+
+/**
  * Decide what the run would do with each row, without doing any of it (PRD-28
  * раздел 5.2). The operator sees these statuses in the preview table and ticks
  * the rows to run; the run then reads the same statuses back, so what was shown
@@ -225,9 +235,8 @@ export async function classifyParticipants(
       }
       return { ...row, status: "new", userId: null };
     }
-    if (isBlockedStatus(user.status)) {
-      return { ...row, status: "error", userId: user.id, error: "Учётная запись деактивирована" };
-    }
+    const refusal = accountRefusal(user, new Date());
+    if (refusal) return { ...row, status: "error", userId: user.id, error: REFUSED_ACCOUNT[refusal] };
     if (assignedUserIds.has(user.id)) return { ...row, status: "assigned", userId: user.id };
 
     const roles = await ctx.storage.getUserRoles(user.id);
@@ -307,6 +316,9 @@ export interface ParticipantsReport {
    * due date or from the default 30 days, both of which are decided here. The
    * client used to print what the operator had typed, so the column read «—»
    * on every row of every run where they had typed nothing.
+   *
+   * A day, `YYYY-MM-DD`, and not a moment: a moment printed in the zone of the
+   * reader may turn into the day before.
    */
   linksExpireAt: string | null;
   results: ParticipantResult[];
@@ -556,7 +568,7 @@ export async function runParticipantsInvite(
       // Set on the first link actually issued, and not before: a run that hands
       // out no link has no expiry to report, and stamping one would put a date
       // in the operator's workbook that nothing lives by.
-      if (outcome.issued && !report.linksExpireAt) report.linksExpireAt = expiresAt.toISOString();
+      if (outcome.issued && !report.linksExpireAt) report.linksExpireAt = calendarDayOf(expiresAt);
       report.results.push({
         // The account was found or created by this row's address, so it has one.
         email: user.email ?? row.email,

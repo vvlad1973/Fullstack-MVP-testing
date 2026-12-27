@@ -10,8 +10,6 @@
  *   - FR-05: closing while dirty opens the FR-05 confirmation dialog; closing
  *     while clean calls `onClose` directly.
  *   - FR-25k: a 409 response surfaces the optimistic conflict dialog.
- *   - 422 `required_fields_missing`: the hook exposes the violations so the UI
- *     can anchor to the missing field.
  *
  * Strategy:
  *   - The hook is driven directly via `renderHook` for state mutation paths
@@ -403,42 +401,6 @@ describe("useTestEditor — optimistic conflict and required-fields", () => {
       currentVersion: 9,
       expectedVersion: 7,
     });
-  });
-
-  it("exposes 422 violations on `requiredFieldsMissing`", async () => {
-    nextResponse(buildApiResponse());
-    nextResponse(
-      {
-        error: "required_fields_missing",
-        fields: [
-          { pageId: "page-1", templateKey: "intro", fieldName: "title" },
-        ],
-      },
-      422,
-    );
-
-    const client = makeClient();
-    seedContextQuestions(client, "test-1");
-    const { result } = renderHook(() => useTestEditor({ mode: "edit", testId: "test-1" }), {
-      wrapper: ({ children }) => withClient(client, <>{children}</>),
-    });
-
-    await waitFor(() => expect(result.current.model).not.toBeNull());
-
-    act(() => {
-      result.current.updateModel((m) => ({
-        ...m,
-        basic: { ...m.basic, title: m.basic.title + " edited" },
-      }));
-    });
-
-    await act(async () => {
-      await result.current.save();
-    });
-
-    expect(result.current.requiredFieldsMissing).toEqual([
-      { pageId: "page-1", templateKey: "intro", fieldName: "title" },
-    ]);
   });
 });
 

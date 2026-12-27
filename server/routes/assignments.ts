@@ -19,13 +19,78 @@ import {
 } from "../services/participants-invite";
 import {
   deliverAssignmentLink,
+  resendTokenExpiry,
   // Срок жизни magic link считается там же, где ссылка выпускается.
   resolveAssignmentTokenExpiry as resolveTokenExpiry,
+  type DeliverAssignmentLinkResult,
+  type ResendTerm,
 } from "../services/assignment-link";
+import { calendarDayOf, InvalidDayError, parseDay } from "../utils/calendar-day";
 import type { RichTextFormat } from "@shared/template/rich-text";
 import { isDeletedUser } from "@shared/users/deleted-user";
 
 const router = Router();
+
+// ─── Сроки назначения ─────────────────────────────────────────────────────────
+
+/** A term of the request that is not a date; the name of the field travels in `field`. */
+const invalidTerm = (field: string) => ({
+  code: "invalid_date",
+  field,
+  error: "Срок указан неверно: такой даты нет",
+});
+
+/** The two terms of an assignment as the request carries them. */
+interface RequestedTerms {
+  dueDate: Date | null;
+  linkExpiresAt: Date | null;
+}
+
+/**
+ * Read the terms of an assignment from a request body.
+ *
+ * @param body Request body with optional `dueDate` and `linkExpiresAt`.
+ * @returns The terms, or the refusal to answer 400 with.
+ */
+function readTerms(body: Record<string, unknown>): RequestedTerms | { refusal: ReturnType<typeof invalidTerm> } {
+  const terms: RequestedTerms = { dueDate: null, linkExpiresAt: null };
+  for (const field of ["dueDate", "linkExpiresAt"] as const) {
+    try {
+      terms[field] = parseDay(body[field]) ?? null;
+    } catch (error) {
+      if (error instanceof InvalidDayError) return { refusal: invalidTerm(field) };
+      throw error;
+    }
+  }
+  return terms;
+}
+
+/**
+ * Remember the term of the links that have just been issued again after the old one ran out:
+ * the list of assignments shows it, and people added to the group later get the same one.
+ */
+async function rememberRenewedTerm(assignmentId: string, term: ResendTerm): Promise<void> {
+  if (!term.renewed) return;
+  await storage.setAssignmentLinkExpiry(assignmentId, parseDay(calendarDayOf(term.expiresAt))!);
+}
+
+/**
+ * What the screen is told about a link that was sent again.
+ *
+ * @param issued Whether a link was minted at all: an account with rights gets a letter without one,
+ *   and then there is no term to name.
+ * @param term The term the link got.
+ */
+function linkTermAnswer(issued: boolean, term: ResendTerm): { expiresOn: string | null; renewed: boolean } {
+  return { expiresOn: issued ? calendarDayOf(term.expiresAt) : null, renewed: issued && term.renewed };
+}
+
+/** The answer of a resend to one person. */
+function resendAnswer(outcome: DeliverAssignmentLinkResult, term: ResendTerm) {
+  return {
+    success: true, issued: outcome.issued, delivered: outcome.delivered, ...linkTermAnswer(outcome.issued, term),
+  };
+}
 
 // ─── Отправить письмо пользователю ───────────────────────────────────────────
 async function notifyUser(opts: {
@@ -135,18 +200,20 @@ router.get("/tests/:id/assignments", requirePermission("assignments.manage"), re
 // ─── POST /api/tests/:id/assignments ─────────────────────────────────────────
 router.post("/tests/:id/assignments", requirePermission("assignments.manage"), requireTestScope("assign"), async (req, res) => {
   try {
-    const { userId, groupId, dueDate, linkExpiresAt } = req.body;
+    const { userId, groupId } = req.body;
 
     if (!userId && !groupId) {
       return res.status(400).json({ error: "userId or groupId is required" });
     }
 
+    const terms = readTerms(req.body);
+    if ("refusal" in terms) return res.status(400).json(terms.refusal);
+    const { dueDate, linkExpiresAt } = terms;
+
     const test = await storage.getTest(req.params.id);
     if (!test) return res.status(404).json({ error: "Test not found" });
 
-    const parsedDueDate = dueDate ? new Date(dueDate) : null;
-    const parsedLinkExpiry = linkExpiresAt ? new Date(linkExpiresAt) : null;
-    const expiresAt = resolveTokenExpiry(parsedLinkExpiry, parsedDueDate);
+    const expiresAt = resolveTokenExpiry(linkExpiresAt, dueDate);
 
     if (userId) {
       const user = await storage.getUser(userId);
@@ -162,8 +229,8 @@ router.post("/tests/:id/assignments", requirePermission("assignments.manage"), r
       testId: req.params.id,
       userId: userId || null,
       groupId: groupId || null,
-      dueDate: parsedDueDate,
-      linkExpiresAt: parsedLinkExpiry,
+      dueDate,
+      linkExpiresAt,
       assignedBy: req.session.userId!,
     });
 
@@ -176,7 +243,7 @@ router.post("/tests/:id/assignments", requirePermission("assignments.manage"), r
         testTitle: test.title,
         testDescription: test.description,
         testDescriptionFormat: test.descriptionFormat,
-        dueDate: parsedDueDate,
+        dueDate,
         expiresAt,
       }).catch(e => logger.error("Assignment email error: " + e.message));
     }
@@ -191,7 +258,7 @@ router.post("/tests/:id/assignments", requirePermission("assignments.manage"), r
           testTitle: test.title,
           testDescription: test.description,
           testDescriptionFormat: test.descriptionFormat,
-          dueDate: parsedDueDate,
+          dueDate,
           expiresAt,
         }).catch(e => logger.error("Assignment email error: " + e.message));
       }
@@ -207,18 +274,20 @@ router.post("/tests/:id/assignments", requirePermission("assignments.manage"), r
 // ─── POST /api/tests/:id/assignments/bulk ────────────────────────────────────
 router.post("/tests/:id/assignments/bulk", requirePermission("assignments.manage"), requireTestScope("assign"), async (req, res) => {
   try {
-    const { userIds, groupIds, dueDate, linkExpiresAt } = req.body;
+    const { userIds, groupIds } = req.body;
 
     if ((!userIds || userIds.length === 0) && (!groupIds || groupIds.length === 0)) {
       return res.status(400).json({ error: "userIds or groupIds is required" });
     }
 
+    const terms = readTerms(req.body);
+    if ("refusal" in terms) return res.status(400).json(terms.refusal);
+    const { dueDate, linkExpiresAt } = terms;
+
     const test = await storage.getTest(req.params.id);
     if (!test) return res.status(404).json({ error: "Test not found" });
 
-    const parsedDueDate = dueDate ? new Date(dueDate) : null;
-    const parsedLinkExpiry = linkExpiresAt ? new Date(linkExpiresAt) : null;
-    const expiresAt = resolveTokenExpiry(parsedLinkExpiry, parsedDueDate);
+    const expiresAt = resolveTokenExpiry(linkExpiresAt, dueDate);
 
     const assignments: any[] = [];
 
@@ -228,8 +297,8 @@ router.post("/tests/:id/assignments/bulk", requirePermission("assignments.manage
           testId: req.params.id,
           userId,
           groupId: null,
-          dueDate: parsedDueDate,
-          linkExpiresAt: parsedLinkExpiry,
+          dueDate,
+          linkExpiresAt,
           assignedBy: req.session.userId!,
         });
         assignments.push(assignment);
@@ -240,7 +309,7 @@ router.post("/tests/:id/assignments/bulk", requirePermission("assignments.manage
           testTitle: test.title,
           testDescription: test.description,
           testDescriptionFormat: test.descriptionFormat,
-          dueDate: parsedDueDate,
+          dueDate,
           expiresAt,
         }).catch(e => logger.error("Assignment email error: " + e.message));
       }
@@ -252,8 +321,8 @@ router.post("/tests/:id/assignments/bulk", requirePermission("assignments.manage
           testId: req.params.id,
           userId: null,
           groupId,
-          dueDate: parsedDueDate,
-          linkExpiresAt: parsedLinkExpiry,
+          dueDate,
+          linkExpiresAt,
           assignedBy: req.session.userId!,
         });
         assignments.push(assignment);
@@ -266,7 +335,7 @@ router.post("/tests/:id/assignments/bulk", requirePermission("assignments.manage
             testTitle: test.title,
             testDescription: test.description,
             testDescriptionFormat: test.descriptionFormat,
-            dueDate: parsedDueDate,
+            dueDate,
             expiresAt,
           }).catch(e => logger.error("Assignment email error: " + e.message));
         }
@@ -311,16 +380,15 @@ router.patch("/assignment-tokens/:id/revoke", requirePermission("assignments.man
 // ─── POST /api/assignments/:id/resend ─────────────────────────────────────────
 router.post("/assignments/:id/resend", requirePermission("assignments.manage"), requireAssignmentScope("id"), async (req, res) => {
   try {
-    const tokens = await storage.getAssignmentAccessTokensByAssignment(req.params.id);
-    if (tokens.length === 0) {
-      return res.status(404).json({ error: "Assignment not found or has no tokens" });
-    }
+    const assignment = await storage.getAssignment(req.params.id);
+    if (!assignment) return res.status(404).json({ error: "Assignment not found" });
+    // The links of a group are sent by /resend-group: this path revokes ALL links of the assignment.
+    if (!assignment.userId) return res.status(400).json({ error: "Not a personal assignment" });
 
-    const token = tokens[0];
-    const test = await storage.getTest(token.testId);
+    const test = await storage.getTest(assignment.testId);
     if (!test) return res.status(404).json({ error: "Test not found" });
 
-    const user = await storage.getUser(token.userId);
+    const user = await storage.getUser(assignment.userId);
     if (!user) return res.status(404).json({ error: "User not found" });
     // PRD-54 BR-54-42: an account without email cannot receive the link, and the server says so
     // explicitly — BEFORE revoking: a resend that cannot deliver must not take away the working link.
@@ -345,19 +413,22 @@ router.post("/assignments/:id/resend", requirePermission("assignments.manage"), 
 
     // D-3: decides may-issue-or-withhold and delivers the letter either way.
     // `revokeExisting: false` — already revoked above (whole-assignment revoke).
-    await deliverAssignmentLink({
+    const term = resendTokenExpiry(assignment);
+    const outcome = await deliverAssignmentLink({
       user,
       email,
-      assignmentId: req.params.id,
-      testId: token.testId,
+      assignmentId: assignment.id,
+      testId: assignment.testId,
       testTitle: test.title,
       testDescription: test.description,
       testDescriptionFormat: test.descriptionFormat,
-      expiresAt: resolveTokenExpiry(null, null), // 30 дней от сейчас
+      dueDate: assignment.dueDate,
+      expiresAt: term.expiresAt,
       revokeExisting: false,
     });
+    if (outcome.issued) await rememberRenewedTerm(assignment.id, term);
 
-    res.json({ success: true });
+    res.json(resendAnswer(outcome, term));
   } catch (error) {
     logger.error("Resend assignment error: " + (error as Error).message);
     res.status(500).json({ error: "Failed to resend" });
@@ -416,7 +487,9 @@ router.post("/assignments/:id/resend-group", requirePermission("assignments.mana
     await storage.revokeAssignmentAccessTokensByAssignment(req.params.id);
 
     const { decryptEmail } = await import("../utils/crypto");
+    const term = resendTokenExpiry(assignment);
     let sent = 0;
+    let issued = false;
 
     for (const u of groupUsers) {
       let email = u.email;
@@ -428,7 +501,7 @@ router.post("/assignments/:id/resend-group", requirePermission("assignments.mana
 
       // D-3: decides may-issue-or-withhold and delivers the letter either way.
       // `revokeExisting: false` — already revoked above for the whole assignment.
-      await deliverAssignmentLink({
+      const outcome = await deliverAssignmentLink({
         user: u,
         email,
         assignmentId: assignment.id,
@@ -436,17 +509,16 @@ router.post("/assignments/:id/resend-group", requirePermission("assignments.mana
         testTitle: test.title,
         testDescription: test.description,
         testDescriptionFormat: test.descriptionFormat,
-        dueDate: assignment.dueDate ? new Date(assignment.dueDate) : null,
-        expiresAt: resolveTokenExpiry(
-          assignment.linkExpiresAt ? new Date(assignment.linkExpiresAt) : null,
-          assignment.dueDate ? new Date(assignment.dueDate) : null,
-        ),
+        dueDate: assignment.dueDate,
+        expiresAt: term.expiresAt,
         revokeExisting: false,
       });
-      sent++;
+      if (outcome.issued) issued = true;
+      if (outcome.delivered) sent++;
     }
+    if (issued) await rememberRenewedTerm(assignment.id, term);
 
-    res.json({ success: true, sent });
+    res.json({ success: true, sent, notSent: groupUsers.length - sent, ...linkTermAnswer(issued, term) });
   } catch (error) {
     logger.error("Resend group assignment error: " + (error as Error).message);
     res.status(500).json({ error: "Failed to resend group" });
@@ -480,7 +552,8 @@ router.post("/assignments/:id/resend-user/:userId", requirePermission("assignmen
 
     // D-3: decides may-issue-or-withhold and delivers the letter either way.
     // `revokeExisting: false` — already revoked above.
-    await deliverAssignmentLink({
+    const term = resendTokenExpiry(assignment);
+    const outcome = await deliverAssignmentLink({
       user,
       email,
       assignmentId,
@@ -488,15 +561,13 @@ router.post("/assignments/:id/resend-user/:userId", requirePermission("assignmen
       testTitle: test.title,
       testDescription: test.description,
       testDescriptionFormat: test.descriptionFormat,
-      dueDate: assignment.dueDate ? new Date(assignment.dueDate) : null,
-      expiresAt: resolveTokenExpiry(
-        assignment.linkExpiresAt ? new Date(assignment.linkExpiresAt) : null,
-        assignment.dueDate ? new Date(assignment.dueDate) : null,
-      ),
+      dueDate: assignment.dueDate,
+      expiresAt: term.expiresAt,
       revokeExisting: false,
     });
 
-    res.json({ success: true });
+    // The term is not written to the assignment: the links of the others keep the old one.
+    res.json(resendAnswer(outcome, term));
   } catch (error) {
     logger.error("Resend user assignment error: " + (error as Error).message);
     res.status(500).json({ error: "Failed to resend" });
@@ -573,18 +644,20 @@ router.post(
   requirePermission("users.create"),
   requireTestScope("assign"),
   async (req, res) => {
-    const { rows, dueDate, linkExpiresAt, groupName } = req.body ?? {};
+    const { rows, groupName } = req.body ?? {};
     if (!Array.isArray(rows) || rows.length === 0) {
       return res.status(400).json({ error: "rows is required" });
     }
+    const terms = readTerms(req.body);
+    if ("refusal" in terms) return res.status(400).json(terms.refusal);
 
     try {
       const report = await runParticipantsInvite({
         testId: req.params.id,
         rows: rows as ParticipantPreviewRow[],
         actorId: req.session.userId!,
-        dueDate: dueDate ? new Date(dueDate) : null,
-        linkExpiresAt: linkExpiresAt ? new Date(linkExpiresAt) : null,
+        dueDate: terms.dueDate,
+        linkExpiresAt: terms.linkExpiresAt,
         groupName: typeof groupName === "string" ? groupName : null,
         storage,
       });

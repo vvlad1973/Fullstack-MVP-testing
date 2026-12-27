@@ -20,7 +20,9 @@ vi.mock("../server/services/media/asset-access", () => ({
   canDeliverAsset: accessMock.canDeliverAsset,
   clearAssetAccessCache: vi.fn(),
 }));
-vi.mock("../server/middleware/auth", () => ({
+// Only the capability gate is stubbed: the session guard of the delivery routes stays real.
+vi.mock("../server/middleware/auth", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../server/middleware/auth")>()),
   requirePermission: () => (_req: unknown, _res: unknown, next: () => void) => next(),
 }));
 vi.mock("../server/services/access", () => ({
@@ -66,6 +68,13 @@ describe("legacy /uploads/media alias", () => {
     accessMock.canDeliverAsset.mockResolvedValue(false);
     const res = await request(makeApp()).get("/uploads/media/1717_old.png");
     expect(res.status).toBe(403);
+  });
+
+  it("refuses a blocked account at the legacy address too", async () => {
+    storageMock.getUser.mockResolvedValue({ id: "author-1", status: "inactive" });
+    const res = await request(makeApp()).get("/uploads/media/1717_old.png");
+    expect(res.status).toBe(403);
+    expect(res.body.code).toBe("account_blocked");
   });
 
   it("bans scripts of an SVG at the legacy address too", async () => {

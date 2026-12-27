@@ -1,7 +1,8 @@
-import { createContext, useContext, useState, useEffect, useCallback } from "react";
+import { createContext, useContext, useState, useEffect, useCallback, useRef } from "react";
 import type { User } from "@shared/schema";
 import { hasPermission, type Role, type Capability } from "@shared/access";
 import { isScopeRefusalBody } from "./magic-scope";
+import { resetSessionData } from "./queryClient";
 
 /**
  * User as returned by the auth API: DB fields plus the effective role set and
@@ -17,17 +18,68 @@ export type AuthUser = User & {
 };
 
 /**
- * How a sign-in attempt ended. `link-scope` is its own answer on purpose: the
- * server refuses a request that steps outside an invitation link with the same
- * bluntness whatever the request was, and reporting that as `invalid-credentials`
- * tells the person their password is wrong when it is not.
+ * How a sign-in attempt ended. Every refusal is its own answer on purpose: each has its own
+ * remedy — wait, ask the administrator, try later, leave the invitation link — and reporting any
+ * of them as `invalid-credentials` sends the person to retype a password that was right.
+ *
+ * - `invalid-credentials` — the address or the password is wrong;
+ * - `link-scope` — the session was opened by an invitation link and admits nothing outside its test;
+ * - `rate-limited` — too many failures, the password was not even checked;
+ * - `blocked`, `expired` — the password is right, the account is closed or past its term;
+ * - `unavailable` — no usable answer: the network, a gateway, a failure of the server.
  */
-export type LoginOutcome = "ok" | "invalid-credentials" | "link-scope";
+export type LoginOutcome =
+  | "ok"
+  | "invalid-credentials"
+  | "link-scope"
+  | "rate-limited"
+  | "blocked"
+  | "expired"
+  | "unavailable";
+
+/** The outcome, and for `rate-limited` the wait in whole minutes when the server named one. */
+export interface LoginResult {
+  outcome: LoginOutcome;
+  retryInMinutes?: number;
+}
+
+/**
+ * Tell apart the refusals of `POST /api/auth/login`.
+ *
+ * @param res A response that is not ok.
+ * @returns What to tell the person.
+ */
+async function loginRefusal(res: Response): Promise<LoginResult> {
+  if (res.status === 400 || res.status === 401) return { outcome: "invalid-credentials" };
+  if (res.status === 429) {
+    const seconds = Number(res.headers.get("Retry-After"));
+    return seconds > 0
+      ? { outcome: "rate-limited", retryInMinutes: Math.ceil(seconds / 60) }
+      : { outcome: "rate-limited" };
+  }
+  if (res.status === 403) {
+    const body = await res.text();
+    if (isScopeRefusalBody(body)) return { outcome: "link-scope" };
+    const code = refusalCode(body);
+    if (code === "account_blocked") return { outcome: "blocked" };
+    if (code === "account_expired") return { outcome: "expired" };
+  }
+  return { outcome: "unavailable" };
+}
+
+/** The `code` of a refusal body, or `undefined` when the body is not one of ours. */
+function refusalCode(body: string): unknown {
+  try {
+    return (JSON.parse(body) as { code?: unknown } | null)?.code;
+  } catch {
+    return undefined;
+  }
+}
 
 interface AuthContextType {
   user: AuthUser | null;
   isLoading: boolean;
-  login: (email: string, password: string) => Promise<LoginOutcome>;
+  login: (email: string, password: string) => Promise<LoginResult>;
   logout: () => Promise<void>;
   checkAuth: () => Promise<void>;
   refreshUser: () => Promise<void>;
@@ -37,33 +89,57 @@ interface AuthContextType {
   hasRole: (role: Role) => boolean;
 }
 
+/**
+ * Whose data the session may read: the person and the reach of their session. The same person
+ * inside an invitation link and after a full sign-in sees different things under the same
+ * addresses, so these are two identities.
+ */
+function identityOf(user: AuthUser | null): string | null {
+  if (!user) return null;
+  const scope = user.magicScope;
+  return `${user.id}|${scope ? `${scope.purpose ?? "attempt"}:${scope.testId}` : "full"}`;
+}
+
 const AuthContext = createContext<AuthContextType | null>(null);
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<AuthUser | null>(null);
   const [isLoading, setIsLoading] = useState(true);
+  /** Identity the cached data belongs to; `undefined` until the first check of the page load. */
+  const identity = useRef<string | null | undefined>(undefined);
+
+  /**
+   * Show the user the server named. When it is not the one shown before, the data read for the
+   * former is dropped FIRST: in the other order the next person would see it for a moment.
+   */
+  const showUser = useCallback(async (next: AuthUser | null) => {
+    const nextIdentity = identityOf(next);
+    if (identity.current !== undefined && identity.current !== nextIdentity) await resetSessionData();
+    identity.current = nextIdentity;
+    setUser(next);
+  }, []);
 
   const checkAuth = useCallback(async () => {
     try {
       const res = await fetch("/api/auth/me", { credentials: "include" });
       if (res.ok) {
         const data = await res.json();
-        setUser(data.user);
+        await showUser(data.user);
       } else {
-        setUser(null);
+        await showUser(null);
       }
     } catch {
-      setUser(null);
+      await showUser(null);
     } finally {
       setIsLoading(false);
     }
-  }, []);
+  }, [showUser]);
 
   useEffect(() => {
     checkAuth();
   }, [checkAuth]);
 
-  const login = async (email: string, password: string): Promise<LoginOutcome> => {
+  const login = async (email: string, password: string): Promise<LoginResult> => {
     setIsLoading(true);
     try {
       const res = await fetch("/api/auth/login", {
@@ -74,13 +150,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       });
       if (res.ok) {
         const data = await res.json();
-        setUser(data.user);
-        return "ok";
+        await showUser(data.user);
+        return { outcome: "ok" };
       }
-      if (res.status === 403 && isScopeRefusalBody(await res.text())) return "link-scope";
-      return "invalid-credentials";
+      return await loginRefusal(res);
     } catch {
-      return "invalid-credentials";
+      return { outcome: "unavailable" };
     } finally {
       setIsLoading(false);
     }
@@ -93,7 +168,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         credentials: "include",
       });
     } finally {
-      setUser(null);
+      await showUser(null);
     }
   };
 

@@ -25,7 +25,7 @@ const { storageMock } = vi.hoisted(() => ({
     // PRD-15 block D: effective-scoring chain (no overrides by default).
     getTestQuestionScoring: vi.fn().mockResolvedValue([]),
     // PRD-15 T-20: publication-version resolution in analytics.
-    getSnapshotsForTest: vi.fn().mockResolvedValue([]),
+    getSnapshotVersions: vi.fn().mockResolvedValue([]),
     // PRD-2/PRD-5: analytics recomputes scale contributions and indicators from
     // the test's CURRENT config, so `loadScoringConfig` reads these three. Absent
     // stubs made every detail route answer 500 (`source.getScales is not a function`).

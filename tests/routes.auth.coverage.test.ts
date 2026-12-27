@@ -275,6 +275,7 @@ describe("POST /api/auth/change-password (coverage)", () => {
   beforeEach(() => { vi.clearAllMocks(); });
 
   it("returns 400 when the new password is too short", async () => {
+    storageMock.getUser.mockResolvedValue(baseUser);
     const res = await request(makeApp()).post("/api/auth/change-password")
       .set("x-test-user", "u1")
       .send({ currentPassword: "old", newPassword: "abc" });
@@ -282,17 +283,17 @@ describe("POST /api/auth/change-password (coverage)", () => {
     expect(res.body.error).toMatch(/6 characters/);
   });
 
-  it("returns 404 when the session user is not found", async () => {
+  it("treats a session whose user no longer exists as anonymous", async () => {
     storageMock.getUser.mockResolvedValue(undefined);
     const res = await request(makeApp()).post("/api/auth/change-password")
       .set("x-test-user", "ghost")
       .send({ currentPassword: "old", newPassword: "newpass123" });
-    expect(res.status).toBe(404);
-    expect(res.body.error).toBe("User not found");
+    expect(res.status).toBe(401);
   });
 
-  it("returns 500 when getUser throws", async () => {
-    storageMock.getUser.mockRejectedValue(new Error("boom"));
+  it("returns 500 when the password check throws", async () => {
+    storageMock.getUser.mockResolvedValue(baseUser);
+    storageMock.validatePassword.mockRejectedValue(new Error("boom"));
     const res = await request(makeApp()).post("/api/auth/change-password")
       .set("x-test-user", "u1")
       .send({ currentPassword: "old", newPassword: "newpass123" });
@@ -312,12 +313,11 @@ describe("POST /api/auth/complete-first-login (coverage)", () => {
     expect(res.status).toBe(401);
   });
 
-  it("returns 404 when the user is not found", async () => {
+  it("treats a session whose user no longer exists as anonymous", async () => {
     storageMock.getUser.mockResolvedValue(undefined);
     const res = await request(makeApp()).post("/api/auth/complete-first-login")
       .set("x-test-user", "ghost").send({ gdprConsent: true });
-    expect(res.status).toBe(404);
-    expect(res.body.error).toBe("User not found");
+    expect(res.status).toBe(401);
   });
 
   it("returns 400 when first login is already completed", async () => {
@@ -364,8 +364,9 @@ describe("POST /api/auth/complete-first-login (coverage)", () => {
     expect(patch).toEqual({ mustChangePassword: false }); // no gdpr fields, no status change
   });
 
-  it("returns 500 when getUser throws", async () => {
-    storageMock.getUser.mockRejectedValue(new Error("boom"));
+  it("returns 500 when the update throws", async () => {
+    storageMock.getUser.mockResolvedValue({ ...baseUser, gdprConsent: false });
+    storageMock.updateUser.mockRejectedValueOnce(new Error("boom"));
     const res = await request(makeApp()).post("/api/auth/complete-first-login")
       .set("x-test-user", "u1").send({ gdprConsent: true });
     expect(res.status).toBe(500);

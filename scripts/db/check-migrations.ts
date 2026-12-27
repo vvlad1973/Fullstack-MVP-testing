@@ -25,78 +25,11 @@
  *
  * НЕ РАБОТАЕТ В ПРОДЕ. При `NODE_ENV=production` выходит немедленно: там схему ведёт деплой.
  */
-import { createHash } from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
-import path from "node:path";
 import { execFileSync } from "node:child_process";
-
-/** Одна запись журнала в том виде, в каком её пишет drizzle-kit. */
-interface JournalEntry {
-  idx: number;
-  when: number;
-  tag: string;
-}
-
-export interface PendingMigration {
-  tag: string;
-  /** Меняет ли миграция схему необратимо для уже работающего кода. */
-  destructive: boolean;
-  /** Операции, из-за которых миграция признана разрушительной. */
-  reasons: string[];
-}
+import { pendingFromJournal } from "./pending-migrations";
 
 /** Журнал применения — путь обязан совпадать с `migrations` в `drizzle.config.ts`. */
 const LEDGER = '"drizzle"."__drizzle_migrations"';
-
-/**
- * Операции, после которых старый код перестаёт работать: колонка исчезает или меняет имя,
- * таблица пропадает, тип сужается. Список намеренно грубый — ошибиться следует в сторону
- * «спросить человека», а не «сделать молча».
- */
-const DESTRUCTIVE = [
-  { re: /\bDROP\s+TABLE\b/i, what: "DROP TABLE" },
-  { re: /\bDROP\s+COLUMN\b/i, what: "DROP COLUMN" },
-  { re: /\bRENAME\s+(COLUMN|TO)\b/i, what: "RENAME" },
-  { re: /\bALTER\s+COLUMN\b[\s\S]{0,80}?\bTYPE\b/i, what: "ALTER COLUMN TYPE" },
-  { re: /\bDROP\s+(CONSTRAINT|INDEX)\b/i, what: "DROP CONSTRAINT/INDEX" },
-  { re: /\bTRUNCATE\b/i, what: "TRUNCATE" },
-];
-
-/** Разбор одной миграции: что в ней такого, из-за чего её нельзя применить молча. */
-export function classifyMigration(sqlText: string): { destructive: boolean; reasons: string[] } {
-  const reasons = DESTRUCTIVE.filter((rule) => rule.re.test(sqlText)).map((rule) => rule.what);
-  return { destructive: reasons.length > 0, reasons };
-}
-
-/**
- * Что из журнала ещё не применено к базе.
- *
- * @param appliedHashes Хеши, уже лежащие в журнале применения базы.
- * @param root Корень репозитория (там лежит каталог `drizzle`).
- * @param appliedWhens `created_at` строк журнала применения: совпадение с `when` миграции
- *   значит, что она применена, даже если её текст потом поправили.
- */
-export function pendingFromJournal(
-  appliedHashes: Set<string>,
-  root = process.cwd(),
-  appliedWhens: ReadonlySet<number> = new Set(),
-): PendingMigration[] {
-  const journalPath = path.join(root, "drizzle", "meta", "_journal.json");
-  if (!existsSync(journalPath)) return [];
-  const journal = JSON.parse(readFileSync(journalPath, "utf8")) as { entries: JournalEntry[] };
-  const out: PendingMigration[] = [];
-  for (const entry of journal.entries) {
-    if (appliedWhens.has(entry.when)) continue;
-    const file = path.join(root, "drizzle", `${entry.tag}.sql`);
-    if (!existsSync(file)) continue;
-    const text = readFileSync(file, "utf8");
-    const hash = createHash("sha256").update(text).digest("hex");
-    if (appliedHashes.has(hash)) continue;
-    const { destructive, reasons } = classifyMigration(text);
-    out.push({ tag: entry.tag, destructive, reasons });
-  }
-  return out;
-}
 
 /** Код ошибки PostgreSQL — из-под всех обёрток, в которые его укутал drizzle. */
 function errorCode(error: unknown): string | undefined {

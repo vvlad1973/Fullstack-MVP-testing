@@ -232,8 +232,11 @@ export async function reindexAllUsages(): Promise<ReindexReport> {
     await syncEntityUsages("topic_feedback", topic.id, topic.feedbackJson);
     entities += 1;
   }
-  for (const snapshot of await storage.getAllSnapshots()) {
-    await syncEntityUsages("snapshot", snapshot.id, snapshot.contentJson);
+  // One by one: versions are never deleted, and one weighs as much as the whole test.
+  for (const id of await storage.getSnapshotIds()) {
+    const snapshot = await storage.getSnapshot(id);
+    if (!snapshot) continue; // its test was deleted while the rebuild was running
+    await syncEntityUsages("snapshot", id, snapshot.contentJson);
     entities += 1;
   }
 
@@ -255,7 +258,7 @@ export async function reindexAllUsages(): Promise<ReindexReport> {
   await storage.deleteMediaUsagesExcept("scale_feedback", testIds);
   await storage.deleteMediaUsagesExcept("variable_feedback", testIds);
   await storage.deleteMediaUsagesExcept("topic_feedback", (await storage.getTopics()).map((t) => t.id));
-  await storage.deleteMediaUsagesExcept("snapshot", (await storage.getAllSnapshots()).map((s) => s.id));
+  await storage.deleteMediaUsagesExcept("snapshot", await storage.getSnapshotIds());
 
   clearAssetAccessCache();
   return { entities };

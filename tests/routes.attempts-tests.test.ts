@@ -1,7 +1,7 @@
 /**
  * Tests for attempts.ts and tests.ts routes
  */
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import request from "supertest";
 import express from "express";
 import session from "express-session";
@@ -21,9 +21,8 @@ const { storageMock, serviceMock } = vi.hoisted(() => ({
     countOpenReviewCommentsByTests: vi.fn().mockResolvedValue({}),
     countAssignmentsByTests: vi.fn(async () => ({})),
     patchTestStatus: vi.fn(),
-    getAttempt: vi.fn(), createAttempt: vi.fn(), updateAttempt: vi.fn(),
+    getAttempt: vi.fn(), replaceOpenAttempt: vi.fn(), updateOpenAttempt: vi.fn(),
     getAttemptsByUser: vi.fn(), getAttemptsByUserAndTest: vi.fn(),
-    annulInProgressAttempts: vi.fn().mockResolvedValue(0),
     // PRD-31: the attempt counter and the retake gate are scoped to the CURRENT
     // assignment, so every attempt route resolves it. `null` = the legacy bucket
     // these fixtures live in (see `dbAttempt.assignmentId`).
@@ -221,7 +220,7 @@ describe("Attempts routes — start attempt", () => {
     storageMock.getTopics.mockResolvedValue([{ id: "t1", name: "JS" }]);
     storageMock.getQuestionsByTopic.mockResolvedValue([dbQuestion]);
     storageMock.getQuestionsByIds.mockResolvedValue([dbQuestion]);
-    storageMock.createAttempt.mockResolvedValue(dbAttempt);
+    storageMock.replaceOpenAttempt.mockResolvedValue(dbAttempt);
     storageMock.getContentPages.mockResolvedValue([
       { id: "p1", kind: "info", type: "info", topicId: null, position: "before",
         sortOrder: 0, mode: "template", templateKey: "text", valuesJson: { values: {} },
@@ -245,7 +244,7 @@ describe("Attempts routes — start attempt", () => {
     storageMock.getTopics.mockResolvedValue([{ id: "t1", name: "JS" }]);
     storageMock.getQuestionsByTopic.mockResolvedValue([dbQuestion]);
     storageMock.getQuestionsByIds.mockResolvedValue([dbQuestion]);
-    storageMock.createAttempt.mockResolvedValue(dbAttempt);
+    storageMock.replaceOpenAttempt.mockResolvedValue(dbAttempt);
     // clearAllMocks resets calls, not implementations — re-arm explicitly so the
     // previous case's pages do not leak in.
     storageMock.getContentPages.mockResolvedValue([]);
@@ -263,7 +262,7 @@ describe("Attempts routes — start attempt", () => {
     storageMock.getTopics.mockResolvedValue([{ id: "t1", name: "JS" }]);
     storageMock.getQuestionsByTopic.mockResolvedValue([dbQuestion]);
     storageMock.getQuestionsByIds.mockResolvedValue([dbQuestion]);
-    storageMock.createAttempt.mockResolvedValue(dbAttempt);
+    storageMock.replaceOpenAttempt.mockResolvedValue(dbAttempt);
     const res = await asLearner(request(app).post("/api/tests/test1/attempts/start"));
     expect(res.status).toBe(201);
     expect(res.body.testTitle).toBe("Test 1");
@@ -297,25 +296,27 @@ describe("Attempts routes — start attempt", () => {
       // fresh draw is unmistakable in the assertions below.
       storageMock.getQuestionsByTopic.mockResolvedValue([dbQuestion]);
       storageMock.getQuestionsByIds.mockResolvedValue([dbQuestion]);
-      storageMock.createAttempt.mockResolvedValue(dbAttempt);
+      storageMock.replaceOpenAttempt.mockResolvedValue(dbAttempt);
       storageMock.getContentPages.mockResolvedValue([]);
-      storageMock.annulInProgressAttempts.mockResolvedValue(1);
     });
 
     it("carries the open run's questions instead of drawing anew", async () => {
       storageMock.getAttemptsByUserAndTest.mockResolvedValue([openAttempt]);
       const res = await asLearner(request(app).post("/api/tests/test1/attempts/start"));
       expect(res.status).toBe(201);
-      const variant = storageMock.createAttempt.mock.calls[0][0].variantJson;
+      const variant = storageMock.replaceOpenAttempt.mock.calls[0][0].variantJson;
       expect(variant.sections[0].questionIds).toEqual(["q7", "q9"]);
       // PRD-30: the delivery stream travels with the set it orders.
       expect(variant.deliveryOrder).toEqual(["q9", "q7"]);
     });
 
-    it("drops the learner's own abandoned row, not the whole test's", async () => {
+    // The abandoned run is dropped by the same call that opens the new one: two calls lost
+    // its progress whenever the insert failed after the delete.
+    it("replaces the abandoned run of this learner and this test in one call", async () => {
       storageMock.getAttemptsByUserAndTest.mockResolvedValue([openAttempt]);
       await asLearner(request(app).post("/api/tests/test1/attempts/start"));
-      expect(storageMock.annulInProgressAttempts).toHaveBeenCalledWith("test1", "learner1");
+      expect(storageMock.replaceOpenAttempt).toHaveBeenCalledTimes(1);
+      expect(storageMock.replaceOpenAttempt.mock.calls[0][0]).toMatchObject({ userId: "learner1", testId: "test1" });
     });
 
     it("carries no progress over: the restart begins from a clean variant", async () => {
@@ -323,7 +324,7 @@ describe("Attempts routes — start attempt", () => {
         { ...openAttempt, variantJson: { ...openAttempt.variantJson, currentIndex: 5, questionStatus: { q7: "answered" } } },
       ]);
       await asLearner(request(app).post("/api/tests/test1/attempts/start"));
-      const variant = storageMock.createAttempt.mock.calls[0][0].variantJson;
+      const variant = storageMock.replaceOpenAttempt.mock.calls[0][0].variantJson;
       expect(variant.currentIndex).toBeUndefined();
       expect(variant.questionStatus).toBeUndefined();
     });
@@ -333,16 +334,15 @@ describe("Attempts routes — start attempt", () => {
     it("draws anew when the open run came from a different snapshot", async () => {
       storageMock.getAttemptsByUserAndTest.mockResolvedValue([{ ...openAttempt, snapshotId: "snap-old" }]);
       await asLearner(request(app).post("/api/tests/test1/attempts/start"));
-      const variant = storageMock.createAttempt.mock.calls[0][0].variantJson;
+      const variant = storageMock.replaceOpenAttempt.mock.calls[0][0].variantJson;
       expect(variant.sections[0].questionIds).toEqual(["q1"]);
     });
 
-    it("draws anew when there is no abandoned run, and annuls nothing", async () => {
+    it("draws anew when there is no abandoned run", async () => {
       storageMock.getAttemptsByUserAndTest.mockResolvedValue([]);
       await asLearner(request(app).post("/api/tests/test1/attempts/start"));
-      const variant = storageMock.createAttempt.mock.calls[0][0].variantJson;
+      const variant = storageMock.replaceOpenAttempt.mock.calls[0][0].variantJson;
       expect(variant.sections[0].questionIds).toEqual(["q1"]);
-      expect(storageMock.annulInProgressAttempts).not.toHaveBeenCalled();
     });
   });
 
@@ -359,9 +359,9 @@ describe("Attempts routes — start attempt", () => {
     ]);
     storageMock.getQuestionsByTopic.mockResolvedValue([dbQuestion]);
     storageMock.getQuestionsByIds.mockResolvedValue([dbQuestion]);
-    storageMock.createAttempt.mockResolvedValue(dbAttempt);
+    storageMock.replaceOpenAttempt.mockResolvedValue(dbAttempt);
     await asLearner(request(app).post("/api/tests/test1/attempts/start"));
-    const variant = storageMock.createAttempt.mock.calls[0][0].variantJson;
+    const variant = storageMock.replaceOpenAttempt.mock.calls[0][0].variantJson;
     expect(variant.sections[0].timeLimitMinutes).toBe(15);
     expect(variant.sections[1].timeLimitMinutes).toBeNull();
   });
@@ -373,7 +373,7 @@ describe("Attempts routes — start attempt", () => {
     storageMock.getTopics.mockResolvedValue([{ id: "t1", name: "JS" }]);
     storageMock.getQuestionsByTopic.mockResolvedValue([dbQuestion]);
     storageMock.getQuestionsByIds.mockResolvedValue([dbQuestion]);
-    storageMock.createAttempt.mockResolvedValue(dbAttempt);
+    storageMock.replaceOpenAttempt.mockResolvedValue(dbAttempt);
     const res = await asLearner(request(app).post("/api/tests/test1/attempts/start"));
     expect(res.status).toBe(201);
     expect(res.body.questions[0].correctJson).toBeDefined();
@@ -398,7 +398,7 @@ describe("Attempts routes — start attempt", () => {
       storageMock.getTopics.mockResolvedValue([{ id: "t1", name: "JS" }]);
       storageMock.getQuestionsByTopic.mockResolvedValue([dbQuestion]);
       storageMock.getQuestionsByIds.mockResolvedValue([dbQuestion]);
-      storageMock.createAttempt.mockResolvedValue(dbAttempt);
+      storageMock.replaceOpenAttempt.mockResolvedValue(dbAttempt);
     };
 
     it("ships the per-test override so a graded question can score partially", async () => {
@@ -461,10 +461,10 @@ describe("Attempts routes — start attempt", () => {
     storageMock.getTopics.mockResolvedValue([{ id: "t1", name: "JS" }]);
     storageMock.getQuestionsByTopic.mockResolvedValue(bankQuestions);
     storageMock.getQuestionsByIds.mockResolvedValue([]);
-    storageMock.createAttempt.mockResolvedValue(dbAttempt);
+    storageMock.replaceOpenAttempt.mockResolvedValue(dbAttempt);
 
     await asLearner(request(app).post("/api/tests/test1/attempts/start"));
-    const section = storageMock.createAttempt.mock.calls[0][0].variantJson.sections[0];
+    const section = storageMock.replaceOpenAttempt.mock.calls[0][0].variantJson.sections[0];
     const byForm: Record<string, string[]> = { v1: ["q1", "q2"], v2: ["q3", "q4"] };
     expect(["v1", "v2"]).toContain(section.formId);
     // whole variant delivered (presentation order is randomised → compare as a set)
@@ -480,10 +480,10 @@ describe("Attempts routes — start attempt", () => {
     storageMock.getTopics.mockResolvedValue([{ id: "t1", name: "JS" }]);
     storageMock.getQuestionsByTopic.mockResolvedValue(bankQuestions);
     storageMock.getQuestionsByIds.mockResolvedValue([]);
-    storageMock.createAttempt.mockResolvedValue(dbAttempt);
+    storageMock.replaceOpenAttempt.mockResolvedValue(dbAttempt);
 
     await asLearner(request(app).post("/api/tests/test1/attempts/start"));
-    const section = storageMock.createAttempt.mock.calls[0][0].variantJson.sections[0];
+    const section = storageMock.replaceOpenAttempt.mock.calls[0][0].variantJson.sections[0];
     expect(section.formId).toBe("v2"); // v1 excluded by rotation → only v2 remains
     expect([...section.questionIds].sort()).toEqual(["q3", "q4"]);
   });
@@ -501,10 +501,10 @@ describe("Attempts routes — start attempt", () => {
       { ...dbQuestion, id: "q1" }, { ...dbQuestion, id: "q3" }, { ...dbQuestion, id: "q4" },
     ]);
     storageMock.getQuestionsByIds.mockResolvedValue([]);
-    storageMock.createAttempt.mockResolvedValue(dbAttempt);
+    storageMock.replaceOpenAttempt.mockResolvedValue(dbAttempt);
 
     await asLearner(request(app).post("/api/tests/test1/attempts/start"));
-    const section = storageMock.createAttempt.mock.calls[0][0].variantJson.sections[0];
+    const section = storageMock.replaceOpenAttempt.mock.calls[0][0].variantJson.sections[0];
     expect(section.formId).toBe("v1");
     expect(section.questionIds).toEqual(["q1"]); // q2 dropped; no duplication, no padding
   });
@@ -557,7 +557,7 @@ describe("Attempts routes — adaptive topic timer", () => {
     storageMock.getTestSections.mockResolvedValue([{ topicId: "t1", timeLimitMinutes: 7 }]);
     storageMock.getQuestionsByTopic.mockResolvedValue([dbQuestion]);
     storageMock.getQuestionsByIds.mockResolvedValue([dbQuestion]);
-    storageMock.createAttempt.mockResolvedValue({ ...dbAttempt, id: "atmp-ad" });
+    storageMock.replaceOpenAttempt.mockResolvedValue({ ...dbAttempt, id: "atmp-ad" });
     const res = await asLearner(request(app).post("/api/tests/test1/attempts/start-adaptive"));
     expect(res.status).toBe(201);
     expect(res.body.currentQuestion.topicId).toBe("t1");
@@ -568,7 +568,7 @@ describe("Attempts routes — adaptive topic timer", () => {
     storageMock.getAttempt.mockResolvedValue({ ...dbAttempt, variantJson: makeAdaptiveVariant() });
     storageMock.getTest.mockResolvedValue(adaptiveTest);
     storageMock.getQuestionsByIds.mockResolvedValue([dbQuestion2]);
-    storageMock.updateAttempt.mockResolvedValue({});
+    storageMock.updateOpenAttempt.mockResolvedValue({});
     const res = await asLearner(
       request(app).post("/api/attempts/atmp1/expire-topic-adaptive").send({ topicId: "t1" }),
     );
@@ -576,7 +576,7 @@ describe("Attempts routes — adaptive topic timer", () => {
     expect(res.body.isFinished).toBe(false);
     expect(res.body.topicTransition.toTopic).toBe("TS");
     expect(res.body.nextQuestion.topicId).toBe("t2");
-    const saved = storageMock.updateAttempt.mock.calls[0][1].variantJson;
+    const saved = storageMock.updateOpenAttempt.mock.calls[0][1].variantJson;
     expect(saved.currentTopicIndex).toBe(1);
   });
 
@@ -595,7 +595,7 @@ describe("Attempts routes — adaptive topic timer", () => {
     expect(res.status).toBe(200);
     expect(res.body.topicTransition).toBeNull();
     expect(res.body.nextQuestion.topicId).toBe("t2");
-    expect(storageMock.updateAttempt).not.toHaveBeenCalled();
+    expect(storageMock.updateOpenAttempt).not.toHaveBeenCalled();
   });
 
   it("POST expire-topic-adaptive — finishes when the last topic expires", async () => {
@@ -608,14 +608,14 @@ describe("Attempts routes — adaptive topic timer", () => {
     storageMock.getTest.mockResolvedValue(adaptiveTest);
     storageMock.getAdaptiveTopicSettingsByTest.mockResolvedValue([]);
     storageMock.getAdaptiveLevelsByTest.mockResolvedValue([]);
-    storageMock.updateAttempt.mockResolvedValue({});
+    storageMock.updateOpenAttempt.mockResolvedValue({});
     const res = await asLearner(
       request(app).post("/api/attempts/atmp1/expire-topic-adaptive").send({ topicId: "t2" }),
     );
     expect(res.status).toBe(200);
     expect(res.body.isFinished).toBe(true);
     expect(res.body.nextQuestion).toBeNull();
-    expect(storageMock.updateAttempt.mock.calls[0][1].finishedAt).not.toBeNull();
+    expect(storageMock.updateOpenAttempt.mock.calls[0][1].finishedAt).not.toBeNull();
   });
 
   // The whole-test timer running out must END the adaptive attempt on the SERVER,
@@ -633,12 +633,12 @@ describe("Attempts routes — adaptive topic timer", () => {
     storageMock.getTest.mockResolvedValue(adaptiveTest);
     storageMock.getAdaptiveTopicSettingsByTest.mockResolvedValue([]);
     storageMock.getAdaptiveLevelsByTest.mockResolvedValue([]);
-    storageMock.updateAttempt.mockResolvedValue({});
+    storageMock.updateOpenAttempt.mockResolvedValue({});
     const res = await asLearner(request(app).post("/api/attempts/atmp1/finish-adaptive"));
     expect(res.status).toBe(200);
     expect(res.body.isFinished).toBe(true);
     expect(res.body.result).toBeTruthy();
-    const saved = storageMock.updateAttempt.mock.calls[0][1];
+    const saved = storageMock.updateOpenAttempt.mock.calls[0][1];
     expect(saved.finishedAt).not.toBeNull();
     expect(saved.resultJson).toBeTruthy();
   });
@@ -655,7 +655,7 @@ describe("Attempts routes — adaptive topic timer", () => {
     expect(res.status).toBe(200);
     expect(res.body.isFinished).toBe(true);
     expect(res.body.result).toEqual({ topicResults: [{ topicId: "t1" }] });
-    expect(storageMock.updateAttempt).not.toHaveBeenCalled();
+    expect(storageMock.updateOpenAttempt).not.toHaveBeenCalled();
   });
 
   it("POST finish-adaptive — 400 on a standard attempt", async () => {
@@ -663,7 +663,7 @@ describe("Attempts routes — adaptive topic timer", () => {
     storageMock.getTest.mockResolvedValue(adaptiveTest);
     const res = await asLearner(request(app).post("/api/attempts/atmp1/finish-adaptive"));
     expect(res.status).toBe(400);
-    expect(storageMock.updateAttempt).not.toHaveBeenCalled();
+    expect(storageMock.updateOpenAttempt).not.toHaveBeenCalled();
   });
 
   it("POST finish-adaptive — 403 for another user's attempt", async () => {
@@ -674,7 +674,7 @@ describe("Attempts routes — adaptive topic timer", () => {
     });
     const res = await asLearner(request(app).post("/api/attempts/atmp1/finish-adaptive"));
     expect(res.status).toBe(403);
-    expect(storageMock.updateAttempt).not.toHaveBeenCalled();
+    expect(storageMock.updateOpenAttempt).not.toHaveBeenCalled();
   });
 
   it("POST expire-topic-adaptive — 403 for another user's attempt", async () => {
@@ -730,7 +730,7 @@ describe("Attempts routes — answer-adaptive", () => {
     storageMock.getQuestionsByIds
       .mockResolvedValueOnce([dbQuestion]) // graded question
       .mockResolvedValue([{ ...dbQuestion, id: "q1b" }]); // next-level question
-    storageMock.updateAttempt.mockResolvedValue({});
+    storageMock.updateOpenAttempt.mockResolvedValue({});
 
     const res = await asLearner(request(app).post("/api/attempts/atmp1/answer-adaptive")
       .send({ questionId: "q1", answer: 0 }));
@@ -759,7 +759,7 @@ describe("Attempts routes — answer-adaptive", () => {
       storageMock.getQuestionsByIds
         .mockResolvedValueOnce([question])
         .mockResolvedValue([{ ...dbQuestion, id: "q1b" }]);
-      storageMock.updateAttempt.mockResolvedValue({});
+      storageMock.updateOpenAttempt.mockResolvedValue({});
     };
 
     it("отдаёт ветку верного ответа", async () => {
@@ -799,7 +799,7 @@ describe("Attempts routes — answer-adaptive", () => {
     storageMock.getQuestionsByIds
       .mockResolvedValueOnce([{ ...dbQuestion, id: "q1b" }])
       .mockResolvedValue([dbQuestion]);
-    storageMock.updateAttempt.mockResolvedValue({});
+    storageMock.updateOpenAttempt.mockResolvedValue({});
 
     const res = await asLearner(request(app).post("/api/attempts/atmp1/answer-adaptive")
       .send({ questionId: "q1b", answer: 1 })); // wrong
@@ -822,7 +822,7 @@ describe("Attempts routes — answer-adaptive", () => {
     storageMock.getAdaptiveLevelsByTest.mockResolvedValue([
       { id: "lvl-0", topicId: "t1", levelIndex: 0, levelName: "База", feedback: "ОС уровня" },
     ]);
-    storageMock.updateAttempt.mockResolvedValue({});
+    storageMock.updateOpenAttempt.mockResolvedValue({});
 
     const res = await asLearner(request(app).post("/api/attempts/atmp1/answer-adaptive")
       .send({ questionId: "q1", answer: 1 })); // wrong
@@ -832,7 +832,7 @@ describe("Attempts routes — answer-adaptive", () => {
     expect(res.body.result.topicResults[0]).toMatchObject({
       topicId: "t1", achievedLevelIndex: null, feedback: "Подтяните основы",
     });
-    expect(storageMock.updateAttempt.mock.calls[0][1].finishedAt).not.toBeNull();
+    expect(storageMock.updateOpenAttempt.mock.calls[0][1].finishedAt).not.toBeNull();
   });
 
   it("passing the only level of the last topic finishes with the achieved level and its links", async () => {
@@ -847,7 +847,7 @@ describe("Attempts routes — answer-adaptive", () => {
       { id: "lvl-0", topicId: "t1", levelIndex: 0, levelName: "База", feedback: "Молодец" },
     ]);
     storageMock.getAdaptiveLevelLinks.mockResolvedValue([{ title: "Курс", url: "https://x" }]);
-    storageMock.updateAttempt.mockResolvedValue({});
+    storageMock.updateOpenAttempt.mockResolvedValue({});
 
     const res = await asLearner(request(app).post("/api/attempts/atmp1/answer-adaptive")
       .send({ questionId: "q1", answer: 0 })); // correct
@@ -890,7 +890,7 @@ describe("Attempts routes — answer-adaptive", () => {
       { id: "lvl-0", topicId: "t1", levelIndex: 0, levelName: "База", feedback: null },
     ]);
     storageMock.getAdaptiveLevelLinks.mockResolvedValue([]);
-    storageMock.updateAttempt.mockResolvedValue({});
+    storageMock.updateOpenAttempt.mockResolvedValue({});
 
     const res = await asLearner(request(app).post("/api/attempts/atmp1/answer-adaptive")
       .send({ questionId: "q1", answer: 1 })); // wrong
@@ -905,7 +905,7 @@ describe("Attempts routes — answer-adaptive", () => {
       { title: "Памятка раздела", url: "/api/media/bbbb" },
     ]);
     // Сохраняются ВМЕСТЕ с попыткой, а не пересчитываются при показе.
-    expect(storageMock.updateAttempt.mock.calls[0][1].resultJson.topicResults[0].feedbackTexts)
+    expect(storageMock.updateOpenAttempt.mock.calls[0][1].resultJson.topicResults[0].feedbackTexts)
       .toEqual(["Текст раздела"]);
     storageMock.getTopic.mockReset();
   });
@@ -923,7 +923,7 @@ describe("Attempts routes — answer-adaptive", () => {
       { id: "lvl-0", topicId: "t1", levelIndex: 0, levelName: "База", feedback: null },
     ]);
     storageMock.getAdaptiveLevelLinks.mockResolvedValue([]);
-    storageMock.updateAttempt.mockResolvedValue({});
+    storageMock.updateOpenAttempt.mockResolvedValue({});
 
     const res = await asLearner(request(app).post("/api/attempts/atmp1/answer-adaptive")
       .send({ questionId: "q1", answer: 1 }));
@@ -965,11 +965,11 @@ describe("Attempts routes — answer-adaptive", () => {
       { id: "ov1", testId: "test1", questionId: "q1", points: null, scoringJson: null, difficulty: 85, pinnedContentHash: null },
     ]);
     storageMock.getQuestionsByIds.mockResolvedValue([dbQuestion]);
-    storageMock.createAttempt.mockResolvedValue({ ...dbAttempt, id: "atmp-ad" });
+    storageMock.replaceOpenAttempt.mockResolvedValue({ ...dbAttempt, id: "atmp-ad" });
 
     const res = await asLearner(request(app).post("/api/tests/test1/attempts/start-adaptive"));
     expect(res.status).toBe(201);
-    const saved = storageMock.createAttempt.mock.calls[0][0].variantJson;
+    const saved = storageMock.replaceOpenAttempt.mock.calls[0][0].variantJson;
     expect(saved.topics[0].levelsState[0].questionIds).toEqual(["q1"]);
   });
 
@@ -984,11 +984,11 @@ describe("Attempts routes — answer-adaptive", () => {
     storageMock.getTestSections.mockResolvedValue([{ topicId: "t1", timeLimitMinutes: null }]);
     storageMock.getQuestionsByTopic.mockResolvedValue([{ ...dbQuestion, difficulty: 50 }]);
     storageMock.getQuestionsByIds.mockResolvedValue([]);
-    storageMock.createAttempt.mockResolvedValue({ ...dbAttempt, id: "atmp-ad" });
+    storageMock.replaceOpenAttempt.mockResolvedValue({ ...dbAttempt, id: "atmp-ad" });
 
     const res = await asLearner(request(app).post("/api/tests/test1/attempts/start-adaptive"));
     expect(res.status).toBe(201);
-    const saved = storageMock.createAttempt.mock.calls[0][0].variantJson;
+    const saved = storageMock.replaceOpenAttempt.mock.calls[0][0].variantJson;
     expect(saved.topics[0].levelsState[0].questionIds).toEqual([]);
   });
 });
@@ -1003,11 +1003,11 @@ describe("Attempts routes — save-progress, resume", () => {
 
   it("POST /attempts/:id/save-progress — saves progress", async () => {
     storageMock.getAttempt.mockResolvedValue(dbAttempt);
-    storageMock.updateAttempt.mockResolvedValue(dbAttempt);
+    storageMock.updateOpenAttempt.mockResolvedValue(dbAttempt);
     const res = await asLearner(request(app).post("/api/attempts/atmp1/save-progress")
       .send({ answers: { q1: 0 }, currentIndex: 1 }));
     expect(res.status).toBe(200);
-    expect(storageMock.updateAttempt).toHaveBeenCalled();
+    expect(storageMock.updateOpenAttempt).toHaveBeenCalled();
   });
 
   it("POST /attempts/:id/save-progress — returns 404 when not found", async () => {
@@ -1034,9 +1034,9 @@ describe("Attempts routes — save-progress, resume", () => {
 
   it("POST /attempts/:id/save-progress — stamps the last activity (PRD-74)", async () => {
     storageMock.getAttempt.mockResolvedValue(dbAttempt);
-    storageMock.updateAttempt.mockResolvedValue(dbAttempt);
+    storageMock.updateOpenAttempt.mockResolvedValue(dbAttempt);
     await asLearner(request(app).post("/api/attempts/atmp1/save-progress").send({ answers: { q1: 0 }, currentIndex: 1 }));
-    const patch = storageMock.updateAttempt.mock.calls[0][1];
+    const patch = storageMock.updateOpenAttempt.mock.calls[0][1];
     expect(patch.lastActivityAt).toBeInstanceOf(Date);
   });
 
@@ -1057,7 +1057,7 @@ describe("Attempts routes — save-progress, resume", () => {
       expect(res.body.hasInProgress).toBe(true);
       expect(res.body.closedByTerm).toEqual({ hours: 72 });
       expect(res.body.attempt.id).toBe("atmp1");
-      expect(storageMock.updateAttempt).not.toHaveBeenCalled();
+      expect(storageMock.updateOpenAttempt).not.toHaveBeenCalled();
     });
 
     it("within the term: resumes and stamps the activity", async () => {
@@ -1067,7 +1067,7 @@ describe("Attempts routes — save-progress, resume", () => {
       );
       expect(res.body.closedByTerm).toBeUndefined();
       expect(res.body.attempt.testTitle).toBe("Test 1");
-      expect(storageMock.updateAttempt.mock.calls[0][1].lastActivityAt).toBeInstanceOf(Date);
+      expect(storageMock.updateOpenAttempt.mock.calls[0][1].lastActivityAt).toBeInstanceOf(Date);
     });
 
     it("no term: an old attempt resumes as before", async () => {
@@ -1103,6 +1103,111 @@ describe("Attempts routes — save-progress, resume", () => {
   });
 });
 
+// A finished attempt never changes, and a deleted one is never reported as saved. The two
+// states reach a route in two ways: the attempt was already closed when the request read it,
+// or another request closed it while this one was being graded (the write then refuses).
+describe("Attempts routes — a closed attempt", () => {
+  let app: express.Express;
+  const storedResult = { totalCorrect: 1, totalQuestions: 1, overallPercent: 100, overallPassed: true, topicResults: [] };
+  const adaptiveVariant = () => ({
+    mode: "adaptive",
+    currentTopicIndex: 0,
+    currentQuestionId: "q1",
+    topics: [{
+      topicId: "t1", topicName: "JS", currentLevelIndex: 0, finalLevelIndex: null, status: "in_progress",
+      timeLimitMinutes: null,
+      levelsState: [{
+        levelIndex: 0, levelName: "L1", questionIds: ["q1"], answeredQuestionIds: [],
+        correctCount: 0, status: "in_progress", passThreshold: 50, passThresholdType: "percent",
+      }],
+    }],
+  });
+  const routes = [
+    { name: "finish", body: { answers: { q1: 1 } }, adaptive: false },
+    { name: "finish-adaptive", body: {}, adaptive: true },
+    { name: "expire-topic-adaptive", body: { topicId: "t1" }, adaptive: true },
+    { name: "answer-adaptive", body: { questionId: "q1", answer: 0 }, adaptive: true },
+    { name: "save-progress", body: { answers: { q1: 1 }, currentIndex: 0 }, adaptive: false },
+    { name: "section-timer", body: { topicId: "t1" }, adaptive: false },
+  ];
+  const finishers = ["finish", "finish-adaptive", "expire-topic-adaptive"];
+
+  const openRow = (adaptive: boolean) => ({
+    ...dbAttempt, answersJson: { q1: 0 }, ...(adaptive ? { variantJson: adaptiveVariant() } : {}),
+  });
+  const finishedRow = (adaptive: boolean) => ({
+    ...openRow(adaptive), finishedAt: new Date("2026-12-01T10:30:00Z"), resultJson: storedResult,
+  });
+  /** First read answers `first`, every later one `later`; the guarded write refuses. */
+  const readsThenRefuses = (first: unknown, later: unknown) => {
+    let reads = 0;
+    storageMock.getAttempt.mockImplementation(async () => (reads++ === 0 ? first : later));
+    storageMock.updateOpenAttempt.mockImplementation(async () => undefined);
+  };
+  const call = (route: { name: string; body: object }) =>
+    asLearner(request(app).post(`/api/attempts/atmp1/${route.name}`).send(route.body));
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    storageMock.getUser.mockResolvedValue(learnerUser);
+    storageMock.getTest.mockResolvedValue(dbTest);
+    storageMock.getTestSections.mockResolvedValue([{ topicId: "t1", topicPassRuleJson: { type: "percent", value: 70 } }]);
+    storageMock.getQuestionsByIds.mockReset();
+    storageMock.getQuestionsByIds.mockResolvedValue([dbQuestion]);
+    storageMock.getTopicCourses.mockResolvedValue([]);
+    storageMock.getAdaptiveTopicSettingsByTest.mockResolvedValue([]);
+    storageMock.getAdaptiveLevelsByTest.mockResolvedValue([]);
+    app = makeApp(attemptsRouter);
+  });
+  afterEach(() => {
+    storageMock.getAttempt.mockReset();
+    storageMock.updateOpenAttempt.mockReset();
+  });
+
+  for (const route of routes) {
+    const finishes = finishers.includes(route.name);
+
+    it(`${route.name}: finished before the request — ${finishes ? "the stored result" : "400"}, nothing is written`, async () => {
+      const row = finishedRow(route.adaptive);
+      readsThenRefuses(row, row);
+      const res = await call(route);
+      if (finishes) {
+        expect(res.status).toBe(200);
+        expect(res.body.result).toEqual(storedResult);
+      } else {
+        expect(res.status).toBe(400);
+        expect(res.body.code).toBe("attempt_finished");
+      }
+      expect(storageMock.updateOpenAttempt).not.toHaveBeenCalled();
+    });
+
+    it(`${route.name}: finished while this request ran — ${finishes ? "the stored result" : "400"}`, async () => {
+      readsThenRefuses(openRow(route.adaptive), finishedRow(route.adaptive));
+      const res = await call(route);
+      if (finishes) {
+        expect(res.status).toBe(200);
+        expect(res.body.result).toEqual(storedResult);
+      } else {
+        expect(res.status).toBe(400);
+        expect(res.body.code).toBe("attempt_finished");
+      }
+    });
+
+    it(`${route.name}: deleted while this request ran — 404`, async () => {
+      readsThenRefuses(openRow(route.adaptive), undefined);
+      expect((await call(route)).status).toBe(404);
+    });
+  }
+
+  it("resume: finished while the resume was read — there is nothing to continue", async () => {
+    storageMock.getAttemptsByUserAndTest.mockResolvedValue([openRow(false)]);
+    storageMock.updateOpenAttempt.mockImplementation(async () => undefined);
+    const res = await asLearner(request(app).get("/api/tests/test1/resume"));
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({ hasInProgress: false });
+  });
+});
+
 describe("Attempts routes — finish attempt", () => {
   let app: express.Express;
   beforeEach(() => {
@@ -1119,7 +1224,7 @@ describe("Attempts routes — finish attempt", () => {
     }]);
     storageMock.getQuestionsByIds.mockResolvedValue([dbQuestion]);
     storageMock.getTopicCourses.mockResolvedValue([]);
-    storageMock.updateAttempt.mockResolvedValue(finishedAttempt);
+    storageMock.updateOpenAttempt.mockResolvedValue(finishedAttempt);
     const res = await asLearner(request(app).post("/api/attempts/atmp1/finish")
       .send({ answers: { q1: 0 } }));
     expect(res.status).toBe(200);
@@ -1139,7 +1244,7 @@ describe("Attempts routes — finish attempt", () => {
       storageMock.getTestSections.mockResolvedValue([{ topicId: "t1", topicPassRuleJson: { type: "percent", value: 70 } }]);
       storageMock.getQuestionsByIds.mockResolvedValue([dbQuestion]);
       storageMock.getTopicCourses.mockResolvedValue([]);
-      storageMock.updateAttempt.mockResolvedValue(finishedAttempt);
+      storageMock.updateOpenAttempt.mockResolvedValue(finishedAttempt);
       // The body carries a WRONG answer: only the frozen, saved one may be graded.
       return asLearner(request(app).post("/api/attempts/atmp1/finish").send({ answers: { q1: 1 } }));
     };
@@ -1201,7 +1306,7 @@ describe("Attempts routes — finish attempt", () => {
       storageMock.getTestSections.mockResolvedValue([byVariantSection]);
       storageMock.getQuestionsByIds.mockResolvedValue([dbQuestion, q2]);
       storageMock.getTopicCourses.mockResolvedValue([]);
-      storageMock.updateAttempt.mockResolvedValue(finishedAttempt);
+      storageMock.updateOpenAttempt.mockResolvedValue(finishedAttempt);
     });
 
     it("passes the topic when the delivered variant's threshold is met", async () => {
@@ -1252,7 +1357,7 @@ describe("Attempts routes — finish attempt", () => {
     }]);
     storageMock.getQuestionsByIds.mockResolvedValue([dbQuestion]);
     storageMock.getTopicCourses.mockResolvedValue([]);
-    storageMock.updateAttempt.mockResolvedValue(finishedAttempt);
+    storageMock.updateOpenAttempt.mockResolvedValue(finishedAttempt);
     // answer with wrong answer (index 1 instead of 0)
     const res = await asLearner(request(app).post("/api/attempts/atmp1/finish")
       .send({ answers: { q1: 1 } }));
@@ -1270,7 +1375,7 @@ describe("Attempts routes — finish attempt", () => {
     storageMock.getTestQuestionScoring.mockResolvedValue([
       { id: "ov1", testId: "test1", questionId: "q1", points: 10, scoringJson: null, difficulty: null, pinnedContentHash: null },
     ]);
-    storageMock.updateAttempt.mockResolvedValue(finishedAttempt);
+    storageMock.updateOpenAttempt.mockResolvedValue(finishedAttempt);
     const res = await asLearner(request(app).post("/api/attempts/atmp1/finish")
       .send({ answers: { q1: 0 } }));
     expect(res.status).toBe(200);
@@ -1292,7 +1397,7 @@ describe("Attempts routes — finish attempt", () => {
         formula: "percent >= 200", controlsStatus: "success", learnerVisibility: "hidden",
         scormTarget: "both", sortOrder: 0 },
     ]);
-    storageMock.updateAttempt.mockResolvedValue(finishedAttempt);
+    storageMock.updateOpenAttempt.mockResolvedValue(finishedAttempt);
     const res = await asLearner(request(app).post("/api/attempts/atmp1/finish")
       .send({ answers: { q1: 0 } }));
     expect(res.status).toBe(200);
@@ -1313,7 +1418,7 @@ describe("Attempts routes — finish attempt", () => {
     storageMock.getQuestionsByIds.mockResolvedValue([dbQuestion]);
     storageMock.getTopicCourses.mockResolvedValue([]);
     storageMock.getTestQuestionScoring.mockResolvedValue([]);
-    storageMock.updateAttempt.mockResolvedValue(finishedAttempt);
+    storageMock.updateOpenAttempt.mockResolvedValue(finishedAttempt);
     const res = await asLearner(request(app).post("/api/attempts/atmp1/finish")
       .send({ answers: { q1: 0 } }));
     expect(res.status).toBe(200);
@@ -1344,7 +1449,7 @@ describe("Attempts routes — finish attempt", () => {
     storageMock.getQuestionsByIds.mockResolvedValue([dbQuestion]);
     storageMock.getTopicCourses.mockResolvedValue([]);
     storageMock.getTestQuestionScoring.mockResolvedValue([]);
-    storageMock.updateAttempt.mockResolvedValue(finishedAttempt);
+    storageMock.updateOpenAttempt.mockResolvedValue(finishedAttempt);
 
     const res = await asLearner(request(app).post("/api/attempts/atmp1/finish")
       .send({ answers: { q1: 0 } }));
@@ -1377,7 +1482,7 @@ describe("Attempts routes — finish attempt", () => {
     storageMock.getQuestionsByIds.mockResolvedValue([dbQuestion]);
     storageMock.getTopicCourses.mockResolvedValue([]);
     storageMock.getTestQuestionScoring.mockResolvedValue([]);
-    storageMock.updateAttempt.mockResolvedValue(finishedAttempt);
+    storageMock.updateOpenAttempt.mockResolvedValue(finishedAttempt);
 
     const res = await asLearner(request(app).post("/api/attempts/atmp1/finish")
       .send({ answers: { q1: 0 } }));
@@ -1402,14 +1507,14 @@ describe("Attempts routes — finish attempt", () => {
     storageMock.getQuestionsByIds.mockResolvedValue([dbQuestion]);
     storageMock.getTopicCourses.mockResolvedValue([]);
     storageMock.getTestQuestionScoring.mockResolvedValue([]);
-    storageMock.updateAttempt.mockResolvedValue(finishedAttempt);
+    storageMock.updateOpenAttempt.mockResolvedValue(finishedAttempt);
 
     const res = await asLearner(request(app).post("/api/attempts/atmp1/finish")
       .send({ answers: { q1: 0 } }));
 
     expect(res.status).toBe(200);
     expect(res.body.result.topicResults[0].groupKey).toBe("knowledge");
-    expect(storageMock.updateAttempt.mock.calls[0][1].resultJson.topicResults[0].groupKey)
+    expect(storageMock.updateOpenAttempt.mock.calls[0][1].resultJson.topicResults[0].groupKey)
       .toBe("knowledge");
   });
 
@@ -1420,7 +1525,7 @@ describe("Attempts routes — finish attempt", () => {
     storageMock.getQuestionsByIds.mockResolvedValue([dbQuestion]);
     storageMock.getTopicCourses.mockResolvedValue([]);
     storageMock.getTestQuestionScoring.mockResolvedValue([]);
-    storageMock.updateAttempt.mockResolvedValue(finishedAttempt);
+    storageMock.updateOpenAttempt.mockResolvedValue(finishedAttempt);
 
     const res = await asLearner(request(app).post("/api/attempts/atmp1/finish")
       .send({ answers: { q1: 0 } }));
@@ -1445,7 +1550,7 @@ describe("Attempts routes — finish attempt", () => {
     storageMock.getQuestionsByIds.mockResolvedValue([dbQuestion]);
     storageMock.getTopicCourses.mockResolvedValue([]);
     storageMock.getTestQuestionScoring.mockResolvedValue([]);
-    storageMock.updateAttempt.mockResolvedValue(finishedAttempt);
+    storageMock.updateOpenAttempt.mockResolvedValue(finishedAttempt);
 
     const res = await asLearner(request(app).post("/api/attempts/atmp1/finish")
       .send({ answers: { q1: 0 } }));
@@ -1488,7 +1593,7 @@ describe("Attempts routes — finish attempt", () => {
     storageMock.getQuestionsByIds.mockResolvedValue([dbQuestion]);
     storageMock.getTopicCourses.mockResolvedValue([]);
     storageMock.getTestQuestionScoring.mockResolvedValue([]);
-    storageMock.updateAttempt.mockResolvedValue(finishedAttempt);
+    storageMock.updateOpenAttempt.mockResolvedValue(finishedAttempt);
 
     const res = await asLearner(request(app).post("/api/attempts/atmp1/finish")
       .send({ answers: { q1: 0 } }));
@@ -1524,7 +1629,7 @@ describe("Attempts routes — finish attempt", () => {
     storageMock.getTestQuestionScoring.mockResolvedValue([
       { id: "ov1", testId: "test1", questionId: "q1", points: null, scoringJson: { kind: "exact" }, difficulty: null, pinnedContentHash: null },
     ]);
-    storageMock.updateAttempt.mockResolvedValue(finishedAttempt);
+    storageMock.updateOpenAttempt.mockResolvedValue(finishedAttempt);
     const res = await asLearner(request(app).post("/api/attempts/atmp1/finish")
       .send({ answers: { q1: 1 } })); // wrong option
     expect(res.status).toBe(200);

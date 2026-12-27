@@ -27,7 +27,8 @@ const { storageMock } = vi.hoisted(() => ({
     getQuestions: vi.fn(),
     getAllContentPages: vi.fn(),
     getTests: vi.fn(),
-    getAllSnapshots: vi.fn(),
+    getSnapshotIds: vi.fn(),
+    getSnapshot: vi.fn(),
     getTopics: vi.fn(),
     getScales: vi.fn(),
     getResultVariables: vi.fn(),
@@ -35,7 +36,9 @@ const { storageMock } = vi.hoisted(() => ({
   },
 }));
 vi.mock("../server/storage", () => ({ storage: storageMock }));
-vi.mock("../server/middleware/auth", () => ({
+// Only the capability gate is stubbed: the session guard of the delivery routes stays real.
+vi.mock("../server/middleware/auth", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../server/middleware/auth")>()),
   requirePermission: () => (_req: unknown, _res: unknown, next: () => void) => next(),
 }));
 
@@ -61,7 +64,7 @@ beforeEach(() => {
   storageMock.getQuestions.mockResolvedValue([]);
   storageMock.getAllContentPages.mockResolvedValue([]);
   storageMock.getTests.mockResolvedValue([]);
-  storageMock.getAllSnapshots.mockResolvedValue([]);
+  storageMock.getSnapshotIds.mockResolvedValue([]);
   storageMock.getTopics.mockResolvedValue([]);
   storageMock.getScales.mockResolvedValue([]);
   storageMock.getResultVariables.mockResolvedValue([]);
@@ -82,12 +85,11 @@ describe("POST /api/media/reindex", () => {
         designSettingsJson: { startImageUrl: "/api/media/33333333-3333-3333-3333-333333333333" },
       },
     ]);
-    storageMock.getAllSnapshots.mockResolvedValue([
-      {
-        id: "snap-1",
-        contentJson: { cover: "/api/media/44444444-4444-4444-4444-444444444444" },
-      },
-    ]);
+    storageMock.getSnapshotIds.mockResolvedValue(["snap-1"]);
+    storageMock.getSnapshot.mockResolvedValue({
+      id: "snap-1",
+      contentJson: { cover: "/api/media/44444444-4444-4444-4444-444444444444" },
+    });
 
     const res = await request(makeApp()).post("/api/media/reindex");
 

@@ -6,7 +6,7 @@
  * and tests.
  */
 
-import type { BreakdownWarning, FeasibilityIssue, ScoringWarning } from "./types";
+import type { BreakdownWarning, FeasibilityIssue, MissingRequiredField, ScoringWarning } from "./types";
 
 /** One short sentence describing why a dependent test is affected. */
 export function describeIssue(issue: FeasibilityIssue): string {
@@ -79,6 +79,35 @@ export function describeBreakdownWarning(w: BreakdownWarning): string {
       return w.message
         ?? "Карточки тем выключены, а подытоги по подтемам настроены «В карточках тем» — они нигде не покажутся.";
   }
+}
+
+/** A page with the names of its empty required fields. */
+export interface PageWithMissingFields {
+  pageId: string;
+  title: string;
+  fields: string[];
+}
+
+/**
+ * Collects the empty required fields by page, in the order the server lists them.
+ *
+ * @param fields the fields of a `required_fields_missing` answer
+ * @returns one entry per page
+ */
+export function groupMissingFields(fields: MissingRequiredField[]): PageWithMissingFields[] {
+  const pages = new Map<string, PageWithMissingFields>();
+  for (const f of fields) {
+    const page = pages.get(f.pageId) ?? { pageId: f.pageId, title: f.pageTitle, fields: [] };
+    page.fields.push(f.fieldLabel);
+    pages.set(f.pageId, page);
+  }
+  return [...pages.values()];
+}
+
+/** The same refusal in one paragraph — for a place that has no room for a list. */
+export function describeMissingFields(fields: MissingRequiredField[]): string {
+  const pages = groupMissingFields(fields).map((page) => `Страница «${page.title}»: ${page.fields.join(", ")}.`);
+  return ["Тест не опубликован: не заполнены обязательные поля.", ...pages].join(" ");
 }
 
 /** «варианта 2» / «вариантов 1 и 2» / «вариантов 1, 2 и 3» — 1-based, as the scoring modal numbers options. */

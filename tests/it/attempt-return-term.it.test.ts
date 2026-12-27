@@ -4,7 +4,7 @@
  *
  * `tests.attempt_return_term_hours` and `attempts.last_activity_at` are written by the app, read
  * by the resume route and gated by a column whitelist in the repository — a column missing from
- * an INSERT or from the `updateAttempt` whitelist is lost without a single error (the same way
+ * an INSERT or from the `updateOpenAttempt` whitelist is lost without a single error (the same way
  * `assignmentId` once was). Rows made before the migration carry `NULL` in both, and a resume
  * must read that as «no term» / «counts from the start».
  */
@@ -83,10 +83,10 @@ describe("attempts.last_activity_at", () => {
     expect((await storage.getAttempt(created.id))?.lastActivityAt?.toISOString()).toBe(at.toISOString());
   });
 
-  it("updateAttempt moves it (the column is on the whitelist)", async () => {
+  it("updateOpenAttempt moves it (the column is on the whitelist)", async () => {
     const created = await storage.createAttempt(attemptRow());
     const later = new Date("2026-12-05T12:00:00Z");
-    await storage.updateAttempt(created.id, { lastActivityAt: later });
+    await storage.updateOpenAttempt(created.id, { lastActivityAt: later });
     expect((await storage.getAttempt(created.id))?.lastActivityAt?.toISOString()).toBe(later.toISOString());
   });
 
@@ -98,7 +98,7 @@ describe("attempts.last_activity_at", () => {
     } as never);
     expect((await storage.getAttempt(id))?.lastActivityAt).toBeNull();
 
-    await storage.updateAttempt(id, { answersJson: { q1: 0 } });
+    await storage.updateOpenAttempt(id, { answersJson: { q1: 0 } });
     const after = await storage.getAttempt(id);
     expect(after?.lastActivityAt).toBeNull();
     expect(after?.answersJson).toEqual({ q1: 0 });

@@ -10,28 +10,35 @@ import type * as React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, render, renderHook, waitFor } from "@testing-library/react";
 import { ROLES } from "@shared/access";
-import { AuthProvider, useAuth } from "../auth";
+import { AuthProvider, useAuth, type LoginResult } from "../auth";
+import { queryClient } from "../queryClient";
 
-type Handler = (url: string, init?: RequestInit) => { status?: number; body?: unknown };
+type Handler = (url: string, init?: RequestInit) => {
+  status?: number;
+  body?: unknown;
+  headers?: Record<string, string>;
+};
 
 let handler: Handler;
 
-function jsonResponse(status: number, body: unknown) {
+function jsonResponse(status: number, body: unknown, headers: Record<string, string> = {}) {
   return {
     ok: status >= 200 && status < 300,
     status,
+    headers: new Headers(headers),
     json: async () => body,
     text: async () => JSON.stringify(body),
   };
 }
 
 beforeEach(() => {
+  queryClient.clear();
   handler = () => ({ status: 200, body: { user: null } });
   vi.stubGlobal(
     "fetch",
     vi.fn(async (url: string, init?: RequestInit) => {
-      const { status = 200, body = {} } = handler(String(url), init);
-      return jsonResponse(status, body) as unknown as Response;
+      const { status = 200, body = {}, headers } = handler(String(url), init);
+      return jsonResponse(status, body, headers) as unknown as Response;
     }),
   );
 });
@@ -102,11 +109,11 @@ describe("login / logout", () => {
       return { status: 200, body: {} };
     };
     const { result } = await renderAuth();
-    let outcome: string | undefined;
+    let outcome: LoginResult | undefined;
     await act(async () => {
       outcome = await result.current.login("m@e.test", "pw");
     });
-    expect(outcome).toBe("ok");
+    expect(outcome).toEqual({ outcome: "ok" });
     expect(result.current.user?.id).toBe("u9");
     expect(result.current.hasRole(ROLES.MANAGER)).toBe(true);
   });
@@ -117,11 +124,11 @@ describe("login / logout", () => {
       return { status: 401, body: {} };
     };
     const { result } = await renderAuth();
-    let outcome: string | undefined;
+    let outcome: LoginResult | undefined;
     await act(async () => {
       outcome = await result.current.login("m@e.test", "wrong");
     });
-    expect(outcome).toBe("invalid-credentials");
+    expect(outcome).toEqual({ outcome: "invalid-credentials" });
     expect(result.current.user).toBeNull();
   });
 
@@ -136,25 +143,44 @@ describe("login / logout", () => {
       return { status: 401, body: {} };
     };
     const { result } = await renderAuth();
-    let outcome: string | undefined;
+    let outcome: LoginResult | undefined;
     await act(async () => {
       outcome = await result.current.login("m@e.test", "right-password");
     });
-    expect(outcome).toBe("link-scope");
+    expect(outcome).toEqual({ outcome: "link-scope" });
     expect(result.current.user).toBeNull();
   });
 
-  it("treats an unrelated 403 as a plain credentials failure", async () => {
-    handler = (url) => {
-      if (url.endsWith("/api/auth/login")) return { status: 403, body: { error: "Account is deactivated" } };
-      return { status: 401, body: {} };
-    };
+  // Each refusal has its own remedy: wait, ask the administrator, try later. Reported as a wrong
+  // password, all of them sent the person to retype a password that was right.
+  it.each<[string, ReturnType<Handler>, LoginResult]>([
+    ["the limit", { status: 429, headers: { "Retry-After": "421" } }, { outcome: "rate-limited", retryInMinutes: 8 }],
+    ["the limit without a term", { status: 429 }, { outcome: "rate-limited" }],
+    ["a blocked account", { status: 403, body: { code: "account_blocked" } }, { outcome: "blocked" }],
+    ["an expired account", { status: 403, body: { code: "account_expired" } }, { outcome: "expired" }],
+    ["a failure of the server", { status: 500, body: { error: "Login failed" } }, { outcome: "unavailable" }],
+    ["a gateway that answers for the server", { status: 502, body: "<html>" }, { outcome: "unavailable" }],
+    ["a 403 nobody can explain", { status: 403, body: { error: "Forbidden" } }, { outcome: "unavailable" }],
+  ])("login names %s", async (_name, answer, expected) => {
+    handler = (url) => (url.endsWith("/api/auth/login") ? answer : { status: 401, body: {} });
     const { result } = await renderAuth();
-    let outcome: string | undefined;
+    let outcome: LoginResult | undefined;
     await act(async () => {
       outcome = await result.current.login("m@e.test", "pw");
     });
-    expect(outcome).toBe("invalid-credentials");
+    expect(outcome).toEqual(expected);
+    expect(result.current.user).toBeNull();
+  });
+
+  it("login names a dead connection", async () => {
+    handler = () => ({ status: 401, body: {} });
+    const { result } = await renderAuth();
+    (globalThis.fetch as unknown as ReturnType<typeof vi.fn>).mockRejectedValueOnce(new TypeError("offline"));
+    let outcome: LoginResult | undefined;
+    await act(async () => {
+      outcome = await result.current.login("m@e.test", "pw");
+    });
+    expect(outcome).toEqual({ outcome: "unavailable" });
   });
 
   it("logout clears the user", async () => {
@@ -168,6 +194,101 @@ describe("login / logout", () => {
       await result.current.logout();
     });
     expect(result.current.user).toBeNull();
+  });
+});
+
+describe("data of the previous user", () => {
+  const anna = { id: "anna", roles: [ROLES.AUTHOR] };
+  const boris = { id: "boris", roles: [ROLES.AUTHOR] };
+  /** Who the server says is signed in; the login answers with {@link nextUser}. */
+  let current: Record<string, unknown> | null;
+  let nextUser: Record<string, unknown>;
+
+  beforeEach(() => {
+    current = anna;
+    nextUser = boris;
+    handler = (url) => {
+      if (url.endsWith("/api/auth/me")) return current ? { body: { user: current } } : { status: 401 };
+      if (url.endsWith("/api/auth/login")) {
+        current = nextUser;
+        return { body: { user: nextUser } };
+      }
+      return {};
+    };
+  });
+
+  const cached = () => queryClient.getQueryData(["/api/tests"]);
+
+  it("is gone after a sign-out", async () => {
+    const { result } = await renderAuth();
+    queryClient.setQueryData(["/api/tests"], ["Anna's test"]);
+    await act(async () => { await result.current.logout(); });
+    expect(cached()).toBeUndefined();
+  });
+
+  it("is gone when another person signs in over an open session", async () => {
+    const { result } = await renderAuth();
+    queryClient.setQueryData(["/api/tests"], ["Anna's test"]);
+    await act(async () => { await result.current.login("b@e.test", "pw"); });
+    expect(result.current.user?.id).toBe("boris");
+    expect(cached()).toBeUndefined();
+  });
+
+  it("does not come back with an answer that was on its way", async () => {
+    const { result } = await renderAuth();
+    let answer: (value: string[]) => void = () => undefined;
+    const pending = queryClient
+      .fetchQuery({ queryKey: ["/api/tests"], queryFn: () => new Promise<string[]>((resolve) => { answer = resolve; }) })
+      .catch(() => "cancelled");
+    await act(async () => { await result.current.login("b@e.test", "pw"); });
+    await act(async () => { answer(["Anna's test"]); await pending; });
+    expect(cached()).toBeUndefined();
+  });
+
+  it("the cache is empty before the new user is shown", async () => {
+    const seen: [string | undefined, unknown][] = [];
+    const rendered = renderHook(() => {
+      const auth = useAuth();
+      seen.push([auth.user?.id, cached()]);
+      return auth;
+    }, { wrapper });
+    await waitFor(() => expect(rendered.result.current.user?.id).toBe("anna"));
+    queryClient.setQueryData(["/api/tests"], ["Anna's test"]);
+    await act(async () => { await rendered.result.current.login("b@e.test", "pw"); });
+    const asBoris = seen.filter(([id]) => id === "boris");
+    expect(asBoris.length).toBeGreaterThan(0);
+    expect(asBoris.every(([, data]) => data === undefined)).toBe(true);
+  });
+
+  it("leaving an invitation link for a full sign-in of the same person clears it too", async () => {
+    current = { ...anna, magicScope: { testId: "t1", purpose: "attempt" } };
+    nextUser = anna;
+    const { result } = await renderAuth();
+    queryClient.setQueryData(["/api/tests"], ["seen through the link"]);
+    await act(async () => { await result.current.login("a@e.test", "pw"); });
+    expect(cached()).toBeUndefined();
+  });
+
+  it("checking the same person again keeps it", async () => {
+    const { result } = await renderAuth();
+    queryClient.setQueryData(["/api/tests"], ["Anna's test"]);
+    await act(async () => { await result.current.refreshUser(); });
+    expect(cached()).toEqual(["Anna's test"]);
+  });
+
+  it("is gone when the session turns out to be over", async () => {
+    const { result } = await renderAuth();
+    queryClient.setQueryData(["/api/tests"], ["Anna's test"]);
+    current = null;
+    await act(async () => { await result.current.checkAuth(); });
+    expect(result.current.user).toBeNull();
+    expect(cached()).toBeUndefined();
+  });
+
+  it("the first check of a page load touches nothing: a public page may already be reading", async () => {
+    queryClient.setQueryData(["/public"], "kept");
+    await renderAuth();
+    expect(queryClient.getQueryData(["/public"])).toBe("kept");
   });
 });
 

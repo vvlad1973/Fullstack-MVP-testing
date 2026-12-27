@@ -49,7 +49,7 @@ describe("<LoginPage />", () => {
   });
 
   it("signs in, toasts success and navigates home on valid credentials", async () => {
-    login.mockResolvedValue("ok");
+    login.mockResolvedValue({ outcome: "ok" });
     render(<LoginPage />);
     fill("user@e.test", "secret");
     fireEvent.click(screen.getByTestId("button-login"));
@@ -60,7 +60,7 @@ describe("<LoginPage />", () => {
   });
 
   it("toasts a destructive error and stays put on bad credentials", async () => {
-    login.mockResolvedValue("invalid-credentials");
+    login.mockResolvedValue({ outcome: "invalid-credentials" });
     render(<LoginPage />);
     fill("user@e.test", "wrong");
     fireEvent.click(screen.getByTestId("button-login"));
@@ -75,13 +75,33 @@ describe("<LoginPage />", () => {
   // that session here is what makes the next attempt succeed — otherwise the only
   // cure is deleting the cookie by hand.
   it("ends the invitation-link session when it is what blocked the sign-in", async () => {
-    login.mockResolvedValue("link-scope");
+    login.mockResolvedValue({ outcome: "link-scope" });
     render(<LoginPage />);
     fill("user@e.test", "right-password");
     fireEvent.click(screen.getByTestId("button-login"));
     await waitFor(() => expect(logout).toHaveBeenCalledTimes(1));
     expect(toast).toHaveBeenCalledWith(
       expect.objectContaining({ tone: "error", description: t.auth.linkScopeBlocksLogin }),
+    );
+    expect(navigate).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [{ outcome: "invalid-credentials" }, "Неверный email или пароль."],
+    [{ outcome: "rate-limited", retryInMinutes: 1 }, "Слишком много неудачных попыток. Повторите через 1 минуту."],
+    [{ outcome: "rate-limited", retryInMinutes: 3 }, "Слишком много неудачных попыток. Повторите через 3 минуты."],
+    [{ outcome: "rate-limited", retryInMinutes: 15 }, "Слишком много неудачных попыток. Повторите через 15 минут."],
+    [{ outcome: "rate-limited" }, "Слишком много неудачных попыток. Повторите позже."],
+    [{ outcome: "blocked" }, "Учётная запись отключена. Обратитесь к администратору."],
+    [{ outcome: "expired" }, "Срок действия учётной записи истёк. Обратитесь к администратору."],
+    [{ outcome: "unavailable" }, "Не удалось войти. Попробуйте позже."],
+  ])("says what stopped the sign-in: %j", async (result, description) => {
+    login.mockResolvedValue(result);
+    render(<LoginPage />);
+    fill("user@e.test", "secret");
+    fireEvent.click(screen.getByTestId("button-login"));
+    await waitFor(() =>
+      expect(toast).toHaveBeenCalledWith({ tone: "error", title: "Ошибка входа", description }),
     );
     expect(navigate).not.toHaveBeenCalled();
   });

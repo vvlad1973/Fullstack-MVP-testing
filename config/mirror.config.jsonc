@@ -47,6 +47,9 @@
     "secure": true,
     // Envelope "from" address. Empty -> falls back to the SMTP user.
     "from": "skillum@yandex.com",
+    // Whom this instance may write to: addresses and whole domains ("@example.com").
+    // null — everybody, [] — nobody.
+    "allowedRecipients": null,
     "auth": {
       "user": { "env": "SMTP_USER" },
       "pass": { "env": "SMTP_PASS" }
@@ -66,5 +69,5 @@
   // Пакет SCORM: адрес приёма телеметрии — см. config/config.jsonc. Пусто -> server.appUrl (APP_URL зеркала).
   "scorm": { "telemetryBaseUrl": "" },
   // Operational ceilings — see config/config.jsonc for what each one bounds.
-  "limits": { "participantsImportMaxRows": 500, "passwordEmailsPerHour": 3, "shortAnswerMaxLength": 250, "answerCheckBudgetMs": 1000, "answerCheckWarnMs": 200 }
+  "limits": { "participantsImportMaxRows": 500, "passwordEmailsPerHour": 3, "loginFailuresPerAccount": 10, "loginFailuresPerAddress": 100, "shortAnswerMaxLength": 250, "answerCheckBudgetMs": 1000, "answerCheckWarnMs": 200 }
 }

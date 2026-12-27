@@ -615,7 +615,7 @@ describe("7. editorModelToPayload — create standard", () => {
     expect(payload.title).toBe("Опубликованный тест");
     expect(payload.description).toBeNull(); // §6.8
     expect(payload.webhookUrl).toBeNull();  // §6.8
-    expect(payload.status).toBe("published");
+    expect(payload).not.toHaveProperty("status");
     expect(payload).not.toHaveProperty("published");
     expect(payload.mode).toBe("standard");
     expect(payload.flowMode).toBe("linear_flat");

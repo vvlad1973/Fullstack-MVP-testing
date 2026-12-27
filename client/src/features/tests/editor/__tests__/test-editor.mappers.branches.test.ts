@@ -1040,11 +1040,11 @@ describe("editorModelToPayload — scalar fields, normalization and scoring", ()
     expect(editorModelToPayload(noScoring).defaultQuestionPoints).toBeNull();
   });
 
-  it("carries version → expectedVersion and folderId, and writes status not published", () => {
+  it("carries version → expectedVersion and folderId, and says nothing about the status", () => {
     const payload = editorModelToPayload(makeModel({ version: 12, folderId: "f9" }));
     expect(payload.expectedVersion).toBe(12);
     expect(payload.folderId).toBe("f9");
-    expect(payload.status).toBe("draft");
+    expect(payload).not.toHaveProperty("status");
     expect(payload).not.toHaveProperty("published");
   });
 });
@@ -1294,7 +1294,7 @@ describe("round-trip — apiToEditorModel then editorModelToPayload", () => {
     const payload = editorModelToPayload(apiToEditorModel(api));
     expect(payload.title).toBe("RT");
     expect(payload.description).toBe("d");
-    expect(payload.status).toBe("published");
+    expect(payload).not.toHaveProperty("status");
     expect(payload.mode).toBe("standard");
     expect(payload.flowMode).toBe("linear_by_topics");
     expect(payload.overallPassRuleJson).toEqual({ type: "absolute", value: 8 });

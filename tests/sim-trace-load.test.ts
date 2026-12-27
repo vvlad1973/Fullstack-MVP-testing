@@ -21,6 +21,8 @@ vi.mock("../server/storage", () => ({
 
 // eslint-disable-next-line import/first -- must import AFTER vi.mock
 import { decodeStoredTraceChunk, loadRunTraces } from "../server/services/analytics/sim-trace-load";
+// eslint-disable-next-line import/first -- must import AFTER vi.mock
+import { SIM_TRACE_CHUNK_MAX_UNPACKED_BYTES, SIM_TRACE_RUN_MAX_UNPACKED_BYTES } from "../server/services/sim-trace-unpack";
 
 const RUN = "2026-12-25T10:00:00.000Z";
 
@@ -86,6 +88,50 @@ describe("загрузка следа прогонов", () => {
     const read = (await loadRunTraces("q1", [{ ...web, runStartedAt: RUN }])).get(`a:a1:${RUN}`)!;
     expect(read.gaps).toEqual([{ seqFrom: 1, seqTo: 1, from: 0, to: 20_000 }]);
     expect(read.final).toBe(true);
+  });
+
+  /** The JSON of a chunk padded with spaces: still a readable chunk, of the size asked for. */
+  const padded = (c: TraceChunk, size: number) => gzipSync(Buffer.from(JSON.stringify(c).padEnd(size, " "), "utf8"));
+  const state = (seq: number) => chunk(RUN, seq, [{ t: seq * 1_000, kind: "state", a: `s${seq}`, b: "" }]);
+
+  it("сохранённый кусок сверх предела распаковки — разрыв, соседние куски читаются", async () => {
+    const web = { attemptId: "a1" };
+    expect(decodeStoredTraceChunk("gzip", padded(state(1), SIM_TRACE_CHUNK_MAX_UNPACKED_BYTES))).toEqual(state(1));
+    stored.rows = [
+      row(web, state(0)),
+      row(web, state(1), "gzip", padded(state(1), SIM_TRACE_CHUNK_MAX_UNPACKED_BYTES + 1)),
+      row(web, chunk(RUN, 2, [{ t: 20_000, kind: "end", a: "fail" }], true)),
+    ];
+    const read = (await loadRunTraces("q1", [{ ...web, runStartedAt: RUN }])).get(`a:a1:${RUN}`)!;
+    expect(read.gaps.map((g) => [g.seqFrom, g.seqTo])).toEqual([[1, 1]]);
+    expect(read.final).toBe(true);
+  });
+
+  it("прогон распаковывается до своего предела, остальное — разрыв; другие прогоны читаются", async () => {
+    const [heavy, light] = [{ attemptId: "a1" }, { attemptId: "a2" }];
+    const fit = SIM_TRACE_RUN_MAX_UNPACKED_BYTES / SIM_TRACE_CHUNK_MAX_UNPACKED_BYTES;
+    stored.rows = [
+      ...Array.from({ length: fit + 1 }, (_, seq) =>
+        row(heavy, state(seq), "gzip", padded(state(seq), SIM_TRACE_CHUNK_MAX_UNPACKED_BYTES))),
+      row(heavy, chunk(RUN, fit + 1, [{ t: 20_000, kind: "end", a: "fail" }], true)),
+      row(light, chunk(RUN, 0, [{ t: 0, kind: "state", a: "s", b: "" }], true)),
+    ];
+    const traces = await loadRunTraces("q1", [{ ...heavy, runStartedAt: RUN }, { ...light, runStartedAt: RUN }]);
+    const read = traces.get(`a:a1:${RUN}`)!;
+    expect(read.events.map((e) => e.scene)).toEqual(["s0", "s1", "s2", "s3"]);
+    expect(read).toMatchObject({ complete: false, final: false });
+    expect(traces.get(`a:a2:${RUN}`)).toMatchObject({ complete: true });
+  });
+
+  it("куски, не раскрывшиеся до конца, тоже расходуют предел прогона", async () => {
+    const web = { attemptId: "a1" };
+    const bomb = gzipSync(Buffer.alloc(SIM_TRACE_CHUNK_MAX_UNPACKED_BYTES * 2, 0x20));
+    stored.rows = [
+      ...[0, 1, 2, 3].map((seq) => row(web, state(seq), "gzip", bomb)),
+      row(web, chunk(RUN, 4, [{ t: 20_000, kind: "end", a: "fail" }], true)),
+    ];
+    const read = (await loadRunTraces("q1", [{ ...web, runStartedAt: RUN }])).get(`a:a1:${RUN}`)!;
+    expect(read.events).toEqual([]);
   });
 
   it("прогона без кусков в ответе нет", async () => {

@@ -4,7 +4,7 @@
  * in the author's order when the section runs in `fixed` mode.
  *
  * The three delivery paths of `server/routes/attempts.ts` are asserted through
- * the variant the route persists (`createAttempt.variantJson`), because that
+ * the variant the route persists (`replaceOpenAttempt.variantJson`), because that
  * array IS the delivery order — the web host renders it as given:
  *   1. plain draw          → ordered by `questions.order_index` (FR-03/04)
  *   2. variants (PRD-17)   → ordered by the VARIANT'S OWN LIST, index ignored (FR-07)
@@ -27,7 +27,7 @@ const { storageMock } = vi.hoisted(() => ({
     // PRD-31: the start routes pin the attempt to the CURRENT assignment;
     // `null` = the legacy bucket.
     getCurrentAssignmentId: vi.fn().mockResolvedValue(null),
-    createAttempt: vi.fn(),
+    replaceOpenAttempt: vi.fn(),
     getUser: vi.fn(), getUserRoles: vi.fn().mockResolvedValue(["learner"]),
     getTopics: vi.fn(), getQuestionsByTopic: vi.fn(), getQuestionsByIds: vi.fn(),
     getAdaptiveTopicSettingsByTest: vi.fn(), getAdaptiveLevelsByTest: vi.fn(),
@@ -86,7 +86,7 @@ function q(id: string, orderIndex: number | null, difficulty = 50) {
 
 /** Ids of the questions the route persisted for the first topic of the variant. */
 function deliveredIds(): string[] {
-  return storageMock.createAttempt.mock.calls[0][0].variantJson.sections[0].questionIds;
+  return storageMock.replaceOpenAttempt.mock.calls[0][0].variantJson.sections[0].questionIds;
 }
 
 let app: express.Express;
@@ -98,7 +98,7 @@ beforeEach(() => {
   storageMock.getAttemptsByUserAndTest.mockResolvedValue([]);
   storageMock.getContentPages.mockResolvedValue([]);
   storageMock.getTopics.mockResolvedValue([{ id: "t1", name: "JS" }]);
-  storageMock.createAttempt.mockResolvedValue({
+  storageMock.replaceOpenAttempt.mockResolvedValue({
     id: "atmp1", userId: "learner1", testId: "test1",
     variantJson: { sections: [] }, answersJson: {}, resultJson: null,
     startedAt: new Date(), finishedAt: null, testVersion: 1,
@@ -201,7 +201,7 @@ describe("start attempt — variants mode (PRD-30 FR-07)", () => {
 describe("start adaptive — ordering inside a level (PRD-30 §6.3)", () => {
   /** Ids of the questions the route put into the level at `levelIndex`. */
   function levelIds(levelIndex: number): string[] {
-    const variant = storageMock.createAttempt.mock.calls[0][0].variantJson;
+    const variant = storageMock.replaceOpenAttempt.mock.calls[0][0].variantJson;
     const level = variant.topics[0].levelsState.find(
       (l: { levelIndex: number }) => l.levelIndex === levelIndex,
     );
@@ -280,7 +280,7 @@ describe("start attempt — правило теста и наследовани�
     );
   };
 
-  const persistedVariant = () => storageMock.createAttempt.mock.calls[0][0].variantJson;
+  const persistedVariant = () => storageMock.replaceOpenAttempt.mock.calls[0][0].variantJson;
 
   it("тема без своего значения идёт по правилу теста", async () => {
     storageMock.getTest.mockResolvedValue({ ...dbTest, questionOrder: "fixed" });
@@ -337,7 +337,7 @@ describe("start attempt — полное перемешивание (FR-19/FR-20
     );
   };
 
-  const persistedVariant = () => storageMock.createAttempt.mock.calls[0][0].variantJson;
+  const persistedVariant = () => storageMock.replaceOpenAttempt.mock.calls[0][0].variantJson;
 
   it("поток несёт все вопросы теста и хранится отдельно от состава", async () => {
     setup(null, null);

@@ -83,7 +83,7 @@ const ORG_AXES = new Set<SliceAxis>(["organization", "unit", "position"]);
 async function axisContext(testId: string): Promise<AxisContext> {
   const [groups, snapshots, sections] = await Promise.all([
     storage.getGroups(),
-    storage.getSnapshotsForTest(testId),
+    storage.getSnapshotVersions(testId),
     storage.getTestSections(testId),
   ]);
 

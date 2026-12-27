@@ -41,6 +41,8 @@ import { randomBytes, createHash } from "crypto";
 import { ORG_FIELDS, normalizeOrgValue } from "@shared/org-fields";
 import { readOrgColumns, readLmsLearnerIdColumn } from "../utils/org-columns";
 import { detectUsersList, isZipUpload } from "../utils/users-list";
+import { InvalidDayError, parseDay } from "../utils/calendar-day";
+import { accountRefusal } from "../services/account-access";
 
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 5 * 1024 * 1024 } });
 
@@ -125,6 +127,20 @@ async function inviterNameOf(userId: string | undefined): Promise<string | undef
   return inviter?.name || undefined;
 }
 
+/** Refusal of a term that is not a date. */
+const INVALID_TERM = {
+  code: "invalid_date",
+  field: "expiresAt",
+  error: "Срок действия указан неверно: такой даты нет",
+} as const;
+
+/** Refusal of a term for a superadmin: it is a delayed block, and a superadmin is not blocked. */
+const SUPERADMIN_TERM = {
+  code: "superadmin_term",
+  field: "expiresAt",
+  error: "Суперадминистратору срок действия не ставится",
+} as const;
+
 /**
  * The account as the users API shows it: the stored row without its secrets.
  *
@@ -133,14 +149,17 @@ async function inviterNameOf(userId: string | undefined): Promise<string | undef
  * function for all of them, because the leak was four separate spreads and a
  * fifth one added later would have leaked again.
  *
- * @param user Stored account row (or anything shaped like it).
- * @returns The same fields minus `passwordHash` and `emailHash`.
+ * `expired` is decided here and not on the screen: the last day of the term counts in full in the
+ * SERVER time zone, which the browser does not know.
+ *
+ * @param user Stored account row.
+ * @returns The same fields minus `passwordHash` and `emailHash`, plus whether the term has run out.
  */
-export function toUserResponse<T extends { passwordHash?: unknown; emailHash?: unknown }>(
+export function toUserResponse<T extends Pick<User, "status" | "expiresAt"> & { passwordHash?: unknown; emailHash?: unknown }>(
   user: T,
-): Omit<T, "passwordHash" | "emailHash"> {
+): Omit<T, "passwordHash" | "emailHash"> & { expired: boolean } {
   const { passwordHash: _passwordHash, emailHash: _emailHash, ...visible } = user;
-  return visible;
+  return { ...visible, expired: accountRefusal(user, new Date()) === "expired" };
 }
 
 /** Whether the acting user is a superadmin. */
@@ -365,6 +384,10 @@ router.post("/", requirePermission("users.create"), async (req, res) => {
       return res.status(403).json(RESERVED_EMAIL);
     }
 
+    // The term of an account is allowed for both kinds: a contractor is the very case it exists for.
+    const expiresAt = parseDay(req.body.expiresAt);
+    if (expiresAt && isReservedEmail(email)) return res.status(400).json(SUPERADMIN_TERM);
+
     // Org fields and linking keys (org-structure plan, task 1): allowed for an
     // external participant too — a contractor also works in some unit.
     const profile = readProfileFields(req.body);
@@ -383,7 +406,9 @@ router.post("/", requirePermission("users.create"), async (req, res) => {
       // so there is nothing for the flag to point at; raising it would state a
       // pending change to something that does not exist. `promoteExternalUser`
       // raises it at the moment the account gains a password of its own.
-      mustChangePassword: !external,
+      // Elsewhere it is raised unless the operator unticked it in so many words.
+      mustChangePassword: !external && req.body.mustChangePassword !== false,
+      expiresAt: expiresAt ?? null,
       createdBy: req.session.userId,
     });
 
@@ -420,6 +445,7 @@ router.post("/", requirePermission("users.create"), async (req, res) => {
 
     res.status(201).json({ ...toUserResponse(user), roles: requestedRoles, groups, inviteSent });
   } catch (error) {
+    if (error instanceof InvalidDayError) return res.status(400).json(INVALID_TERM);
     logger.error("Create user error: " + (error as Error).message);
     res.status(500).json({ error: "Failed to create user" });
   }
@@ -536,10 +562,25 @@ router.put("/:id", requirePermission("users.manage"), rejectDeletedTarget, async
       return res.status(404).json({ error: "User not found" });
     }
 
-    // The form sends the address on every save, so a change is told by the hash: the stored one is
-    // case-insensitive, and the same address in another case is neither a change nor a conflict.
-    if (email && hashEmail(email) !== existingUser.emailHash) {
-      if (await refusedAsProtected(req, res, existingUser)) return;
+    // The form sends the address, the term and the flag on every save, so each is compared with the
+    // stored value: only a real change is subject to the ceiling. The address is told by the hash:
+    // it is case-insensitive, and the same address in another case is neither a change nor a conflict.
+    const emailChanged = Boolean(email) && hashEmail(email) !== existingUser.emailHash;
+    const expiresAt = parseDay(req.body.expiresAt);
+    const termChanged =
+      expiresAt !== undefined && expiresAt?.getTime() !== existingUser.expiresAt?.getTime();
+    // An external participant has no password to replace, so the flag is not raised for one.
+    const mustChangePassword =
+      typeof req.body.mustChangePassword === "boolean" && !existingUser.isExternal
+        ? req.body.mustChangePassword
+        : undefined;
+    const flagChanged = mustChangePassword !== undefined && mustChangePassword !== existingUser.mustChangePassword;
+
+    // FIX-004: the term is a delayed block and the flag a forced password change, so both stand
+    // under the same ceiling as the block and the password themselves.
+    if ((emailChanged || termChanged || flagChanged) && (await refusedAsProtected(req, res, existingUser))) return;
+
+    if (emailChanged) {
       if (isReservedEmail(email) && !actorIsSuperadmin(req)) {
         return res.status(403).json(RESERVED_EMAIL);
       }
@@ -549,6 +590,13 @@ router.put("/:id", requirePermission("users.manage"), rejectDeletedTarget, async
       }
     }
 
+    // The account as it will be after the save must not be a superadmin with a term.
+    if (termChanged || emailChanged) {
+      const term = expiresAt === undefined ? existingUser.expiresAt : expiresAt;
+      const superadmin = emailChanged ? isReservedEmail(email) : isSuperadmin(existingUser);
+      if (term && superadmin) return res.status(400).json(SUPERADMIN_TERM);
+    }
+
     // PRD-54 и план оргструктуры: ключи связывания и оргполя. Все необязательны, поэтому
     // «не передали» (не трогаем) отличается от «передали пустым» (снимаем) — иначе любое
     // сохранение карточки стирало бы то, чего форма не показывает.
@@ -556,7 +604,8 @@ router.put("/:id", requirePermission("users.manage"), rejectDeletedTarget, async
     const conflict = await linkingKeyConflict(profile, userId);
     if (conflict) return res.status(409).json(conflict);
 
-    const updated = await storage.updateUser(userId, { email, name, ...profile });
+    const updated = await storage.updateUser(userId, { email, name, expiresAt, mustChangePassword, ...profile });
+    if (termChanged) audit.userTermChange(userId, expiresAt?.toISOString() ?? null);
 
     // Обновляем группы если указаны
     if (groupIds && Array.isArray(groupIds)) {
@@ -566,6 +615,7 @@ router.put("/:id", requirePermission("users.manage"), rejectDeletedTarget, async
     const groups = await storage.getUserGroups(userId);
     res.json({ ...(updated ? toUserResponse(updated) : {}), roles: await storage.getUserRoles(userId), groups });
   } catch (error) {
+    if (error instanceof InvalidDayError) return res.status(400).json(INVALID_TERM);
     logger.error("Update user error: " + (error as Error).message);
     res.status(500).json({ error: "Failed to update user" });
   }

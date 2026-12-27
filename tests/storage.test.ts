@@ -617,9 +617,9 @@ describe("DatabaseStorage — attempts", () => {
     expect(dbMock.insert).toHaveBeenCalled();
   });
 
-  it("updateAttempt — returns updated attempt", async () => {
+  it("updateOpenAttempt — returns updated attempt", async () => {
     setupUpdateReturning({ ...dbAttempt, finishedAt: now });
-    const a = await storage.updateAttempt("a1", { finishedAt: now });
+    const a = await storage.updateOpenAttempt("a1", { finishedAt: now });
     expect(a).toBeDefined();
   });
 

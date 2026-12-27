@@ -2,18 +2,43 @@
  * @module server/storage/attempts-repository
  * @description Data access for the attempt domain (`attempts`): creation, lookup
  * by id/user/(user,test), the whitelisted progress/result update and two deletes.
- * `updateAttempt` accepts only the mutable progress/result fields — identity and
+ * `updateOpenAttempt` accepts only the mutable progress/result fields — identity and
  * pinning columns (userId/testId/testVersion/snapshotId/startedAt) are fixed at
- * creation. `annulInProgressAttempts` drops unfinished attempts (PRD-15 FR-14):
- * they never counted toward the retake limit, so deleting them annuls without
- * consuming an attempt. Exposed through the `IStorage` facade, never imported by
- * routes.
+ * creation — and writes only while the attempt is open: a finished one never changes.
+ * `replaceOpenAttempt` opens the learner's next run and drops the abandoned one in a
+ * single transaction. The attempts a forced republication annuls are deleted together with
+ * the publication itself (`TestsRepository.commitRelease`). Exposed through the `IStorage`
+ * facade, never imported by routes.
  */
 import { randomUUID } from "crypto";
 import { eq, and, inArray, isNull, sql } from "drizzle-orm";
 import { db } from "../db";
 import { attempts, type Attempt, type InsertAttempt } from "@shared/schema";
 import { pickDefined } from "./shared";
+
+/** The row a new attempt is written as — shared by a plain insert and by the replacing start. */
+function attemptValues(attempt: InsertAttempt): typeof attempts.$inferInsert {
+  return {
+    id: randomUUID(),
+    userId: attempt.userId,
+    testId: attempt.testId,
+    testVersion: attempt.testVersion || 1,
+    snapshotId: attempt.snapshotId ?? null,
+    // PRD-31 (FR-12): the assignment the attempt was taken under. Omitting it here
+    // left every row NULL while `getCurrentAssignmentId` returned a real id, so the
+    // whole assignment scope silently collapsed: `inside` was always empty, which
+    // means barrier B never fired, barrier A fired between EVERY attempt, and
+    // `maxAttempts` — counted inside the assignment — never reached its limit.
+    assignmentId: attempt.assignmentId ?? null,
+    variantJson: attempt.variantJson,
+    answersJson: attempt.answersJson || null,
+    resultJson: attempt.resultJson || null,
+    startedAt: new Date(attempt.startedAt),
+    // PRD-74: the first activity is the start itself. The app clock, like `startedAt`.
+    lastActivityAt: attempt.lastActivityAt ? new Date(attempt.lastActivityAt) : new Date(attempt.startedAt),
+    finishedAt: attempt.finishedAt ? new Date(attempt.finishedAt) : null,
+  };
+}
 
 /** Repository for the `attempts` table. */
 export class AttemptsRepository {
@@ -34,28 +59,32 @@ export class AttemptsRepository {
   }
 
   async createAttempt(attempt: InsertAttempt): Promise<Attempt> {
-    const id = randomUUID();
-    const [newAttempt] = await db.insert(attempts).values({
-      id,
-      userId: attempt.userId,
-      testId: attempt.testId,
-      testVersion: attempt.testVersion || 1,
-      snapshotId: attempt.snapshotId ?? null,
-      // PRD-31 (FR-12): the assignment the attempt was taken under. Omitting it here
-      // left every row NULL while `getCurrentAssignmentId` returned a real id, so the
-      // whole assignment scope silently collapsed: `inside` was always empty, which
-      // means barrier B never fired, barrier A fired between EVERY attempt, and
-      // `maxAttempts` — counted inside the assignment — never reached its limit.
-      assignmentId: attempt.assignmentId ?? null,
-      variantJson: attempt.variantJson,
-      answersJson: attempt.answersJson || null,
-      resultJson: attempt.resultJson || null,
-      startedAt: new Date(attempt.startedAt),
-      // PRD-74: the first activity is the start itself. The app clock, like `startedAt`.
-      lastActivityAt: attempt.lastActivityAt ? new Date(attempt.lastActivityAt) : new Date(attempt.startedAt),
-      finishedAt: attempt.finishedAt ? new Date(attempt.finishedAt) : null,
-    }).returning();
-    return newAttempt;
+    const [created] = await db.insert(attempts).values(attemptValues(attempt)).returning();
+    return created;
+  }
+
+  /**
+   * Open the learner's next run of a test: drop their unfinished attempts and insert the
+   * new one in ONE transaction. Two separate calls lost the abandoned run, with its
+   * progress, whenever the insert failed after the delete.
+   *
+   * The advisory lock serialises the starts of one learner on one test, so two clicks (or
+   * two tabs) cannot both miss the other's row and leave two attempts open. It is released
+   * with the transaction.
+   */
+  async replaceOpenAttempt(attempt: InsertAttempt): Promise<Attempt> {
+    return db.transaction(async (tx) => {
+      await tx.execute(
+        sql`SELECT pg_advisory_xact_lock(hashtextextended(${`attempt:${attempt.userId}:${attempt.testId}`}, 0))`,
+      );
+      await tx.delete(attempts).where(and(
+        eq(attempts.userId, attempt.userId),
+        eq(attempts.testId, attempt.testId),
+        isNull(attempts.finishedAt),
+      ));
+      const [created] = await tx.insert(attempts).values(attemptValues(attempt)).returning();
+      return created;
+    });
   }
 
   async getAttempt(id: string): Promise<Attempt | undefined> {
@@ -63,7 +92,15 @@ export class AttemptsRepository {
     return attempt || undefined;
   }
 
-  async updateAttempt(id: string, updates: Partial<Attempt>): Promise<Attempt | undefined> {
+  /**
+   * Write progress or the result of an attempt that is still OPEN. The condition sits in the
+   * UPDATE itself, not in a read before it: a repeated finish and a late answer arrive while
+   * the first request is still being graded, and both have already read the attempt as open.
+   *
+   * @returns the updated row, or `undefined` when the attempt is finished or does not exist —
+   *   nothing is written then, and the caller decides what to answer.
+   */
+  async updateOpenAttempt(id: string, updates: Partial<Attempt>): Promise<Attempt | undefined> {
     // Whitelist: only the mutable progress/result fields. userId/testId/
     // testVersion/snapshotId/startedAt are fixed at creation and must not move.
     const set = pickDefined(updates, [
@@ -73,9 +110,11 @@ export class AttemptsRepository {
       // PRD-74: when the learner last touched the attempt (the return term counts from it).
       "lastActivityAt",
     ] as const);
-    if (Object.keys(set).length === 0) return this.getAttempt(id);
-    const [updated] = await db.update(attempts).set(set).where(eq(attempts.id, id)).returning();
-    return updated || undefined;
+    const open = and(eq(attempts.id, id), isNull(attempts.finishedAt));
+    const [row] = Object.keys(set).length === 0
+      ? await db.select().from(attempts).where(open)
+      : await db.update(attempts).set(set).where(open).returning();
+    return row || undefined;
   }
 
   /**
@@ -126,25 +165,6 @@ export class AttemptsRepository {
     await db.delete(attempts).where(
       and(eq(attempts.userId, userId), eq(attempts.testId, testId))
     );
-  }
-
-  async annulInProgressAttempts(testId: string, userId?: string): Promise<number> {
-    // In-progress = finishedAt IS NULL. These were never completed, so they do
-    // not count toward the retake limit (PRD-6 counts completed only) — deleting
-    // them annuls without consuming an attempt (PRD-15 FR-14).
-    //
-    // `userId` narrows the annulment to ONE learner: the start route drops the
-    // learner's own abandoned run before opening the next one, so a test cannot
-    // accumulate several unfinished attempts of the same person (the resume lookup
-    // picks one of them arbitrarily). Omitted = the whole test, as republish does.
-    const result = await db
-      .delete(attempts)
-      .where(and(
-        eq(attempts.testId, testId),
-        isNull(attempts.finishedAt),
-        ...(userId ? [eq(attempts.userId, userId)] : []),
-      ));
-    return result.rowCount ?? 0;
   }
 
   async getAllAttempts(): Promise<Attempt[]> {

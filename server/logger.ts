@@ -310,6 +310,9 @@ export const audit = {
     writeAudit("user.deactivate", { targetUserId }),
   userActivate:   (targetUserId: string) =>
     writeAudit("user.activate", { targetUserId }),
+  /** The term of an account was set or removed (`null`): a delayed block, so it leaves a trace. */
+  userTermChange: (targetUserId: string, expiresAt: string | null) =>
+    writeAudit("user.term_change", { targetUserId, expiresAt }),
   /**
    * A user was deleted (anonymized in place, design 2026-12-23). Ids and counts only: the
    * name and the email are exactly what the deletion erased, so the trail must not keep them.

@@ -25,8 +25,8 @@ are host-side volumes.
 **Production and test are the same deploy.** Same image build, same compose
 file, same server script, same config mechanics. The single difference is
 database initialization: a test instance whose database does not exist yet gets
-one cloned from production (`--clone-from`), production never creates a database
-implicitly.
+one cloned from production (`--clone-from`) and anonymised, production never creates
+a database implicitly.
 
 ## Setup (one time)
 
@@ -64,6 +64,9 @@ scripts\deploy\deploy-test.bat vvlad1973@192.168.1.200
 rem test instance with a fresh clone of the production DB
 scripts\deploy\deploy-test.bat vvlad1973@192.168.1.200 --reset-db
 
+rem test instance: anonymise the database it already has, without cloning
+scripts\deploy\deploy-test.bat vvlad1973@192.168.1.200 --anonymize
+
 rem redeploy without rebuilding (reuse dist/ and the saved image)
 scripts\deploy\deploy-prod.bat vvlad1973@192.168.1.200 --no-build
 ```
@@ -83,7 +86,9 @@ a key installed there are no prompts at all.
 
 ### What deploy.sh does on the server
 
-1. `docker load` + validates the image entrypoint
+1. `docker load` + validates the image entrypoint. The image is named after its version,
+   `<project>:<version>`; the version is the label `deploy.bat` sets from
+   `git describe`
 2. Creates the host layout:
 
    ```text
@@ -93,6 +98,9 @@ a key installed there are no prompts at all.
      env/.env               - application secrets, host-owned (:ro mount)
      config/*.config.jsonc  - non-secret config (:ro mount)
      config-backup/         - previous versions of replaced config files
+     releases.log           - the last three versions that worked here
+     rollback.sh            - returns the instance to one of them
+   /srv/backup/<project>/   - the last three copies of the database (root only)
    /srv/logs/<project>/
    /srv/data/<project>/uploads/{media,scorm,templates}
    ```
@@ -101,10 +109,15 @@ a key installed there are no prompts at all.
    overwritten (a differing shipped copy is saved as `env/.env.incoming`)
 4. Config — refreshed from the package on **every** deploy, previous content
    kept under `config-backup/` and the diff printed
-5. Database — the only instance-specific step (see below)
+5. Database — the only instance-specific step (see below). When there are migrations to
+   apply, a copy of the database is taken after the stop and before the first of them.
+   Free space is checked while the previous version is still running; if the copy fails,
+   that version is started again
 6. `node dist/migrate.cjs` (the migrator built into drizzle-orm; drizzle-kit is not
    in the image) in a one-off container, before the app boots
-7. `docker compose up -d`, then waits until the container reports **healthy**
+7. `docker compose up -d`, then waits until the container reports **healthy**. Only then
+   is the version written to `releases.log`; images of versions that are not on the list
+   are removed
 
 ### Database initialization
 
@@ -113,13 +126,49 @@ a key installed there are no prompts at all.
 | Production, DB exists | migrations only |
 | Production, DB missing | deploy stops with the `createdb` command to run |
 | Test, DB exists | migrations only (data preserved) |
-| Test, DB missing | created, cloned from the production DB, ownership and grants fixed, then migrations |
+| Test, DB missing | created, cloned from the production DB, migrations, anonymised |
 | Test, `--reset-db` | dropped, then cloned as above |
+| Test, `--anonymize` | migrations, then the existing data is anonymised in place |
 
-Cloning also aligns the test instance's secrets: `DATABASE_URL` points at the
-test database, and `ENCRYPTION_PASSWORD` / `ENCRYPTION_SALT` are inherited from
-production — the cloned rows are encrypted with those keys, so without them the
-emails would not decrypt.
+A test instance shares no secret with production. Its database role, encryption keys and
+session secret are created together with the database and stay the same afterwards; an
+ordinary deploy takes nothing from the production secrets. If `SESSION_SECRET` is found
+equal to the production one, it is replaced, and people signed in to the test instance
+sign in again.
+
+### Anonymising a test instance
+
+`node dist/anonymize-clone.cjs` runs after the migrations and before the application
+starts, in one transaction:
+
+| Data | What it becomes |
+| ---- | --------------- |
+| Name, email, password of an account | «Участник 001», `user-001@example.invalid`, a password nobody knows |
+| Accounts from `email.allowedRecipients` | name, email and password stay |
+| Personnel key, LMS learner id | `K-001`; equal values stay equal |
+| Organisation, unit, position | «Организация 1», «Подразделение 3»; equal values stay equal |
+| Name and email in LMS passages | the same stand-in as the person's account |
+| File name and warnings of LMS uploads | «Выгрузка 1.xlsx», empty |
+| Assignment links, password reset tokens | removed |
+| Telemetry package secrets | new ones: packages exported before stop reporting to this instance |
+| Answers, comments, scenario traces, `participant_key` | not changed |
+
+Titles people typed themselves — groups, saved slices, comments — are not changed: check
+them if they may contain names.
+
+**Before the run** put the accounts you use on the test instance into
+`email.allowedRecipients` of `config/test.config.jsonc`: addresses or whole domains
+(`"@example.com"`). The same list limits whom the instance may write to, and a deploy with
+`--clone-from` stops when it is missing. Copies of the database taken before the run are
+deleted with it: they hold the same people.
+
+If the step fails, the application is not started, and `rollback.sh` refuses to start it
+too. Fix the cause and deploy again: the step is repeated. The file
+`/srv/app/<project>/.anonymize-pending` marks that state and keeps the keys the data is
+encrypted with; do not delete it.
+
+An LMS export uploaded before the anonymising and uploaded again after it creates new
+participants: stand-ins are computed with another key.
 
 ## Configuration
 
@@ -176,13 +225,56 @@ docker compose restart
 The compose service is named `app` in every instance; the container keeps the
 project name (`docker exec test_builder ...` still works).
 
-## Rollback
+## Return to a previous version
 
 ```bash
-cd /tmp && sudo bash rollback.sh
+# versions saved on this server, the current one is marked
+sudo bash /srv/app/<project>/rollback.sh <project>
+
+# switch
+sudo bash /srv/app/<project>/rollback.sh <project> <version>
 ```
 
-Stops and removes the container, image, and all host directories (including uploads).
+Only the image changes; uploads, secrets, settings and the database stay. The script waits
+until the version reports healthy and puts the current one back when it does not.
+
+Migrations have no way back. When the version does not know a migration that breaks older
+code (a dropped or renamed column, a new required one), the script refuses, lists such
+migrations and names the latest copy of the database.
+
+The first deploy with this mechanism also saves the version it replaces, under the name
+`unversioned-<image id>`.
+
+## Restore the database from a copy
+
+Everything entered after the copy was taken is lost. The name of a copy says which version
+was about to be installed: `<database>-<time>-before-<version>.dump`.
+
+```bash
+cd /srv/app/<project>
+sudo docker compose down
+
+# keep the present state: it is the only way to undo this
+sudo sh -c 'sudo -u postgres pg_dump -Fc <database> > /srv/backup/<project>/before-restore.bak'
+
+sudo -u postgres dropdb <database>
+sudo -u postgres createdb -O <role> <database>    # the role from DATABASE_URL
+sudo sh -c 'sudo -u postgres pg_restore -d <database> < /srv/backup/<project>/<copy>.dump'
+
+# the version that worked with that database, from releases.log
+sudo sed -i 's|^TB_IMAGE=.*|TB_IMAGE=<project>:<version>|' .env
+sudo docker compose up -d
+```
+
+## Remove an instance
+
+```bash
+sudo bash remove-instance.sh <project>
+```
+
+Removes the container, all its images and all host directories, **uploaded files
+included**: the script shows how many there are and asks to type the name of the instance.
+The database and its copies in `/srv/backup/<project>` are kept.
 
 ## Host directory permissions
 
@@ -231,7 +323,8 @@ scripts/deploy/                 - deploy tooling (moved out of docker/, see belo
   deploy-test.bat           - wrapper: test instance (DB cloned when missing)
   deploy.sh                 - server-side deploy, any instance
   run-deploy.sh             - CRLF fix + sudo wrapper (entry point on server)
-  rollback.sh               - full cleanup
+  rollback.sh               - return to a previous version (copied to the server)
+  remove-instance.sh        - remove an instance with its files
   create-admin.bat/.mjs     - create an administrator in a running container
   set-password.bat/.mjs     - reset a password in a running container
   backup/                   - superseded scripts, kept for reference only
@@ -253,7 +346,7 @@ scripts/deploy/                 - deploy tooling (moved out of docker/, see belo
 | Variable | Description |
 | -------- | ----------- |
 | `TB_PROJECT` | Container and hostname |
-| `TB_IMAGE` | Image tag to run |
+| `TB_IMAGE` | Image to run, `<project>:<version>`; changed by `rollback.sh` |
 | `TB_PORT` | Published and internal port |
 | `TB_NODE_ENV` | `production` or `test` |
 | `TB_CONFIG_FILE` | Config file the app loads |

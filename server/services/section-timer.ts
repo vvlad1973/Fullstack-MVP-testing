@@ -262,8 +262,9 @@ export async function pingSection(
     runId,
     policy,
   );
-  await storage.updateAttempt(attemptId, { sectionTimerJson: state });
-  return view;
+  // Finished or deleted while the ping was being computed — the same answer as above.
+  const saved = await storage.updateOpenAttempt(attemptId, { sectionTimerJson: state });
+  return saved ? view : null;
 }
 
 /**

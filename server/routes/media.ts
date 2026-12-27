@@ -21,22 +21,15 @@ import { mediaStore } from "../services/media/media-store";
 import { logger } from "../logger";
 import { getEffectiveRoles } from "../services/access";
 import { canDeliverAsset } from "../services/media/asset-access";
-import { requirePermission } from "../middleware/auth";
+import { requireAuth, requirePermission } from "../middleware/auth";
 import { reindexAllUsages } from "../services/media/usage-index";
 import { isAdminOrSuper } from "../services/test-access";
 import { FOREIGN_KEY_VIOLATION, isUniqueViolation, pgErrorCode } from "../utils/pg-error";
 import type { MediaAsset } from "@shared/schema";
 import { MAX_FONT_BYTES } from "@shared/sim/limits";
 import { readFontInfo } from "../services/sim/font-info";
-import { isBlockedStatus } from "@shared/users/deleted-user";
 
 const router = Router();
-
-/** Rejects an unauthenticated caller. Media is never anonymous. */
-function requireAuth(req: Request, res: Response, next: () => void) {
-  if (!req.session.userId) return res.status(401).json({ error: "Unauthorized" });
-  next();
-}
 
 /** Maps a MIME type onto the registry's coarse kind. */
 function kindOf(mime: string): "image" | "audio" | "video" | "document" {
@@ -255,11 +248,7 @@ function parseRange(
  * canonical route enforces.
  */
 async function deliverAsset(req: Request, res: Response, asset: MediaAsset): Promise<void> {
-  const user = await storage.getUser(req.session.userId as string);
-  if (!user || isBlockedStatus(user.status)) {
-    res.status(403).json({ error: "Forbidden" });
-    return;
-  }
+  const user = req.currentUser!;
   const roles = await getEffectiveRoles(user);
   if (!(await canDeliverAsset(asset, user.id, roles))) {
     res.status(403).json({ error: "Forbidden" });

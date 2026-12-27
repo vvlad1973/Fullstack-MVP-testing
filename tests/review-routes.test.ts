@@ -553,6 +553,25 @@ describe("рецензентов зовёт тот, кто правит тест
     );
   });
 
+  it("ссылка рецензента работает весь выбранный день, отчёт называет этот день", async () => {
+    const res = await request(editorApp())
+      .post("/api/tests/t1/review/invite")
+      .send({ rows: [{ email: "expert@x.test" }], linkExpiresAt: "2030-06-30" });
+    expect(inviteMock.inviteReviewers).toHaveBeenCalledWith(
+      expect.objectContaining({ linkExpiresAt: new Date("2030-06-30T23:59:59.999") }),
+    );
+    expect(res.body.linksExpireAt).toBe("2030-06-30");
+  });
+
+  it("несуществующий день срока — отказ, никто не приглашён", async () => {
+    const res = await request(editorApp())
+      .post("/api/tests/t1/review/invite")
+      .send({ rows: [{ email: "expert@x.test" }], linkExpiresAt: "2026-02-30" });
+    expect(res.status).toBe(400);
+    expect(res.body.field).toBe("linkExpiresAt");
+    expect(inviteMock.inviteReviewers).not.toHaveBeenCalled();
+  });
+
   it("разбирает список рецензентов", async () => {
     const res = await request(editorApp())
       .post("/api/tests/t1/review/preview")

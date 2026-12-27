@@ -96,7 +96,7 @@ async function buildAll() {
   // image needs no drizzle-kit (a devDependency). Both read drizzle/meta/_journal.json
   // copied into the image. See each module's own header.
   console.log("building deploy scripts...");
-  for (const name of ["backfill-page-text", "reconcile-migration-ledger", "migrate"]) {
+  for (const name of ["backfill-page-text", "reconcile-migration-ledger", "migrate", "anonymize-clone"]) {
     await esbuild({
       entryPoints: [`scripts/db/${name}.ts`],
       platform: "node",

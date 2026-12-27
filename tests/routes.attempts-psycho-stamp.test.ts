@@ -19,12 +19,12 @@ import { computePsychoHash } from "@shared/questions/psycho-hash";
 
 const { storageMock } = vi.hoisted(() => ({
   storageMock: {
-    getAttempt: vi.fn(), updateAttempt: vi.fn(),
+    getAttempt: vi.fn(), updateOpenAttempt: vi.fn(),
     getTopic: vi.fn().mockResolvedValue(null),
     getTest: vi.fn(), getTestSections: vi.fn(),
     getAttemptsByUserAndTest: vi.fn().mockResolvedValue([]),
     getCurrentAssignmentId: vi.fn().mockResolvedValue(null),
-    createAttempt: vi.fn(),
+    replaceOpenAttempt: vi.fn(),
     recordDeliveries: vi.fn().mockResolvedValue(undefined),
     getDeliveryCounts: vi.fn().mockResolvedValue(new Map()),
     getUser: vi.fn(), getUserRoles: vi.fn().mockResolvedValue(["learner"]),
@@ -86,7 +86,7 @@ function q(id: string, psychoHash: string | null = `hash-${id}`) {
 
 /** Форма, с которой попытка ушла в базу. */
 function storedVariant(): any {
-  return storageMock.createAttempt.mock.calls[0][0].variantJson;
+  return storageMock.replaceOpenAttempt.mock.calls[0][0].variantJson;
 }
 
 /** Банк темы: и выдача, и последующее чтение выданного состава идут из него. */
@@ -108,14 +108,14 @@ beforeEach(() => {
   storageMock.getTopics.mockResolvedValue([{ id: "t1", name: "JS" }]);
   storageMock.recordDeliveries.mockResolvedValue(undefined);
   storageMock.getDeliveryCounts.mockResolvedValue(new Map());
-  storageMock.createAttempt.mockResolvedValue({
+  storageMock.replaceOpenAttempt.mockResolvedValue({
     id: "atmp1", userId: "learner1", testId: "test1",
     variantJson: { sections: [] }, answersJson: {}, resultJson: null,
     startedAt: new Date(), finishedAt: null, testVersion: 1,
   });
   storageMock.getQuestionsByIds.mockResolvedValue([]);
   storageMock.getTopic.mockResolvedValue(null);
-  storageMock.updateAttempt.mockImplementation(async (_id: string, patch: Record<string, unknown>) => patch);
+  storageMock.updateOpenAttempt.mockImplementation(async (_id: string, patch: Record<string, unknown>) => patch);
   app = makeApp();
 });
 
@@ -174,7 +174,7 @@ function startedAttempt(psychoHashes: Record<string, string> | undefined) {
 
 /** Форма, записанная при завершении попытки. */
 function finishedVariant(): any {
-  return storageMock.updateAttempt.mock.calls.at(-1)?.[1].variantJson;
+  return storageMock.updateOpenAttempt.mock.calls.at(-1)?.[1].variantJson;
 }
 
 async function finish(attempt: ReturnType<typeof startedAttempt>) {

@@ -38,7 +38,7 @@ const report = {
   groupId: null,
   // Срок выпущенных ссылок приходит с сервера: оператор его не задавал, а
   // умолчание (+30 дней) знает только выпуск токена.
-  linksExpireAt: "2026-09-12T00:00:00.000Z",
+  linksExpireAt: "2026-09-12",
   results: [
     { email: "a.sokolova@partner.ru", name: "Соколова Анастасия", status: "new", magicLink: "https://host/access/aaa", delivered: true },
     { email: "anna.frolova@partner.ru", name: "Фролова Анна", status: "external", magicLink: "https://host/access/bbb", delivered: false },

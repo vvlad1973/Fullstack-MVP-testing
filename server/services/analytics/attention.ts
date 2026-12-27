@@ -11,6 +11,7 @@
  * иначе «просрочено» нельзя проверить, не подкручивая системные часы.
  */
 
+import { endOfCalendarDay } from "../../utils/calendar-day";
 import type { Observation } from "./observations";
 
 /** Корзины очереди. Каждая отвечает на свой вопрос «что делать». */
@@ -119,9 +120,13 @@ export function buildAttentionQueue(input: AttentionInput): AttentionItem[] {
   for (const assignment of assignments) {
     // FR-10a: назначение без срока в очередь не попадает — без даты «просрочено» вывести
     // не из чего, а умолчание вроде «через месяц» показало бы человеку придуманную тревогу.
-    if (!assignment.dueDate || assignment.dueDate > now) continue;
+    if (!assignment.dueDate) continue;
+    // Срок без времени действует весь свой день: форма отдаёт дату полуночью UTC, а «сдать до
+    // 31.12» — это до конца 31 декабря, а не до трёх часов ночи по Москве.
+    const deadline = endOfCalendarDay(assignment.dueDate);
+    if (deadline > now) continue;
     // Период: срок истёк раньше начала периода — дело за его пределами.
-    if (since && assignment.dueDate < since) continue;
+    if (since && deadline < since) continue;
     if (!assignment.userId) continue;
     if ((groups.get(`${assignment.testId}:${assignment.userId}`)?.length ?? 0) > 0) continue;
 

@@ -2,6 +2,7 @@ import { Router, Request, Response } from "express";
 import { createHash } from "crypto";
 import { logger } from "../logger";
 import { storage } from "../storage";
+import { accountRefusal, type AccountRefusal } from "../services/account-access";
 import "../middleware/magic-scope";
 
 const router = Router();
@@ -11,6 +12,15 @@ const LOG_SOURCE = "access";
 
 /** A User-Agent longer than this is truncated before it ever reaches a log line. */
 const USER_AGENT_MAX_LEN = 200;
+
+/** Heading of the error page for an account the link may not open. */
+const ACCOUNT_REFUSED_TITLE: Readonly<Record<AccountRefusal, string>> = {
+  blocked: "Учётная запись отключена",
+  expired: "Срок действия учётной записи истёк",
+};
+
+/** What a link that leads nowhere says, whether its record or its person is gone. */
+const LINK_NOT_FOUND = "Ссылка не найдена. Возможно, она уже была использована или никогда не существовала.";
 
 /** Placeholder used when a caller sends no User-Agent header at all. */
 const UNKNOWN_USER_AGENT = "(none)";
@@ -51,7 +61,7 @@ router.get("/:token", async (req: Request, res: Response) => {
 
     if (!record) {
       logger.warn(`Magic link redemption failed: reason=not_found ${describeCaller(req)}`, LOG_SOURCE);
-      return res.status(404).send(renderErrorPage("Ссылка не найдена. Возможно, она уже была использована или никогда не существовала."));
+      return res.status(404).send(renderErrorPage(LINK_NOT_FOUND));
     }
 
     if (record.revokedAt) {
@@ -68,6 +78,22 @@ router.get("/:token", async (req: Request, res: Response) => {
         LOG_SOURCE,
       );
       return res.status(403).send(renderErrorPage("Срок действия ссылки истёк. Обратитесь к организатору теста."));
+    }
+
+    // The link is a sign-in without a password, so the account behind it has to be open by the
+    // same rule as at the password form (FIX-004) — and with no grace: a new session starts here.
+    const user = await storage.getUser(record.userId);
+    if (!user) {
+      logger.warn(`Magic link redemption failed: reason=no_user userId=${record.userId} ${describeCaller(req)}`, LOG_SOURCE);
+      return res.status(404).send(renderErrorPage(LINK_NOT_FOUND));
+    }
+    const refusal = accountRefusal(user, new Date());
+    if (refusal) {
+      logger.warn(
+        `Magic link redemption failed: reason=account_${refusal} userId=${record.userId} testId=${record.testId} ${describeCaller(req)}`,
+        LOG_SOURCE,
+      );
+      return res.status(403).send(renderErrorPage("Обратитесь к организатору теста.", ACCOUNT_REFUSED_TITLE[refusal]));
     }
 
     // The link opens its OWN session rather than moving into whatever session the
@@ -115,14 +141,21 @@ function escapeHtml(str: string): string {
   return str.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 }
 
-function renderErrorPage(message: string): string {
+/**
+ * The page shown instead of the test.
+ *
+ * @param message What to do next.
+ * @param title Heading; the link itself is at fault unless told otherwise.
+ */
+function renderErrorPage(message: string, title = "Ссылка недействительна"): string {
   const safe = escapeHtml(message);
+  const heading = escapeHtml(title);
   return `<!DOCTYPE html>
 <html lang="ru">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Ссылка недействительна</title>
+  <title>${heading}</title>
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; }
     body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; background: #f9fafb; display: flex; align-items: center; justify-content: center; min-height: 100vh; padding: 20px; }
@@ -135,7 +168,7 @@ function renderErrorPage(message: string): string {
 <body>
   <div class="card">
     <div class="icon">🔗</div>
-    <h1>Ссылка недействительна</h1>
+    <h1>${heading}</h1>
     <p>${safe}</p>
   </div>
 </body>

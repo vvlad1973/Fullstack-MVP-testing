@@ -8,14 +8,19 @@
  * of the asset directory. The report's PICTURES are NOT served here since PRD-27 FR-05:
  * they belong to the template and travel through `/api/templates/:id/assets/*`.
  */
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import request from "supertest";
 import express from "express";
+
+vi.mock("../server/storage", () => ({
+  storage: { getUser: async (id: string) => ({ id, status: "active", expiresAt: null }) },
+}));
+
 import reportRouter from "../server/routes/report";
 import { readBinaryAsset } from "../server/scorm/assets/read-asset";
 
 const app = express();
-// A signed-in learner: the router's own gate only checks that a session exists.
+// A signed-in learner: the router's own gate wants a session with an open account.
 app.use((req, _res, next) => {
   (req as unknown as { session: { userId: string } }).session = { userId: "u1" };
   next();

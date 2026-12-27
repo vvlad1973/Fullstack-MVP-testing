@@ -14,7 +14,7 @@
  *     (decisions §8.2, NFR-18, FR-20a).
  *   - Save with optimistic version check (FR-25k): `PUT /api/tests/:id` with
  *     `expectedVersion` from the snapshot. 409 surfaces a structured conflict
- *     payload; 422 surfaces a `required_fields_missing` payload.
+ *     payload.
  *   - Provide `reset()` that reverts the draft to the most recent saved
  *     snapshot.
  *
@@ -103,13 +103,6 @@ export type ConflictInfo = {
   expectedVersion: number;
 };
 
-/** Required-fields (422) violation surfaced to the UI for anchoring. */
-export type RequiredFieldsMissing = {
-  pageId: string;
-  templateKey: string;
-  fieldName: string;
-};
-
 /**
  * Discriminated union describing what the editor is doing.
  *
@@ -154,8 +147,6 @@ export type UseTestEditorResult = {
   tabStatuses: Record<EditorTabKey, TabStatus>;
   /** Latest 409 payload if the previous save attempt conflicted, otherwise null. */
   conflict: ConflictInfo | null;
-  /** Latest 422 violations if the previous save attempt failed validation. */
-  requiredFieldsMissing: RequiredFieldsMissing[];
   /**
    * Unexpected HTTP error from the last save attempt (e.g. 400 zod failure,
    * 5xx). Lets the Drawer keep itself open and show a banner instead of
@@ -192,8 +183,8 @@ export type UseTestEditorResult = {
    * Save the draft. PUT for edit (with expectedVersion), POST for create.
    * Resolves with `true` when the network call succeeded and the snapshot has
    * been refreshed; `false` when the call was skipped (invalid / no draft) or
-   * failed — in which case the relevant state (`conflict` /
-   * `requiredFieldsMissing` / `saveError`) is populated for the UI.
+   * failed — in which case the relevant state (`conflict` / `saveError`)
+   * is populated for the UI.
    */
   save: () => Promise<boolean>;
   /** Revert the draft to the last saved snapshot. */
@@ -634,9 +625,6 @@ export function useTestEditor(
       // Advisory only: a failed check must never look like a failed save.
     }
   }, []);
-  const [requiredFieldsMissing, setRequiredFieldsMissing] = useState<
-    RequiredFieldsMissing[]
-  >([]);
   /**
    * Any save error that is not a known 409/422 case. Surfaced to the Drawer
    * so an unexpected 400 (validation rejection) or 5xx does not silently slip
@@ -654,7 +642,6 @@ export function useTestEditor(
   useEffect(() => {
     setSaveError(null);
     setConflict(null);
-    setRequiredFieldsMissing([]);
     // И идентификатор созданного теста: он живёт ровно один сеанс создания. Иначе
     // после неудачной дозаписи (тест создан, ящик закрыли) СЛЕДУЮЩЕЕ создание в той
     // же папке дописалось бы в тот старый тест вместо своего.
@@ -774,7 +761,6 @@ export function useTestEditor(
     },
     onSuccess: (data) => {
       setConflict(null);
-      setRequiredFieldsMissing([]);
       setSaveError(null);
       try {
         const next = apiToEditorModel(data);
@@ -803,10 +789,6 @@ export function useTestEditor(
           });
           return;
         }
-        if (err.status === 422 && isRequiredFieldsBody(err.body)) {
-          setRequiredFieldsMissing(err.body.fields);
-          return;
-        }
         // Unknown HTTP error (400 from zod, 5xx, ...): keep the editor open and
         // surface the message so the user is not left thinking the change was saved.
         setSaveError({ status: err.status, message: describeSaveError(err) });
@@ -833,19 +815,17 @@ export function useTestEditor(
       await mutation.mutateAsync();
       return true;
     } catch {
-      // Surfaced via `conflict` / `requiredFieldsMissing` / `saveError` state.
+      // Surfaced via `conflict` / `saveError` state.
       return false;
     }
   }, [draft, options, isEdit, editTestId, validation.errors.length, mutation]);
 
   const reset = useCallback(() => {
     if (snapshot) setDraft(snapshot);
-    setRequiredFieldsMissing([]);
   }, [snapshot]);
 
   const resolveConflictReload = useCallback(async () => {
     setConflict(null);
-    setRequiredFieldsMissing([]);
     setDraft(null);
     setSnapshot(null);
     if (isEdit && editTestId) {
@@ -897,7 +877,6 @@ export function useTestEditor(
     validation,
     tabStatuses,
     conflict,
-    requiredFieldsMissing,
     saveError,
     feasibility,
     getFeasibility: () => feasibilityRef.current,
@@ -984,25 +963,3 @@ function describeSaveError(err: SaveHttpError): string {
   return `Сервер отверг сохранение (HTTP ${err.status})`;
 }
 
-function isRequiredFieldsBody(value: unknown): value is {
-  error: "required_fields_missing";
-  fields: RequiredFieldsMissing[];
-} {
-  if (
-    typeof value !== "object" ||
-    value === null ||
-    (value as { error?: unknown }).error !== "required_fields_missing"
-  ) {
-    return false;
-  }
-  const fields = (value as { fields?: unknown }).fields;
-  if (!Array.isArray(fields)) return false;
-  return fields.every(
-    (f) =>
-      typeof f === "object" &&
-      f !== null &&
-      typeof (f as { pageId?: unknown }).pageId === "string" &&
-      typeof (f as { templateKey?: unknown }).templateKey === "string" &&
-      typeof (f as { fieldName?: unknown }).fieldName === "string",
-  );
-}

@@ -17,7 +17,7 @@ import express from "express";
 import session from "express-session";
 
 // ─── Hoist mocks ──────────────────────────────────────────────────────────────
-const { storageMock, emailMock, cryptoMock } = vi.hoisted(() => ({
+const { storageMock, emailMock, cryptoMock, loggerMock } = vi.hoisted(() => ({
   storageMock: {
     getGroups: vi.fn(), getGroup: vi.fn(), createGroup: vi.fn(),
     updateGroup: vi.fn(), deleteGroup: vi.fn(),
@@ -29,10 +29,14 @@ const { storageMock, emailMock, cryptoMock } = vi.hoisted(() => ({
   },
   emailMock: { sendAssignmentEmail: vi.fn() },
   cryptoMock: { decryptEmail: vi.fn() },
+  loggerMock: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
 }));
 
 vi.mock("../server/storage", () => ({ storage: storageMock }));
 vi.mock("../server/email", () => emailMock);
+vi.mock("../server/logger", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../server/logger")>()), logger: loggerMock,
+}));
 // Preserve the real hashEmail/verifyEmailHash (used by the superadmin/access
 // resolution in requirePermission); only override decryptEmail.
 vi.mock("../server/utils/crypto", async (importOriginal) => {
@@ -214,6 +218,30 @@ describe("notifyNewGroupMember (coverage)", () => {
     await tick();
     expect(cryptoMock.decryptEmail).toHaveBeenCalledWith("encrypted-blob");
     expect(emailMock.sendAssignmentEmail).toHaveBeenCalledTimes(3); // a1, a2, a3
+  });
+
+  it("назначение с прошедшим сроком: письма нет, в журнале строка", async () => {
+    wireNewMember();
+    const stored = (value: string) => new Date(`${value}T00:00:00.000Z`);
+    storageMock.getGroupAssignments.mockResolvedValue([
+      { id: "a-late", testId: "test-1", dueDate: stored("2026-01-31"), linkExpiresAt: null },
+      { id: "a-link-late", testId: "test-1", dueDate: stored("2090-01-31"), linkExpiresAt: stored("2026-01-31") },
+      { id: "a-open", testId: "test-1", dueDate: stored("2090-01-31"), linkExpiresAt: null },
+    ]);
+    storageMock.getUser.mockImplementation(async (id: string) => (id === "author1" ? authorUser : { ...groupUser, name: "User" }));
+    storageMock.getTest.mockResolvedValue(test);
+    storageMock.createAssignmentAccessToken.mockResolvedValue({});
+    emailMock.sendAssignmentEmail.mockResolvedValue(true);
+
+    await asAuthor(request(makeApp()).post("/api/groups/g1/users").send({ userId: "u2" }));
+    await tick();
+    expect(storageMock.createAssignmentAccessToken).toHaveBeenCalledTimes(1);
+    expect(storageMock.createAssignmentAccessToken).toHaveBeenCalledWith(expect.objectContaining({
+      assignmentId: "a-open", expiresAt: new Date("2090-01-31T23:59:59.999"),
+    }));
+    const lines = loggerMock.info.mock.calls.map(([line]) => String(line)).filter((line) => line.includes("a-late") || line.includes("a-link-late"));
+    expect(lines).toHaveLength(2);
+    expect(lines[0]).toContain("u2");
   });
 
   it("is a no-op when the group has no assignments", async () => {

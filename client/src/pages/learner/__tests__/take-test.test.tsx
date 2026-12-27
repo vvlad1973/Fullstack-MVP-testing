@@ -15,9 +15,11 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { buildQuestionNav } from "@shared/template/question-nav";
 
 // Shared spies created before the hoisted vi.mock factories run.
-const { navigateSpy, toastSpy, authState, downloadReportSpy } = vi.hoisted(() => ({
+const { navigateSpy, toastSpy, dismissSpy, authState, downloadReportSpy } = vi.hoisted(() => ({
   navigateSpy: vi.fn(),
-  toastSpy: vi.fn(),
+  // Returns an id, as the real provider does: the screen closes its own notices by it.
+  toastSpy: vi.fn((item: { title?: string }) => `toast:${item?.title}`),
+  dismissSpy: vi.fn(),
   // PRD-19 FR-20: the start screen's «Скачать отчёт» hands the prior attempt's
   // payload to the SHARED PDF generator; the generator itself is out of scope here.
   downloadReportSpy: vi.fn(async () => "report.pdf"),
@@ -33,7 +35,7 @@ vi.mock("wouter", () => ({
 
 vi.mock("@skillum/ui-kit", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@skillum/ui-kit")>()),
-  useToast: () => ({ push: toastSpy, dismiss: vi.fn(), clear: vi.fn() }),
+  useToast: () => ({ push: toastSpy, dismiss: dismissSpy, clear: vi.fn() }),
 }));
 
 vi.mock("@/lib/auth", () => ({ useAuth: () => authState }));
@@ -198,6 +200,8 @@ interface FetchCfg {
   startAttempt?: ReturnType<typeof jsonRes>;
   resume?: ReturnType<typeof jsonRes>;
   finish?: ReturnType<typeof jsonRes>;
+  /** Answers every «save-progress» in turn; the last one repeats. A thrown error is a dropped connection. */
+  saves?: Array<ReturnType<typeof jsonRes> | Error>;
   sectionResult?: ReturnType<typeof jsonRes>;
   /** `/api/attempts/:id/result` — the prior attempt's payload behind «Скачать отчёт». */
   result?: ReturnType<typeof jsonRes>;
@@ -206,6 +210,7 @@ interface FetchCfg {
 /** Install a per-URL `fetch` stub for one test. */
 function installFetch(cfg: FetchCfg) {
   let testsCalls = 0;
+  let saveCalls = 0;
   const fn = vi.fn(async (url: string, opts?: any) => {
     const u = String(url);
     void opts;
@@ -224,7 +229,12 @@ function installFetch(cfg: FetchCfg) {
     if (u.includes("/attempts/start-adaptive")) return jsonRes({});
     if (u.includes("/attempts/start")) return cfg.startAttempt ?? jsonRes(standardAttempt());
     if (u.includes("/resume")) return cfg.resume ?? jsonRes({ hasInProgress: false });
-    if (u.includes("/save-progress")) return jsonRes({});
+    if (u.includes("/save-progress")) {
+      const saves = cfg.saves ?? [jsonRes({})];
+      const reply = saves[Math.min(saveCalls++, saves.length - 1)];
+      if (reply instanceof Error) throw reply;
+      return reply;
+    }
     if (u.includes("/section-result")) return cfg.sectionResult ?? jsonRes({});
     if (u.includes("/finish")) return cfg.finish ?? jsonRes({ id: "attempt-1" });
     if (/\/api\/attempts\/[^/]+\/result$/.test(u))
@@ -238,6 +248,7 @@ function installFetch(cfg: FetchCfg) {
 beforeEach(() => {
   navigateSpy.mockClear();
   toastSpy.mockClear();
+  dismissSpy.mockClear();
   downloadReportSpy.mockClear();
   localStorage.clear();
   authState.user = { id: "u1", magicScope: null };
@@ -669,6 +680,202 @@ describe("<TakeTestPage /> PRD-74: срок возврата", () => {
     fireEvent.click(screen.getByTestId("ts-resume"));
     await screen.findByTestId("question-screen");
     expect(navigateSpy).not.toHaveBeenCalledWith("/learner/result/attempt-r");
+  });
+});
+
+// ─── Ответы не сохраняются ─────────────────────────────────────────────────────
+
+describe("<TakeTestPage /> сбой сохранения виден участнику", () => {
+  const NOT_SAVED = {
+    tone: "error",
+    duration: 0,
+    title: "Ответы не сохраняются",
+    description: "Проверьте связь и не закрывайте страницу: отправка повторяется",
+  };
+  const saves = (fn: ReturnType<typeof installFetch>) =>
+    fn.mock.calls.filter(([u]) => String(u).includes("/save-progress")).map(([, opts]) => JSON.parse(opts.body));
+  const start = async (cfg: FetchCfg) => {
+    const fn = installFetch(cfg);
+    render(<TakeTestPage />);
+    await screen.findByTestId("template-screen");
+    fireEvent.click(screen.getByTestId("ts-start-test"));
+    await screen.findByTestId("question-screen");
+    return fn;
+  };
+  afterEach(() => vi.useRealTimers());
+
+  it("связь пропала: одно сообщение, повтор, после успеха — «Ответы сохранены»", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const fn = await start({ saves: [new TypeError("Failed to fetch"), jsonRes({}, false, 500), jsonRes({})] });
+    await waitFor(() => expect(toastSpy).toHaveBeenCalledWith(expect.objectContaining(NOT_SAVED)));
+
+    fireEvent.click(screen.getByTestId("qs-answer-0"));
+    await vi.advanceTimersByTimeAsync(2_000);
+    await vi.advanceTimersByTimeAsync(5_000);
+    await waitFor(() => expect(toastSpy).toHaveBeenCalledWith(expect.objectContaining({ title: "Ответы сохранены" })));
+
+    expect(toastSpy.mock.calls.filter(([t]) => t.title === NOT_SAVED.title)).toHaveLength(1);
+    expect(dismissSpy).toHaveBeenCalledWith("toast:Ответы не сохраняются");
+    // The retry carries the answer given meanwhile and the shuffle of the start.
+    const last = saves(fn).at(-1);
+    expect(last.answers).toEqual({ q1: 0 });
+    expect(last).toHaveProperty("shuffleMappings");
+  });
+
+  it("сеанс закончился: участника просят войти снова", async () => {
+    await start({ saves: [jsonRes({}, false, 401)] });
+    await waitFor(() => expect(toastSpy).toHaveBeenCalledWith(expect.objectContaining({
+      tone: "error",
+      duration: 0,
+      title: "Сеанс закончился",
+      description: "Войдите снова: попытка продолжится с последнего сохранённого места",
+    })));
+  });
+
+  it("попытка уже завершена: участник переходит к результату", async () => {
+    await start({ saves: [jsonRes({ code: "attempt_finished" }, false, 400)] });
+    await waitFor(() => expect(navigateSpy).toHaveBeenCalledWith("/learner/result/attempt-1"));
+  });
+
+  it("попытки больше нет: «Тест обновлён»", async () => {
+    const fn = installFetch({ saves: [jsonRes({}, false, 404)] });
+    render(<TakeTestPage />);
+    await screen.findByTestId("template-screen");
+    fireEvent.click(screen.getByTestId("ts-start-test"));
+    expect(await screen.findByText("Тест обновлён")).toBeInTheDocument();
+    expect(fn).toHaveBeenCalled();
+  });
+
+  it("завершение закрывает сообщение, а неудавшееся завершение сохраняет ответы заново", async () => {
+    const fn = await start({
+      startAttempt: jsonRes(standardAttempt({
+        variantJson: { sections: [{ topicName: "Тема A", topicId: "topic-a", questionIds: ["q1"] }] },
+        questions: [q("q1", "Вопрос 1")],
+      })),
+      saves: [new TypeError("Failed to fetch")],
+      finish: jsonRes({}, false, 500),
+    });
+    await waitFor(() => expect(toastSpy).toHaveBeenCalledWith(expect.objectContaining(NOT_SAVED)));
+    fireEvent.click(screen.getByTestId("qs-answer-0"));
+    const before = saves(fn).length;
+    fireEvent.click(await screen.findByText("Завершить тест"));
+    await waitFor(() => expect(toastSpy).toHaveBeenCalledWith(expect.objectContaining({ title: "Ошибка отправки" })));
+    expect(dismissSpy).toHaveBeenCalledWith("toast:Ответы не сохраняются");
+    await waitFor(() => expect(saves(fn).length).toBeGreaterThan(before));
+    expect(saves(fn).at(-1).answers).toEqual({ q1: 0 });
+  });
+});
+
+// ─── Время теста вышло, пока участника не было ─────────────────────────────────
+
+describe("<TakeTestPage /> время теста вышло до возврата", () => {
+  const HOUR = 60 * 60 * 1000;
+  const FINISH = "/api/attempts/attempt-r/finish";
+  const tests = [standardTest({ inProgressAttemptId: "attempt-r", resumeIndex: 1, resumeTotal: 2 })];
+  /** The clock started an hour ago by the SERVER; the limit is 30 minutes. */
+  const expired = (attempt: Record<string, unknown> = {}, over: Record<string, unknown> = {}) =>
+    jsonRes({
+      hasInProgress: true,
+      savedAnswers: { q1: 0, q2: 1 },
+      currentIndex: 1,
+      questionStatus: { q1: "answered", q2: "unanswered" },
+      serverNow: new Date().toISOString(),
+      attempt: standardAttempt({
+        id: "attempt-r",
+        timeLimitMinutes: 30,
+        timerStartedAt: new Date(Date.now() - HOUR).toISOString(),
+        ...attempt,
+      }),
+      ...over,
+    });
+  const resume = async (cfg: FetchCfg) => {
+    const fn = installFetch({ tests, ...cfg });
+    render(<TakeTestPage />);
+    await screen.findByTestId("template-screen");
+    fireEvent.click(screen.getByTestId("ts-resume"));
+    return fn;
+  };
+  const finishBody = (fn: ReturnType<typeof installFetch>) => {
+    const call = fn.mock.calls.find(([u]) => String(u) === FINISH);
+    return call ? JSON.parse(call[1].body) : null;
+  };
+
+  it("попытка завершается по сохранённым ответам, участник видит результат", async () => {
+    const fn = await resume({ resume: expired() });
+    await waitFor(() => expect(navigateSpy).toHaveBeenCalledWith("/learner/result/attempt-r"));
+    expect(finishBody(fn).answers).toEqual({ q1: 0, q2: 1 });
+    expect(toastSpy).toHaveBeenCalledWith(expect.objectContaining({
+      title: "Время теста истекло",
+      description: "Попытка завершена, засчитаны сохранённые ответы",
+    }));
+    expect(screen.queryByTestId("question-screen")).toBeNull();
+  });
+
+  it("с возвратом к пропущенным засчитываются только отправленные ответы", async () => {
+    const fn = await resume({ resume: expired({ allowReturnToUnanswered: true }) });
+    await waitFor(() => expect(navigateSpy).toHaveBeenCalledWith("/learner/result/attempt-r"));
+    expect(finishBody(fn).answers).toEqual({ q1: 0 });
+  });
+
+  it("экран результатов скрыт автором — участник попадает в список тестов", async () => {
+    await resume({ resume: expired({ contentPages: [{ id: "p1", kind: "results", hidden: true }] }) });
+    await waitFor(() => expect(navigateSpy).toHaveBeenCalledWith("/learner"));
+    expect(navigateSpy).not.toHaveBeenCalledWith("/learner/result/attempt-r");
+  });
+
+  it("завершить не удалось — стартовый экран остаётся, об ошибке сказано", async () => {
+    await resume({ resume: expired(), finish: jsonRes({}, false, 500) });
+    await waitFor(() => expect(toastSpy).toHaveBeenCalledWith(expect.objectContaining({
+      tone: "error",
+      description: "Не удалось завершить попытку. Ответы сохранены, повторите ещё раз",
+    })));
+    expect(navigateSpy).not.toHaveBeenCalled();
+    expect(screen.getByTestId("ts-resume")).toBeInTheDocument();
+  });
+
+  it("попытку прервала перепубликация — «Тест обновлён»", async () => {
+    await resume({ resume: expired(), finish: jsonRes({}, false, 404) });
+    expect(await screen.findByText("Тест обновлён")).toBeInTheDocument();
+    expect(navigateSpy).not.toHaveBeenCalled();
+  });
+
+  it("часы участника спешат — время считается по серверу, попытка продолжается", async () => {
+    const fn = await resume({
+      resume: expired(
+        { timerStartedAt: new Date(Date.now() - HOUR).toISOString() },
+        { serverNow: new Date(Date.now() - HOUR + 60_000).toISOString() },
+      ),
+    });
+    await screen.findByTestId("question-screen");
+    expect(finishBody(fn)).toBeNull();
+  });
+
+  it("срок возврата истёк и экран результатов скрыт — тоже список тестов", async () => {
+    await resume({
+      resume: jsonRes({
+        hasInProgress: true,
+        closedByTerm: { hours: 72 },
+        attempt: { id: "attempt-r", testId: "test-1", contentPages: [{ id: "p1", kind: "results", hidden: true }] },
+      }),
+    });
+    await waitFor(() => expect(navigateSpy).toHaveBeenCalledWith("/learner"));
+  });
+
+  it("время вышло на экране, а попытки уже нет — «Тест обновлён»", async () => {
+    const started = new Date(Date.now() - HOUR).toISOString();
+    const base = installFetch({
+      startAttempt: jsonRes(standardAttempt({ timeLimitMinutes: 30 })),
+      finish: jsonRes({}, false, 404),
+    });
+    vi.stubGlobal("fetch", vi.fn(async (url: string, opts?: unknown) =>
+      String(url).includes("/timer-start")
+        ? jsonRes({ timerStartedAt: started, serverNow: new Date().toISOString() })
+        : base(url, opts),
+    ));
+    render(<TakeTestPage />);
+    await screen.findByTestId("template-screen");
+    fireEvent.click(screen.getByTestId("ts-start-test"));
+    expect(await screen.findByText("Тест обновлён")).toBeInTheDocument();
   });
 });
 

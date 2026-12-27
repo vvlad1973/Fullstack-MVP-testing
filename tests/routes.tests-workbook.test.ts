@@ -1456,8 +1456,8 @@ describe("POST /:id/workbook/import — книга старого формата
     await postWorkbook(await legacyBook());
 
     const patch = (testSettingsMock.save.mock.calls[0][1] as any).test as Record<string, unknown>;
-    // `status` служба требует всегда, остальное — только названное книгой.
-    expect(Object.keys(patch).sort()).toEqual(["questionOrder", "status"]);
+    // Только названное книгой: статус теста книга не меняет.
+    expect(Object.keys(patch).sort()).toEqual(["questionOrder"]);
   });
 
   it("разделы применяются, но новые поля раздела остаются незаданными", async () => {

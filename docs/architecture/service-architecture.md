@@ -162,6 +162,8 @@ Graceful shutdown при SIGTERM/SIGINT.
 **Особенности:**
 
 - Lazy-инициализация Nodemailer транспортера (Singleton)
+- Все письма уходят через одну функцию `deliver`: она сверяет адрес со списком `email.allowedRecipients` из настроек
+  экземпляра. `null` — без ограничений, пустой список — не писать никому. На стенде и при разработке список задан
 - Без SMTP письмо не отправляется, в журнале остаётся предупреждение. Ссылка попадает в журнал только при разработке
 - HTML и plain-text версии письма
 - Зависимости: `nodemailer`, переменные `SMTP_*`
@@ -292,7 +294,11 @@ route-хендлеров:
 - Доступ (PRD-13/15): `access.ts` (роли/права + конфиг-суперадмины), `test-access.ts`
   (владелец/гранты теста), `topic-access.ts` (видимость/гранты темы, двухрежимный отзыв).
 - Целостность и публикация (PRD-15): `content-guard.ts` + `draw-feasibility.ts` (защита
-  зависимого контента, 409 + dry-run), `test-snapshot.ts` (снапшоты публикации, дрейф).
+  зависимого контента, 409 + dry-run), `test-snapshot.ts` (снапшоты публикации, дрейф),
+  `test-publish.ts` (публикация одной операцией: версия, статус и аннулирование попыток
+  либо записаны вместе, либо не записаны), `scorm-export.ts` (пакет собирается до публикации).
+- Вход: `account-access.ts` (отключённая учётка и истёкший срок), `assignment-link.ts` (срок
+  ссылки назначения); лимит неудачных входов — `server/utils/failure-limiter.ts`.
 - Импорт/экспорт (PRD-14): `workbook-import.ts`, `questions-import.ts`, `questions-export.ts`.
 - Шаблоны (PRD-3/7/12): `template-render.ts` (layout+CSS для веб-хоста), `template-dir.ts`,
   `template-package.ts`, `template-rebind.ts`, `template-validation.ts`.

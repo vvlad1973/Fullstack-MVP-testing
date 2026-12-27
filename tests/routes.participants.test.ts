@@ -288,6 +288,15 @@ describe("POST /api/tests/:id/participants/invite", () => {
     expect(res.status).toBe(404);
   });
 
+  it.each(["dueDate", "linkExpiresAt"])("%s: такой даты нет — отказ до прогона", async (field) => {
+    const res = await as("mgr1", request(app).post("/api/tests/t1/participants/invite"))
+      .send({ rows, [field]: "2026-02-30" });
+
+    expect(res.status).toBe(400);
+    expect(res.body).toMatchObject({ code: "invalid_date", field });
+    expect(storageMock.createTestAssignment).not.toHaveBeenCalled();
+  });
+
   it("пустой список отклоняется", async () => {
     const res = await as("mgr1", request(app).post("/api/tests/t1/participants/invite"))
       .send({ rows: [] });

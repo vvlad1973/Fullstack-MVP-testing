@@ -19,7 +19,7 @@
  * - The real `decryptEmail` swallows errors and returns "", so the "cannot
  *   decrypt" 400 branch is only reachable with a crypto mock that throws.
  */
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import request from "supertest";
 import express from "express";
 import session from "express-session";
@@ -33,6 +33,7 @@ const { storageMock, sendEmailMock, decryptEmailMock, hashEmailMock } = vi.hoist
     getTestAssignments: vi.fn(),
     createTestAssignment: vi.fn(),
     deleteTestAssignment: vi.fn(),
+    setAssignmentLinkExpiry: vi.fn(),
     getAssignedTestsForUser: vi.fn(),
     getUser: vi.fn(),
     getGroup: vi.fn(),
@@ -358,15 +359,15 @@ describe("DELETE /api/assignments/:id (errors)", () => {
 
 // ─── POST /assignments/:id/resend — decrypt + edge + 500 ──────────────────────
 describe("POST /api/assignments/:id/resend (decrypt + errors)", () => {
-  it("returns 500 when token lookup throws", async () => {
-    storageMock.getAssignmentAccessTokensByAssignment.mockRejectedValue(new Error("DB error"));
+  it("returns 500 when revoking the old links throws", async () => {
+    storageMock.revokeAssignmentAccessTokensByAssignment.mockRejectedValue(new Error("DB error"));
     const res = await asAuthor(request(makeApp()).post("/api/assignments/asgn1/resend"));
     expect(res.status).toBe(500);
     expect(res.body.error).toMatch(/failed to resend/i);
   });
 
   it("decrypts an encrypted email and returns success", async () => {
-    storageMock.getAssignmentAccessTokensByAssignment.mockResolvedValue([makeToken({ userId: "enc1" })]);
+    storageMock.getAssignment.mockResolvedValue({ ...dbAssignment, userId: "enc1" });
     decryptEmailMock.mockResolvedValue("real@corp.com");
 
     const res = await asAuthor(request(makeApp()).post("/api/assignments/asgn1/resend"));
@@ -376,7 +377,7 @@ describe("POST /api/assignments/:id/resend (decrypt + errors)", () => {
   });
 
   it("returns 400 when the encrypted email cannot be decrypted", async () => {
-    storageMock.getAssignmentAccessTokensByAssignment.mockResolvedValue([makeToken({ userId: "enc1" })]);
+    storageMock.getAssignment.mockResolvedValue({ ...dbAssignment, userId: "enc1" });
     decryptEmailMock.mockRejectedValue(new Error("bad key"));
 
     const res = await asAuthor(request(makeApp()).post("/api/assignments/asgn1/resend"));
@@ -387,7 +388,7 @@ describe("POST /api/assignments/:id/resend (decrypt + errors)", () => {
   // PRD-54 BR-54-42: an account without email cannot receive the link — the server refuses
   // explicitly, sends nothing and does NOT revoke the link the participant already holds.
   it("refuses explicitly when the user has no email and keeps the existing link", async () => {
-    storageMock.getAssignmentAccessTokensByAssignment.mockResolvedValue([makeToken({ userId: "noemail1" })]);
+    storageMock.getAssignment.mockResolvedValue({ ...dbAssignment, userId: "noemail1" });
 
     const res = await asAuthor(request(makeApp()).post("/api/assignments/asgn1/resend"));
     expect(res.status).toBe(400);
@@ -502,7 +503,7 @@ describe("POST /api/assignments/:id/resend-group", () => {
 
     const res = await asAuthor(request(makeApp()).post("/api/assignments/gasgn1/resend-group"));
     expect(res.status).toBe(200);
-    expect(res.body).toEqual({ success: true, sent: 1 });
+    expect(res.body).toMatchObject({ success: true, sent: 1, notSent: 1 });
     expect(sendEmailMock).toHaveBeenCalledTimes(1);
     expect(sendEmailMock).toHaveBeenCalledWith(expect.objectContaining({ to: "l1@test.com" }));
   });
@@ -527,7 +528,7 @@ describe("POST /api/assignments/:id/resend-group", () => {
 
     const res = await asAuthor(request(makeApp()).post("/api/assignments/gasgn1/resend-group"));
     expect(res.status).toBe(200);
-    expect(res.body).toEqual({ success: true, sent: 2 });
+    expect(res.body).toMatchObject({ success: true, sent: 2, notSent: 0 });
     expect(storageMock.createAssignmentAccessToken).toHaveBeenCalledTimes(1); // only learner1
     const adminCall = sendEmailMock.mock.calls.find((c: any[]) => c[0].to === "admin@test.com")?.[0];
     expect(adminCall).toBeDefined();
@@ -610,6 +611,107 @@ describe("POST /api/assignments/:id/resend-user/:userId", () => {
     );
     const call = sendEmailMock.mock.calls[0][0];
     expect(call.magicLink).toBeUndefined();
+  });
+});
+
+// ─── Срок ссылки при повторной отправке ───────────────────────────────────────
+describe("повторная отправка — срок назначения", () => {
+  const NOW = new Date("2026-12-27T15:00:00");
+  const stored = (value: string) => new Date(`${value}T00:00:00.000Z`);
+  const lastMoment = (value: string) => new Date(`${value}T23:59:59.999`);
+  const member = { id: "learner1", email: "l1@test.com", name: "L1", status: "active", emailHash: "x" };
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"], now: NOW });
+    storageMock.getGroupUsers.mockResolvedValue([member]);
+  });
+  afterEach(() => { vi.useRealTimers(); });
+
+  const PATHS: Array<[string, object, string]> = [
+    ["одному", dbAssignment, "/api/assignments/asgn1/resend"],
+    ["группе", groupAssignment, "/api/assignments/gasgn1/resend-group"],
+    ["одному из группы", groupAssignment, "/api/assignments/gasgn1/resend-user/learner1"],
+  ];
+
+  it.each(PATHS)("%s: срок ссылки и срок сдачи берутся из назначения", async (_who, assignment, path) => {
+    storageMock.getAssignment.mockResolvedValue({
+      ...assignment, linkExpiresAt: stored("2026-12-31"), dueDate: stored("2027-03-01"),
+    });
+    const res = await asAuthor(request(makeApp()).post(path));
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({ success: true, expiresOn: "2026-12-31", renewed: false });
+    expect(storageMock.createAssignmentAccessToken).toHaveBeenCalledWith(
+      expect.objectContaining({ userId: "learner1", expiresAt: lastMoment("2026-12-31") }),
+    );
+    expect(sendEmailMock).toHaveBeenCalledWith(expect.objectContaining({ dueDate: stored("2027-03-01") }));
+    expect(storageMock.setAssignmentLinkExpiry).not.toHaveBeenCalled();
+  });
+
+  it.each(PATHS)("%s: прошедший срок — новая ссылка на 30 дней", async (who, assignment, path) => {
+    storageMock.getAssignment.mockResolvedValue({ ...assignment, linkExpiresAt: stored("2026-12-26") });
+    const res = await asAuthor(request(makeApp()).post(path));
+    expect(res.body).toMatchObject({ success: true, expiresOn: "2027-01-26", renewed: true });
+    expect(storageMock.createAssignmentAccessToken).toHaveBeenCalledWith(
+      expect.objectContaining({ expiresAt: lastMoment("2027-01-26") }),
+    );
+    if (who === "одному из группы") {
+      // Ссылки остальных остались прежними: общий срок назначения не меняется.
+      expect(storageMock.setAssignmentLinkExpiry).not.toHaveBeenCalled();
+    } else {
+      expect(storageMock.setAssignmentLinkExpiry).toHaveBeenCalledWith((assignment as { id: string }).id, stored("2027-01-26"));
+    }
+  });
+
+  it("одному: работает и для назначения, по которому ссылку не выпускали", async () => {
+    storageMock.getAssignmentAccessTokensByAssignment.mockResolvedValue([]);
+    const res = await asAuthor(request(makeApp()).post("/api/assignments/asgn1/resend"));
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({ success: true, issued: true, delivered: true, expiresOn: "2027-01-26", renewed: false });
+  });
+
+  it("одному: групповое назначение этим путём не рассылается", async () => {
+    storageMock.getAssignment.mockResolvedValue(groupAssignment);
+    const res = await asAuthor(request(makeApp()).post("/api/assignments/gasgn1/resend"));
+    expect(res.status).toBe(400);
+    expect(res.body.error).toMatch(/not a personal/i);
+    expect(storageMock.revokeAssignmentAccessTokensByAssignment).not.toHaveBeenCalled();
+  });
+
+  it("учётке с правами ссылка не выпускается — и срок не называется", async () => {
+    storageMock.getAssignment.mockResolvedValue({ ...dbAssignment, userId: "mixed1" });
+    const res = await asAuthor(request(makeApp()).post("/api/assignments/asgn1/resend"));
+    expect(res.body).toEqual({ success: true, issued: false, delivered: true, expiresOn: null, renewed: false });
+  });
+
+  it("письмо не ушло — ответ это говорит", async () => {
+    sendEmailMock.mockResolvedValue(false);
+    const one = await asAuthor(request(makeApp()).post("/api/assignments/asgn1/resend"));
+    expect(one.body).toMatchObject({ issued: true, delivered: false });
+    storageMock.getAssignment.mockResolvedValue(groupAssignment);
+    const group = await asAuthor(request(makeApp()).post("/api/assignments/gasgn1/resend-group"));
+    expect(group.body).toMatchObject({ sent: 0, notSent: 1 });
+  });
+});
+
+describe("назначение: срок из запроса", () => {
+  it.each(["/api/tests/test1/assignments", "/api/tests/test1/assignments/bulk"])("%s: несуществующий день — 400", async (path) => {
+    for (const field of ["dueDate", "linkExpiresAt"]) {
+      const res = await asAuthor(request(makeApp()).post(path).send({ userId: "learner1", userIds: ["learner1"], [field]: "2026-02-30" }));
+      expect(res.status).toBe(400);
+      expect(res.body.field).toBe(field);
+    }
+    expect(storageMock.createTestAssignment).not.toHaveBeenCalled();
+  });
+
+  it("«ссылка активна до 30.06» действует весь этот день", async () => {
+    await asAuthor(request(makeApp()).post("/api/tests/test1/assignments").send({ userId: "learner1", linkExpiresAt: "2030-06-30" }));
+    await settle();
+    expect(storageMock.createTestAssignment).toHaveBeenCalledWith(
+      expect.objectContaining({ linkExpiresAt: new Date("2030-06-30T00:00:00.000Z") }),
+    );
+    expect(storageMock.createAssignmentAccessToken).toHaveBeenCalledWith(
+      expect.objectContaining({ expiresAt: new Date("2030-06-30T23:59:59.999") }),
+    );
   });
 });
 

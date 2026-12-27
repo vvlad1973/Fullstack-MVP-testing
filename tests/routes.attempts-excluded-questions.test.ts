@@ -27,7 +27,7 @@ const { storageMock } = vi.hoisted(() => ({
     getTest: vi.fn(), getTestSections: vi.fn(),
     getAttemptsByUserAndTest: vi.fn().mockResolvedValue([]),
     getCurrentAssignmentId: vi.fn().mockResolvedValue(null),
-    createAttempt: vi.fn(),
+    replaceOpenAttempt: vi.fn(),
     recordDeliveries: vi.fn().mockResolvedValue(undefined),
     getDeliveryCounts: vi.fn().mockResolvedValue(new Map()),
     getUser: vi.fn(), getUserRoles: vi.fn().mockResolvedValue(["learner"]),
@@ -88,7 +88,7 @@ function q(id: string) {
 
 /** Состав выданной формы — то, что записано в попытку. */
 function deliveredIds(): string[] {
-  const variant = storageMock.createAttempt.mock.calls[0][0].variantJson as {
+  const variant = storageMock.replaceOpenAttempt.mock.calls[0][0].variantJson as {
     sections?: Array<{ questionIds?: string[] }>;
   };
   return (variant.sections ?? []).flatMap(section => section.questionIds ?? []);
@@ -107,7 +107,7 @@ beforeEach(() => {
   storageMock.recordDeliveries.mockResolvedValue(undefined);
   storageMock.getDeliveryCounts.mockResolvedValue(new Map());
   storageMock.getQuestionsByIds.mockResolvedValue([]);
-  storageMock.createAttempt.mockResolvedValue({
+  storageMock.replaceOpenAttempt.mockResolvedValue({
     id: "atmp1", userId: "learner1", testId: "test1",
     variantJson: { sections: [] }, answersJson: {}, resultJson: null,
     startedAt: new Date(), finishedAt: null, testVersion: 1,
@@ -173,7 +173,7 @@ describe("исключённое задание не выдаётся адапт
 
   /** Состав уровней адаптивной попытки — то, что записано в вариант. */
   function levelIds(): string[] {
-    const variant = storageMock.createAttempt.mock.calls[0][0].variantJson as {
+    const variant = storageMock.replaceOpenAttempt.mock.calls[0][0].variantJson as {
       topics?: Array<{ levelsState?: Array<{ questionIds?: string[] }> }>;
     };
     return (variant.topics ?? []).flatMap(topic =>

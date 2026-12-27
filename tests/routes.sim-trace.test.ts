@@ -9,6 +9,8 @@ import request from "supertest";
 import express from "express";
 import session from "express-session";
 import crypto from "crypto";
+import { gunzipSync, gzipSync } from "node:zlib";
+import { TRACE_CHUNK_LIMIT_BYTES } from "@shared/sim/trace-codec";
 
 const { storageMock } = vi.hoisted(() => ({
   storageMock: {
@@ -32,6 +34,13 @@ import simTraceRouter, { SIM_TRACE_AFTER_FINISH_MS } from "../server/routes/sim-
 import scormTelemetryRouter from "../server/routes/scorm-telemetry";
 // eslint-disable-next-line import/first -- must import AFTER vi.mock
 import { SIM_TRACE_CHUNK_MAX_BYTES, SIM_TRACE_RUN_MAX_BYTES } from "../server/services/sim-trace-intake";
+// eslint-disable-next-line import/first -- must import AFTER vi.mock
+import { SIM_TRACE_CHUNK_MAX_UNPACKED_BYTES } from "../server/services/sim-trace-unpack";
+
+/** A gzip body as the player sends it. */
+const gz = (data: string | Buffer) => gzipSync(data).toString("base64");
+/** A few kilobytes that unpack past the cap of a chunk. */
+const BOMB = gz(Buffer.alloc(SIM_TRACE_CHUNK_MAX_UNPACKED_BYTES + 1, 0x20));
 
 const learner = {
   id: "learner1", email: "l@test.com", name: "Learner", role: "learner",
@@ -52,7 +61,7 @@ const chunk = (extra: Record<string, unknown> = {}) => ({
   final: false,
   truncated: false,
   enc: "gzip",
-  body: Buffer.from("gzip bytes").toString("base64"),
+  body: gz('{"v":1}'),
   ...extra,
 });
 
@@ -92,7 +101,7 @@ describe("маршрут веба", () => {
     expect(res.body).toEqual({ stored: true });
     const stored = storageMock.storeSimTraceChunk.mock.calls[0][0];
     expect(stored).toMatchObject({ testId: "test1", attemptId: `a${attemptSeq}`, questionId: "sim1", runStartedAt: chunk().run, seq: 0, encoding: "gzip" });
-    expect(stored.body.toString()).toBe("gzip bytes");
+    expect(gunzipSync(stored.body).toString()).toBe('{"v":1}');
     expect(stored.scormAttemptId).toBeUndefined();
   });
 
@@ -127,6 +136,23 @@ describe("маршрут веба", () => {
     storageMock.getSimTraceRunBytes.mockResolvedValueOnce(SIM_TRACE_RUN_MAX_BYTES);
     expect((await web(chunk(), `a${attemptSeq}`)).status).toBe(413);
     expect(storageMock.storeSimTraceChunk).not.toHaveBeenCalled();
+  });
+
+  it("кусок, который распаковывается сверх предела, — 413; не gzip — 400; в базу не попадают", async () => {
+    expect(BOMB.length).toBeLessThan(4096);
+    expect((await web(chunk({ body: BOMB }), `a${attemptSeq}`)).status).toBe(413);
+    expect((await web(chunk({ body: Buffer.from("это не gzip").toString("base64") }), `a${attemptSeq}`)).status).toBe(400);
+    const whole = gzipSync(crypto.randomBytes(2048));
+    expect((await web(chunk({ body: whole.subarray(0, 1000).toString("base64") }), `a${attemptSeq}`)).status).toBe(400);
+    expect(storageMock.storeSimTraceChunk).not.toHaveBeenCalled();
+  });
+
+  it("самый большой кусок плеера принят", async () => {
+    // The player closes a chunk at this size; random text is the worst case for gzip.
+    const body = crypto.randomBytes(TRACE_CHUNK_LIMIT_BYTES / 2).toString("hex");
+    expect(body).toHaveLength(TRACE_CHUNK_LIMIT_BYTES);
+    expect((await web(chunk({ body: gz(body) }), `a${attemptSeq}`)).status).toBe(200);
+    expect((await web(chunk({ enc: "json", body }), `a${attemptSeq}`)).status).toBe(200);
   });
 
   it("JSON без сжатия хранится как текст", async () => {
@@ -165,6 +191,8 @@ describe("событие телеметрии", () => {
     storageMock.getScormAttemptBySession.mockResolvedValueOnce(undefined);
     expect((await send(chunk())).status).toBe(404);
     expect((await send(chunk({ run: "" }))).status).toBe(400);
+    expect((await send(chunk({ body: BOMB }))).status).toBe(413);
+    expect((await send(chunk({ body: Buffer.from("это не gzip").toString("base64") }))).status).toBe(400);
     expect(storageMock.storeSimTraceChunk).not.toHaveBeenCalled();
   });
 });

@@ -7,7 +7,9 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { emptyScenario } from "@shared/sim/presets";
 import { DraftRequestError, OfflineError, buildArchive, readArchive, saveDraft, writeAutosave } from "../save/api";
-import { clearLocalAutosave, pickAutosave, readLocalAutosave, writeLocalAutosave } from "../save/autosave";
+import {
+  autosaveKey, clearLocalAutosave, dropOwnerlessAutosave, pickAutosave, readLocalAutosave, writeLocalAutosave,
+} from "../save/autosave";
 import { plural, stampLabel } from "../window/save-status";
 import { fileSummary } from "../save/save-dialogs";
 
@@ -22,13 +24,34 @@ function memory() {
 afterEach(() => vi.unstubAllGlobals());
 
 describe("автокопия в браузере", () => {
-  it("пишется под вопросом, читается и стирается", () => {
+  it("пишется под человеком и вопросом, читается и стирается", () => {
     const st = memory();
-    writeLocalAutosave(st, "q1", doc, new Date("2026-12-13T10:00:00Z"));
-    expect(readLocalAutosave(st, "q1")).toEqual({ scenario: doc, at: "2026-12-13T10:00:00.000Z" });
-    expect(readLocalAutosave(st, "q2")).toBeNull();
-    clearLocalAutosave(st, "q1");
-    expect(readLocalAutosave(st, "q1")).toBeNull();
+    writeLocalAutosave(st, "anna", "q1", doc, new Date("2026-12-13T10:00:00Z"));
+    expect(readLocalAutosave(st, "anna", "q1")).toEqual({ scenario: doc, at: "2026-12-13T10:00:00.000Z" });
+    expect(readLocalAutosave(st, "anna", "q2")).toBeNull();
+    clearLocalAutosave(st, "anna", "q1");
+    expect(readLocalAutosave(st, "anna", "q1")).toBeNull();
+  });
+
+  it("черновик одного автора другому не предлагается, а сам автор, вернувшись, его видит", () => {
+    const st = memory();
+    writeLocalAutosave(st, "anna", "q1", doc);
+    expect(readLocalAutosave(st, "boris", "q1")).toBeNull();
+    writeLocalAutosave(st, "boris", "q1", { ...doc, title: "Борис" });
+    clearLocalAutosave(st, "boris", "q1");
+    expect(readLocalAutosave(st, "anna", "q1")?.scenario).toEqual(doc);
+  });
+
+  it("черновик прежнего вида, без владельца, удаляется и никому не показывается", () => {
+    const st = memory();
+    st.setItem("tb.simEditor.autosave.q1", JSON.stringify({ scenario: doc, at: "2026-12-13T10:00:00Z" }));
+    st.setItem("tb.simEditor.autosave.q2", "other question");
+    writeLocalAutosave(st, "anna", "q1", doc);
+    expect(readLocalAutosave(st, "boris", "q1")).toBeNull();
+
+    dropOwnerlessAutosave(st, "q1");
+    expect([...st.m.keys()].sort()).toEqual(["tb.simEditor.autosave.q2", autosaveKey("anna", "q1")].sort());
+    expect(() => dropOwnerlessAutosave(null, "q1")).not.toThrow();
   });
 
   it("к восстановлению предлагается более новая из двух", () => {

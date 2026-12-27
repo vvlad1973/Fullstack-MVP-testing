@@ -19,7 +19,9 @@ const { storageMock, storeMock } = vi.hoisted(() => ({
 }));
 vi.mock("../server/storage", () => ({ storage: storageMock }));
 vi.mock("../server/services/media/media-store", () => ({ mediaStore: storeMock }));
-vi.mock("../server/middleware/auth", () => ({
+// Only the capability gate is stubbed: the session guard of the delivery routes stays real.
+vi.mock("../server/middleware/auth", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../server/middleware/auth")>()),
   requirePermission: () => (_req: unknown, _res: unknown, next: () => void) => next(),
 }));
 vi.mock("../server/services/access", () => ({

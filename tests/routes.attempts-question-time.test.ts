@@ -16,7 +16,7 @@ import session from "express-session";
 
 const { storageMock } = vi.hoisted(() => ({
   storageMock: {
-    getAttempt: vi.fn(), updateAttempt: vi.fn(),
+    getAttempt: vi.fn(), updateOpenAttempt: vi.fn(),
     getUser: vi.fn(), getUserRoles: vi.fn().mockResolvedValue(["learner"]),
     getTestSections: vi.fn().mockResolvedValue([]),
   },
@@ -57,7 +57,7 @@ const save = (body: object) =>
 
 /** Форма, записанная последним сохранением. */
 function storedVariant(): any {
-  return storageMock.updateAttempt.mock.calls.at(-1)?.[1].variantJson;
+  return storageMock.updateOpenAttempt.mock.calls.at(-1)?.[1].variantJson;
 }
 
 beforeEach(() => {
@@ -65,7 +65,7 @@ beforeEach(() => {
   storageMock.getUser.mockResolvedValue(learnerUser);
   storageMock.getUserRoles.mockResolvedValue(["learner"]);
   storageMock.getAttempt.mockResolvedValue(attempt);
-  storageMock.updateAttempt.mockImplementation(async (_id: string, patch: Record<string, unknown>) => patch);
+  storageMock.updateOpenAttempt.mockImplementation(async (_id: string, patch: Record<string, unknown>) => patch);
 });
 
 describe("сохранение прогресса несёт время на заданиях", () => {

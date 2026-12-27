@@ -19,7 +19,7 @@ const { storageMock } = vi.hoisted(() => ({
     getTest: vi.fn(), getTests: vi.fn().mockResolvedValue([]),
     getTestSections: vi.fn(),
     getTopics: vi.fn(),
-    getSnapshotsForTest: vi.fn(),
+    getSnapshotVersions: vi.fn(),
     getQuestionsByTopic: vi.fn(),
     getTestQuestionScoring: vi.fn(),
     getDeliveryCountsForTest: vi.fn(),
@@ -101,7 +101,7 @@ beforeEach(() => {
     { id: "tp-1", name: "Право и комплаенс" },
     { id: "tp-2", name: "Охрана труда" },
   ]);
-  storageMock.getSnapshotsForTest.mockResolvedValue([
+  storageMock.getSnapshotVersions.mockResolvedValue([
     { id: "snap-1", version: 1, publishedAt: new Date("2026-01-02T00:00:00Z") },
     { id: "snap-2", version: 2, publishedAt: new Date("2026-07-01T00:00:00Z") },
   ]);

@@ -172,6 +172,17 @@ describe("классификация строк", () => {
     expect(preview.map((p) => p.index)).toEqual([0, 1, 2, 3, 4, 5, 6]);
   });
 
+  it("учётка с истёкшим сроком — ошибка строки: ссылка из письма её не откроет", async () => {
+    const storage = makeStorage({
+      getUserByEmail: vi.fn().mockResolvedValue({
+        id: "u-old", isExternal: true, status: "active", expiresAt: new Date("2020-01-31T00:00:00.000Z"),
+      }),
+      getTestAssignments: vi.fn().mockResolvedValue([]),
+    });
+    const [row] = await classifyParticipants(rowsOf("old@x.ru"), { testId: "t1", storage });
+    expect(row).toMatchObject({ status: "error", userId: "u-old", error: "Срок действия учётной записи истёк" });
+  });
+
   it("членство в назначенной группе тоже считается назначением", async () => {
     const storage = makeStorage({
       getUserByEmail: vi.fn().mockResolvedValue({ id: "u-member", isExternal: false, status: "active" }),
@@ -382,7 +393,7 @@ describe("прогон", () => {
     // Один срок на весь прогон, и он приходит с сервера: книгу со ссылками
     // собирает клиент, а взять дату ему негде — оператор её не задавал, и
     // умолчание (+30 дней) проставляет цепочка выпуска токена.
-    expect(report.linksExpireAt).toBe("2026-09-01T00:00:00.000Z");
+    expect(report.linksExpireAt).toBe("2026-09-01");
     expect(deliverMock).toHaveBeenCalledWith(expect.objectContaining({
       expiresAt: new Date("2026-09-01T00:00:00.000Z"),
     }));
@@ -398,7 +409,7 @@ describe("прогон", () => {
       storage,
     });
 
-    expect(report.linksExpireAt).toBe("2026-10-05T00:00:00.000Z");
+    expect(report.linksExpireAt).toBe("2026-10-05");
   });
 
   it("без единой выпущенной ссылки срока в отчёте нет", async () => {

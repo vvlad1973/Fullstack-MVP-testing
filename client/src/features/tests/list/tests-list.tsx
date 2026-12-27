@@ -95,8 +95,10 @@ import { stableKey, useListFilters } from "@/features/saved-filters/use-list-fil
 import { ContentImpactDialog } from "@/features/content-protection/content-impact-dialog";
 import type {
   BreakdownWarning,
+  MissingRequiredField,
   PublishCheckFinding,
   PublishInfeasibleError,
+  RequiredFieldsMissingBody,
   ScoringWarning,
 } from "@/features/content-protection/types";
 import { describeBreakdownWarning, describeScoringWarning } from "@/features/content-protection/issue-text";
@@ -455,6 +457,12 @@ export function TestsListPage(): React.JSX.Element {
     findings: PublishCheckFinding[];
   } | null>(null);
 
+  // PRD-1 §4.3.6: пустые обязательные поля страниц, из-за которых тест не опубликован.
+  const [publishFields, setPublishFields] = useState<{
+    testId: string;
+    fields: MissingRequiredField[];
+  } | null>(null);
+
   // PRD-15 FR-14: emergency-republish confirm target.
   const [forceRepublish, setForceRepublish] = useState<{ id: string; title: string } | null>(null);
 
@@ -485,12 +493,17 @@ export function TestsListPage(): React.JSX.Element {
     onError: (error: Error, args) => {
       // apiRequest throws "409: <json>"; surface a publish-infeasible 409 as the
       // content-impact dialog (PRD-15 FR-06), otherwise a generic toast.
-      const match = /^409:\s*([\s\S]+)$/.exec(error.message);
+      // The 422 for empty required fields of the pages opens the same window with its own list.
+      const match = /^(?:409|422):\s*([\s\S]+)$/.exec(error.message);
       if (match) {
         try {
-          const payload = JSON.parse(match[1]) as PublishInfeasibleError;
+          const payload = JSON.parse(match[1]) as PublishInfeasibleError | RequiredFieldsMissingBody;
           if (payload.error === "publish_infeasible") {
             setPublishImpact({ testId: args.id, findings: payload.findings });
+            return;
+          }
+          if (payload.error === "required_fields_missing") {
+            setPublishFields({ testId: args.id, fields: payload.fields });
             return;
           }
         } catch {
@@ -1081,6 +1094,20 @@ export function TestsListPage(): React.JSX.Element {
         onOpenStructure={() => {
           if (publishImpact) setEditorTarget({ kind: "edit", testId: publishImpact.testId });
           setPublishImpact(null);
+        }}
+      />
+
+      {/* PRD-1 §4.3.6: обязательные поля страниц не заполнены --------------- */}
+      <ContentImpactDialog
+        open={publishFields !== null}
+        mode="fields"
+        title="Тест не опубликован"
+        description="На страницах теста не заполнены обязательные поля."
+        missingFields={publishFields?.fields ?? []}
+        onClose={() => setPublishFields(null)}
+        onOpenStructure={() => {
+          if (publishFields) setEditorTarget({ kind: "edit", testId: publishFields.testId });
+          setPublishFields(null);
         }}
       />
 

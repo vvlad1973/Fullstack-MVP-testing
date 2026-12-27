@@ -18,7 +18,10 @@ import {
   ExportVersionUnavailableError,
   isScenarioSection,
   liveDataSource,
+  snapshotDataSource,
   type ExportVersion,
+  type PreparedRelease,
+  type TestDataSource,
 } from "../services/test-snapshot";
 import { resolveTemplateDir } from "../services/template-dir";
 import { readResultsDeclarations } from "../services/template-render";
@@ -47,6 +50,11 @@ export interface BuildScormExportDataOptions {
    * the snapshot-aware default. Ignored by `debug`, which is always live.
    */
   version?: ExportVersion;
+  /**
+   * A publication that is assembled but not written yet: the export builds the package from it
+   * first and publishes only when the package is ready. Wins over {@link version}.
+   */
+  release?: PreparedRelease;
 }
 
 /**
@@ -67,6 +75,27 @@ export class ScormBuildError extends Error {
 }
 
 /**
+ * Where the content of a package comes from, and the publication version behind it, if any.
+ *
+ * @param testId the test
+ * @param opts what is being built
+ */
+async function sourceOf(
+  testId: string,
+  opts: BuildScormExportDataOptions,
+): Promise<{ src: TestDataSource; snapshot: { version: number } | null }> {
+  if (opts.source === "debug") return { src: liveDataSource(), snapshot: null };
+  if (opts.release) return { src: snapshotDataSource(opts.release.content), snapshot: { version: opts.release.version } };
+  try {
+    return await exportSourceForTest(testId, opts.version);
+  } catch (error) {
+    // A published version asked for and absent is the caller's conflict, not a server fault.
+    if (error instanceof ExportVersionUnavailableError) throw new ScormBuildError(error.message, 409);
+    throw error;
+  }
+}
+
+/**
  * Assemble {@link ScormExportData} for `testId`. Throws {@link ScormBuildError} on
  * a missing test (`404`) or an unsupported design `templateApiVersion` (`422`).
  */
@@ -77,13 +106,7 @@ export async function buildScormExportData(
   // PRD-56 FR-19a: вместе с источником состава берётся и снимок, из которого он собран —
   // его номер уезжает в пакет. У отладочной сборки снимка нет по определению (PRD-18 D-4:
   // живое состояние, а не версия), поэтому её путь снимок и не спрашивает.
-  const { src, snapshot } = opts.source === "debug"
-    ? { src: liveDataSource(), snapshot: null }
-    : await exportSourceForTest(testId, opts.version).catch((error: unknown) => {
-      // A published version asked for and absent is the caller's conflict, not a server fault.
-      if (error instanceof ExportVersionUnavailableError) throw new ScormBuildError(error.message, 409);
-      throw error;
-    });
+  const { src, snapshot } = await sourceOf(testId, opts);
   const test = await src.getTest(testId);
   if (!test) {
     throw new ScormBuildError("Test not found", 404);

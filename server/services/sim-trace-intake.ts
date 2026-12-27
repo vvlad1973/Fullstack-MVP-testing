@@ -6,8 +6,9 @@
  * who owns the chunk (an attempt or a passage) and whether the sender may write it, the route decides.
  */
 import { storage } from "../storage";
+import { unpackTraceBody } from "./sim-trace-unpack";
 
-/** A decoded chunk body may not exceed this (П2-12). */
+/** A decoded chunk body, still packed, may not exceed this (П2-12). */
 export const SIM_TRACE_CHUNK_MAX_BYTES = 512 * 1024;
 
 /** The stored trace of one run may not exceed this (П2-12): about twice the 2 MB limit compressed. */
@@ -59,6 +60,10 @@ export function readSimTraceChunk(raw: unknown): SimTraceChunkBody | SimTraceRej
   }
   if (body.length === 0) return bad("body required");
   if (body.length > SIM_TRACE_CHUNK_MAX_BYTES) return { status: 413, error: "Trace chunk too large" };
+  // The body is stored as it came; it is unpacked here only to refuse what reading could not use.
+  const unpacked = unpackTraceBody(r.enc, body);
+  if (unpacked === "too_large") return { status: 413, error: "Trace chunk too large" };
+  if (unpacked === "damaged") return bad("body must be gzip");
   return {
     questionId: r.questionId,
     run: r.run,

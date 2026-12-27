@@ -20,9 +20,12 @@
  *
  * Usage (inside the production image, as the deploy does it):
  *   node dist/migrate.cjs
+ *   node dist/migrate.cjs --pending-after <ms>   list what would be applied; no database needed
+ *   node dist/migrate.cjs --compare <journal>    list what the version with this journal lacks
  * Development (same code, TypeScript source):
  *   npx tsx scripts/db/migrate.ts
  */
+import { readFileSync } from "node:fs";
 import path from "node:path";
 import { sql } from "drizzle-orm";
 import { migrate } from "drizzle-orm/node-postgres/migrator";
@@ -30,6 +33,7 @@ import { db, closeDatabaseConnection } from "../../server/db";
 import { initConfig } from "../../server/config";
 import { loadEnv } from "../../server/config-loader.mjs";
 import { describeError, errorCode } from "./db-error";
+import { formatMigrations, migrationsAfter, migrationsMissingFrom } from "./pending-migrations";
 
 /** Ledger table name — must match `migrations.table` in `drizzle.config.ts`. */
 const MIGRATIONS_TABLE = "__drizzle_migrations";
@@ -72,8 +76,27 @@ export async function applyMigrations(root = process.cwd()): Promise<number> {
   return (await ledgerSize()) - before;
 }
 
+/**
+ * The listing modes; they touch files only.
+ *
+ * @returns The list to print, or `null` when the run is an ordinary migration.
+ */
+function listing(args: readonly string[]): string | null {
+  const [mode, value] = args;
+  if (mode === undefined) return null;
+  if (mode === "--compare" && value) return formatMigrations(migrationsMissingFrom(readFileSync(value, "utf8")));
+  if (mode === "--pending-after" && /^\d+$/.test(value ?? "")) return formatMigrations(migrationsAfter(Number(value)));
+  // A mistyped option must not fall through to changing the schema.
+  throw new Error(`unknown arguments: ${args.join(" ")}`);
+}
+
 /** CLI entry: same shape as the other deploy-time scripts. */
 async function main(): Promise<void> {
+  const list = listing(process.argv.slice(2));
+  if (list !== null) {
+    process.stdout.write(list);
+    return;
+  }
   loadEnv();
   await initConfig();
   const applied = await applyMigrations();

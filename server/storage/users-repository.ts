@@ -140,6 +140,7 @@ export class UsersRepository {
       isExternal: insertUser.isExternal ?? false,
       status: insertUser.status || "pending",
       mustChangePassword: insertUser.mustChangePassword ?? true,
+      expiresAt: insertUser.expiresAt ?? null,
       gdprConsent: false,
       // PRD-54: внешний ключ можно проставить сразу при заведении — колонкой массовой загрузки.
       externalKey: insertUser.externalKey ?? null,
@@ -259,6 +260,8 @@ export class UsersRepository {
     // Partial<User>. `email` is handled specially (encrypt + derive hash).
     const set: Partial<User> = pickDefined(data, [
       "name", "status", "mustChangePassword", "gdprConsent", "gdprConsentAt",
+      // The term of the account; `null` removes it, like the fields below.
+      "expiresAt",
       // PRD-54: внешний ключ для связывания импортированных прохождений. `null` проходит сквозь
       // `pickDefined` намеренно — это «снять ключ», в отличие от `undefined` = «не трогать».
       "externalKey",

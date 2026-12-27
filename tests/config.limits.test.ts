@@ -107,6 +107,11 @@ describe("limits в конфигурации", () => {
     expect(config.limits.passwordEmailsPerHour).toBe(3);
   });
 
+  it("предел неудачных входов: на человека с адреса и на адрес целиком", () => {
+    expect(config.limits.loginFailuresPerAccount).toBe(10);
+    expect(config.limits.loginFailuresPerAddress).toBe(100);
+  });
+
   // PRD-57 FR-28v: потолок длины короткого ответа. 250 — рекомендация SCORM 2004 для
   // взаимодействия `fill-in`; поведение WebTutor на этом пределе ещё не измерено (#51),
   // поэтому число живёт в настройках, а не в коде.

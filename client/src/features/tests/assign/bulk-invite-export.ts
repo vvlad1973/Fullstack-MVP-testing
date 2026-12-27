@@ -13,6 +13,7 @@
  * operator actually saves a file, and not on every page that can open the
  * assignment dialog.
  */
+import { formatCalendarDay } from "@/lib/calendar-day";
 
 /** One line of the report the export can draw on (see `bulk-invite-tab`). */
 export interface LinksWorkbookRow {
@@ -30,7 +31,7 @@ export interface LinksWorkbookOptions {
   testTitle: string;
   results: readonly LinksWorkbookRow[];
   /**
-   * Срок, до которого действуют ссылки, — тот, что вернул прогон (ISO), а не
+   * Последний день ссылок (`гггг-мм-дд`) — тот, что вернул прогон, а не
    * тот, что оператор ввёл на форме: при пустом поле настоящий срок известен
    * только серверу (срок сдачи, иначе +30 дней). `null` — прогон не выпустил ни
    * одной ссылки, и печатать в колонке нечего.
@@ -49,19 +50,6 @@ const STATUS_LABELS: Record<string, string> = {
   privileged: "Аккаунт с правами",
   assigned: "Уже назначен",
 };
-
-/**
- * `гггг-мм-дд` (or a full ISO stamp) as `дд.мм.гггг`.
- *
- * Deliberately string surgery rather than `Date.toLocaleDateString`: the value
- * is a calendar date the operator typed, and putting it through a Date would
- * shift it by a day for anyone west of Greenwich.
- */
-function formatExpiry(value: string | null): string {
-  if (!value) return "—";
-  const [y, m, d] = value.slice(0, 10).split("-");
-  return y && m && d ? `${d}.${m}.${y}` : value;
-}
 
 /**
  * File name for the saved book: the test it belongs to, plus the day it was
@@ -94,7 +82,7 @@ export async function buildLinksWorkbook(opts: LinksWorkbookOptions): Promise<Ar
   const ws = wb.addWorksheet("Ссылки");
   ws.columns = [{ width: 34 }, { width: 28 }, { width: 20 }, { width: 62 }, { width: 16 }];
   ws.addRow(HEADERS);
-  const expiry = formatExpiry(opts.expiresAt);
+  const expiry = formatCalendarDay(opts.expiresAt);
   for (const row of opts.results) {
     if (!row.magicLink) continue;
     ws.addRow([

@@ -132,10 +132,23 @@ export class AssignmentsRepository {
       userId: assignment.userId || null,
       groupId: assignment.groupId || null,
       dueDate: assignment.dueDate || null,
+      linkExpiresAt: assignment.linkExpiresAt || null,
       assignedAt: new Date(),
       assignedBy: assignment.assignedBy,
     }).returning();
     return created;
+  }
+
+  /**
+   * Record a new term of the link after the old one ran out and the link was issued again.
+   * The due date stays as it was: it says when the test should have been passed, not until when
+   * the link opens.
+   *
+   * @param id - The assignment.
+   * @param day - The last day of the link, midnight UTC.
+   */
+  async setAssignmentLinkExpiry(id: string, day: Date): Promise<void> {
+    await db.update(testAssignments).set({ linkExpiresAt: day }).where(eq(testAssignments.id, id));
   }
 
   async deleteTestAssignment(id: string): Promise<boolean> {

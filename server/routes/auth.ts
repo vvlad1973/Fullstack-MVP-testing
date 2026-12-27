@@ -7,7 +7,10 @@ import { sendPasswordResetEmail } from "../email";
 import { maskEmail } from "../utils/mask-email";
 import { logger, audit, requestContext } from "../logger";
 import { config, appBaseUrl } from "../config";
-import { isBlockedStatus } from "@shared/users/deleted-user";
+import { FailureLimiter } from "../utils/failure-limiter";
+import { hashEmail } from "../utils/crypto";
+import type { User } from "@shared/schema";
+import { ACCOUNT_REFUSED, OPEN_SESSION_GRACE_MS, accountRefusal } from "../services/account-access";
 import "../middleware/magic-scope";
 
 const router = Router();
@@ -23,47 +26,77 @@ const RESET_REQUESTED = {
   message: "If this email exists, a reset link has been sent",
 } as const;
 
-// Simple in-memory rate limiter for login: max 10 attempts per IP per 15 min
-const loginAttempts = new Map<string, { count: number; resetAt: number }>();
-const LOGIN_LIMIT = 10;
+/** The window both sign-in limits count failures in. */
 const LOGIN_WINDOW_MS = 15 * 60 * 1000;
 
-function checkLoginRateLimit(ip: string): boolean {
-  const now = Date.now();
-  const entry = loginAttempts.get(ip);
-  if (!entry || now > entry.resetAt) {
-    loginAttempts.set(ip, { count: 1, resetAt: now + LOGIN_WINDOW_MS });
-    return true;
+/**
+ * Failed sign-ins, twice over: of one account from one address, and of an address as a whole.
+ * A correct password spends neither — counted per sign-in, the limit refused the eleventh person
+ * of a class behind one address.
+ */
+const failuresByAccount = new FailureLimiter(() => config.limits.loginFailuresPerAccount, LOGIN_WINDOW_MS);
+const failuresByAddress = new FailureLimiter(() => config.limits.loginFailuresPerAddress, LOGIN_WINDOW_MS);
+
+/**
+ * Take a place under both limits before the password is checked.
+ *
+ * @param ip Address of the caller.
+ * @param email Address of the account; only its hash is kept.
+ * @returns `release` to call once the attempt turned out not to be a wrong password, or
+ *   `retryAfterMs` when the attempt is over a limit and must not be checked at all.
+ */
+function reserveLogin(ip: string, email: string): { release: () => void } | { retryAfterMs: number } {
+  const accountKey = `${ip}|${hashEmail(email)}`;
+  const account = failuresByAccount.reserve(accountKey);
+  if (!account) return { retryAfterMs: failuresByAccount.retryAfterMs(accountKey) };
+  const address = failuresByAddress.reserve(ip);
+  if (!address) {
+    account.release();
+    return { retryAfterMs: failuresByAddress.retryAfterMs(ip) };
   }
-  if (entry.count >= LOGIN_LIMIT) return false;
-  entry.count++;
-  return true;
+  return {
+    release: () => {
+      account.release();
+      address.release();
+    },
+  };
 }
 
 // POST /api/auth/login
 router.post("/login", async (req, res) => {
   try {
-    const { email, password } = req.body;
-    if (!email || !password) {
+    const { email, password } = req.body ?? {};
+    if (!email || !password || typeof email !== "string" || typeof password !== "string") {
       return res.status(400).json({ error: "Email and password required" });
     }
 
     const ip = req.ip || req.socket.remoteAddress || "unknown";
-    if (!checkLoginRateLimit(ip)) {
-      logger.warn(`Login rate limit exceeded for IP: ${ip}`, "auth");
-      return res.status(429).json({ error: "Too many login attempts. Try again in 15 minutes." });
+    const attempt = reserveLogin(ip, email);
+    if ("retryAfterMs" in attempt) {
+      logger.warn(`Login failure limit exceeded for IP: ${ip}`, "auth");
+      res.setHeader("Retry-After", String(Math.max(1, Math.ceil(attempt.retryAfterMs / 1000))));
+      return res.status(429).json({ error: "Too many failed login attempts. Try again later.", code: "rate_limited" });
     }
 
-    const user = await storage.validatePassword(email, password);
+    let user: User | null;
+    try {
+      user = await storage.validatePassword(email, password);
+    } catch (error) {
+      attempt.release();
+      throw error;
+    }
     if (!user) {
       logger.warn(`Failed login attempt: ${email} from ${ip}`, "auth");
       audit.login(email, false, ip);
       return res.status(401).json({ error: "Invalid credentials" });
     }
+    attempt.release();
 
-    if (isBlockedStatus(user.status)) {
-      logger.warn(`Login blocked - account inactive: ${email} from ${ip}`, "auth");
-      return res.status(403).json({ error: "Account is deactivated. Please contact administrator." });
+    // The reason is named only here, behind a correct password: an outsider learns nothing from it.
+    const refusal = accountRefusal(user, new Date());
+    if (refusal) {
+      logger.warn(`Login refused - account ${refusal}: ${email} from ${ip}`, "auth");
+      return res.status(403).json(ACCOUNT_REFUSED[refusal]);
     }
 
     await storage.updateUserLastLogin(user.id);
@@ -134,10 +167,7 @@ router.post("/change-password", requireAuth, async (req, res) => {
       return res.status(400).json({ error: "Password must be at least 6 characters" });
     }
 
-    const user = await storage.getUser(req.session.userId!);
-    if (!user) {
-      return res.status(404).json({ error: "User not found" });
-    }
+    const user = req.currentUser!;
 
     // PRD-54 BR-54-42: an account without email has no password either and never signs in;
     // the session here cannot be its own, so refuse rather than check against nothing.
@@ -171,9 +201,10 @@ router.get("/me", async (req, res) => {
       return res.status(401).json({ error: "User not found" });
     }
 
-    if (isBlockedStatus(user.status)) {
+    const refusal = accountRefusal(user, new Date(), OPEN_SESSION_GRACE_MS);
+    if (refusal) {
       req.session.destroy(() => {});
-      return res.status(403).json({ error: "Account is deactivated" });
+      return res.status(403).json(ACCOUNT_REFUSED[refusal]);
     }
 
     res.json({
@@ -358,12 +389,8 @@ router.post("/reset-password", async (req, res) => {
 router.post("/complete-first-login", requireAuth, async (req, res) => {
   try {
     const { newPassword, gdprConsent } = req.body;
-    const userId = req.session.userId!;
-
-    const user = await storage.getUser(userId);
-    if (!user) {
-      return res.status(404).json({ error: "User not found" });
-    }
+    const user = req.currentUser!;
+    const userId = user.id;
 
     if (!user.mustChangePassword && user.gdprConsent) {
       return res.status(400).json({ error: "First login already completed" });

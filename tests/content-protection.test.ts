@@ -67,10 +67,9 @@ const { storageMock } = vi.hoisted(() => ({
     getAdaptiveLevelsByTest: vi.fn(),
     getAdaptiveLevelLinks: vi.fn(),
     getLatestSnapshot: vi.fn(),
-    createTestSnapshot: vi.fn(),
-    getSnapshotsForTest: vi.fn(),
-    getReferencedSnapshotIds: vi.fn(),
-    deleteSnapshotById: vi.fn(),
+    getSnapshotVersions: vi.fn(),
+    commitRelease: vi.fn(),
+    replaceMediaUsages: vi.fn(),
     // tests router extras pulled in by import
     getTestScenariosByTests: vi.fn(async () => []),
     getTests: vi.fn(),
@@ -180,9 +179,8 @@ beforeEach(() => {
   storageMock.getAdaptiveLevelsByTest.mockResolvedValue([]);
   storageMock.getAdaptiveLevelLinks.mockResolvedValue([]);
   storageMock.getLatestSnapshot.mockResolvedValue(undefined);
-  storageMock.createTestSnapshot.mockResolvedValue({ id: "snap-1", version: 1 });
-  storageMock.getSnapshotsForTest.mockResolvedValue([]);
-  storageMock.getReferencedSnapshotIds.mockResolvedValue([]);
+  storageMock.getSnapshotVersions.mockResolvedValue([]);
+  storageMock.replaceMediaUsages.mockResolvedValue(undefined);
   storageMock.getTopics.mockResolvedValue([{ id: "tp1", name: "Финансы" }]);
   storageMock.deleteTopic.mockResolvedValue({ deleted: true, questionIds: [], contentPageIds: [], testIds: [] });
   storageMock.deleteQuestion.mockResolvedValue(true);
@@ -442,7 +440,7 @@ describe("E-12 — publishing an infeasible test is rejected", () => {
     expect(res.body.findings[0].issues).toContainEqual({
       kind: "pool_shortfall", required: 5, available: 2,
     });
-    expect(storageMock.patchTestStatus).not.toHaveBeenCalled();
+    expect(storageMock.commitRelease).not.toHaveBeenCalled();
   });
 
   it("publishes when every section is satisfiable", async () => {
@@ -451,7 +449,9 @@ describe("E-12 — publishing an infeasible test is rejected", () => {
       mode: "standard", version: 1,
     });
     storageMock.getTestSections.mockResolvedValue([sectionOf("pub1", 2)]);
-    storageMock.patchTestStatus.mockResolvedValue({ id: "pub1", status: "published", version: 1 });
+    storageMock.commitRelease.mockResolvedValue({
+      ok: true, snapshotId: "snap-1", annulled: 0, updated: { id: "pub1", status: "published", version: 1 },
+    });
     const res = await asAuthor1(
       request(makeApp()).patch("/api/tests/pub1/status").send({ status: "published" }),
     );

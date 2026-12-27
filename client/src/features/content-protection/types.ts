@@ -64,6 +64,23 @@ export interface PublishInfeasibleError {
   findings: PublishCheckFinding[];
 }
 
+/** One required field left empty (422 `required_fields_missing`). */
+export interface MissingRequiredField {
+  pageId: string;
+  pageTitle: string;
+  templateKey: string;
+  fieldName: string;
+  /** The template's name of the field. */
+  fieldLabel: string;
+}
+
+/** 422 body of a publication refused for empty required fields of the pages. */
+export interface RequiredFieldsMissingBody {
+  error: "required_fields_missing";
+  message: string;
+  fields: MissingRequiredField[];
+}
+
 /**
  * PRD-50 FR-45 - FR-47: one delivery trap reported AFTER a successful publication.
  * A warning, never a block — the mirror image of {@link PublishInfeasibleError},

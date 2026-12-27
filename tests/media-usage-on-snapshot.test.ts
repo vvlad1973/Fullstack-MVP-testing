@@ -3,10 +3,9 @@
  * @description A publication snapshot freezes the whole delivered test into `contentJson`
  * (PRD-15 block B); the media library must index that frozen blob as a `snapshot` usage
  * (spec §8.2/§4.3), or an asset that only survives inside a published snapshot reads as an
- * orphan and can be deleted out from under an in-flight/delivered attempt. Covers the two
- * write points: `createTestSnapshot` (index on publish) and `pruneSnapshots` (clear the
- * dropped snapshot's rows when retention removes it, mirroring
- * `tests/media-usage-on-content-save.test.ts` for the other entity types).
+ * orphan and can be deleted out from under an in-flight/delivered attempt. Covers the write
+ * point — `indexReleaseMedia`, called once the version is published — mirroring
+ * `tests/media-usage-on-content-save.test.ts` for the other entity types.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { syncEntityUsages } from "../server/services/media/usage-index";
@@ -52,14 +51,14 @@ describe("syncEntityUsages(\"snapshot\", ...) — walking the frozen content", (
     ]);
   });
 
-  it("clears the snapshot's usage rows when it is pruned/deleted (entity = null)", async () => {
+  it("clears the usage rows of a deleted version (entity = null)", async () => {
     await syncEntityUsages("snapshot", "snap-1", null);
     expect(storage.replaceMediaUsages).toHaveBeenCalledWith("snapshot", "snap-1", []);
   });
 });
 
-describe("createTestSnapshot — indexes the frozen deliverable on publish", () => {
-  it("calls syncEntityUsages(\"snapshot\", <new id>, content) right after the row is persisted", async () => {
+describe("indexReleaseMedia — indexes the frozen deliverable on publish", () => {
+  it("writes the usages of the assembled release under the id of the new version", async () => {
     vi.resetModules();
     const storageMock = {
       getTest: vi.fn(),
@@ -80,11 +79,7 @@ describe("createTestSnapshot — indexes the frozen deliverable on publish", () 
       getAdaptiveTopicSettingsByTest: vi.fn(),
       getAdaptiveLevelsByTest: vi.fn(),
       getAdaptiveLevelLinks: vi.fn(),
-      createTestSnapshot: vi.fn(),
-      getLatestSnapshot: vi.fn().mockResolvedValue(undefined),
-      getSnapshotsForTest: vi.fn().mockResolvedValue([]),
-      getReferencedSnapshotIds: vi.fn().mockResolvedValue([]),
-      deleteSnapshotById: vi.fn(),
+      getSnapshotVersions: vi.fn().mockResolvedValue([]),
       replaceMediaUsages: vi.fn().mockResolvedValue(undefined),
       getMediaAssetByStorageKey: vi.fn().mockResolvedValue(undefined),
     };
@@ -107,19 +102,23 @@ describe("createTestSnapshot — indexes the frozen deliverable on publish", () 
     storageMock.getResultVariables.mockResolvedValue([]);
     storageMock.getContentPages.mockResolvedValue([]);
     storageMock.getTestQuestionScoring.mockResolvedValue([]);
-    storageMock.createTestSnapshot.mockImplementation(async (s: unknown) => ({ id: "snap-new", ...(s as object) }));
 
-    const { createTestSnapshot } = await import("../server/services/test-snapshot");
-    await createTestSnapshot("t1", "admin");
+    const { indexReleaseMedia, prepareRelease } = await import("../server/services/test-snapshot");
+    const { content } = (await prepareRelease("t1"))!;
+    await indexReleaseMedia("snap-new", content);
 
     expect(storageMock.replaceMediaUsages).toHaveBeenCalledWith(
       "snapshot",
       "snap-new",
       [{ assetId: "33333333-3333-3333-3333-333333333333", field: "questionsByTopic.tp1.0.dataJson.imageUrl" }],
     );
-    // Persistence must not fail even if the sync itself throws — publication is
-    // more important than the index, the full re-sync is the safety net.
     expect(logErrorMock).not.toHaveBeenCalled();
+
+    // The test is published by now: a failed index write is reported, not thrown — the full
+    // re-sync is the safety net.
+    storageMock.replaceMediaUsages.mockRejectedValue(new Error("index down"));
+    await expect(indexReleaseMedia("snap-new", content)).resolves.toBeUndefined();
+    expect(logErrorMock).toHaveBeenCalledTimes(1);
 
     vi.doUnmock("../server/storage");
     vi.doUnmock("../server/logger");

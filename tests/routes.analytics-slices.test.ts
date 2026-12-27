@@ -29,7 +29,7 @@ const { storageMock } = vi.hoisted(() => ({
     getGroups: vi.fn().mockResolvedValue([]),
     getUserGroups: vi.fn().mockResolvedValue([]),
     getGroupUsers: vi.fn().mockResolvedValue([]),
-    getSnapshotsForTest: vi.fn().mockResolvedValue([]),
+    getSnapshotVersions: vi.fn().mockResolvedValue([]),
     // PRD-56 FR-18: названия вариантов оси «вариант» берутся из наборов форм разделов.
     getTestSections: vi.fn().mockResolvedValue([]),
     // «Назначено»: назначения теста; по умолчанию их нет.
@@ -99,7 +99,7 @@ beforeEach(() => {
   storageMock.getAllAttempts.mockResolvedValue(attempts(12, 9));
   storageMock.getGroups.mockResolvedValue([]);
   storageMock.getGroupUsers.mockResolvedValue([]);
-  storageMock.getSnapshotsForTest.mockResolvedValue([]);
+  storageMock.getSnapshotVersions.mockResolvedValue([]);
   storageMock.getSlices.mockResolvedValue([
     {
       id: "s1", name: "Отдел продаж", testId: "test1",

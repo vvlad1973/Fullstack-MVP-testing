@@ -39,7 +39,7 @@ vi.mock("../server/storage", () => ({
 }));
 
 // eslint-disable-next-line import/first -- import after vi.mock
-import { deliverAssignmentLink } from "../server/services/assignment-link";
+import { deliverAssignmentLink, resendTokenExpiry, resolveAssignmentTokenExpiry } from "../server/services/assignment-link";
 
 /** The plan's canonical call: a plain learner receiving a fresh assignment. */
 const base = {
@@ -130,5 +130,56 @@ describe("deliverAssignmentLink", () => {
     const stored = m.createToken.mock.calls[0][0] as { tokenHash: string };
     expect(stored.tokenHash).toHaveLength(64);
     expect(stored.tokenHash).not.toBe(rawToken);
+  });
+});
+
+/** A day of a date field as it is stored: midnight UTC. */
+const day = (value: string) => new Date(`${value}T00:00:00.000Z`);
+/** A moment by the clock of the server. */
+const at = (value: string) => new Date(value);
+
+describe("срок ссылки", () => {
+  const now = at("2026-12-27T15:00:00");
+
+  it("«до 31.12» — весь день 31 декабря", () => {
+    const expiry = resolveAssignmentTokenExpiry(day("2026-12-31"), null, now);
+    expect(expiry > at("2026-12-31T23:59:00")).toBe(true);
+    expect(expiry < at("2027-01-01T00:00:00")).toBe(true);
+  });
+
+  it("срок ссылки важнее срока сдачи, а без него действует срок сдачи", () => {
+    expect(resolveAssignmentTokenExpiry(day("2026-12-31"), day("2027-03-01"), now)).toEqual(at("2026-12-31T23:59:59.999"));
+    expect(resolveAssignmentTokenExpiry(null, day("2027-03-01"), now)).toEqual(at("2027-03-01T23:59:59.999"));
+  });
+
+  it.each(["2026-12-27T00:30:00", "2026-12-27T15:00:00", "2026-12-27T23:30:00"])(
+    "без сроков — 30 дней, последний целиком (сейчас %s)",
+    (moment) => {
+      expect(resolveAssignmentTokenExpiry(null, null, at(moment))).toEqual(at("2027-01-26T23:59:59.999"));
+    },
+  );
+
+  it("повторная отправка берёт срок назначения", () => {
+    expect(resendTokenExpiry({ linkExpiresAt: day("2026-12-31"), dueDate: day("2027-03-01") }, now))
+      .toEqual({ expiresAt: at("2026-12-31T23:59:59.999"), renewed: false });
+    // Последний день ещё не прошёл.
+    expect(resendTokenExpiry({ linkExpiresAt: day("2026-12-27"), dueDate: null }, now).renewed).toBe(false);
+    expect(resendTokenExpiry({ linkExpiresAt: null, dueDate: null }, now))
+      .toEqual({ expiresAt: at("2027-01-26T23:59:59.999"), renewed: false });
+  });
+
+  it("прошедший срок заменяется 30 днями, и об этом сказано", () => {
+    const renewed = { expiresAt: at("2027-01-26T23:59:59.999"), renewed: true };
+    expect(resendTokenExpiry({ linkExpiresAt: day("2026-12-26"), dueDate: null }, now)).toEqual(renewed);
+    expect(resendTokenExpiry({ linkExpiresAt: null, dueDate: day("2026-12-01") }, now)).toEqual(renewed);
+    // Срок ссылки прошёл, срок сдачи впереди: действует срок ссылки, значит он истёк.
+    expect(resendTokenExpiry({ linkExpiresAt: day("2026-12-26"), dueDate: day("2027-03-01") }, now)).toEqual(renewed);
+  });
+
+  it("письмо называет срок ссылки", async () => {
+    await deliverAssignmentLink({ ...base, dueDate: day("2026-08-01") });
+    expect(m.sendAssignmentEmail).toHaveBeenCalledWith(expect.objectContaining({
+      dueDate: day("2026-08-01"), linkExpiresAt: base.expiresAt,
+    }));
   });
 });

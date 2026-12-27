@@ -1,6 +1,5 @@
 import { Router, type Request, type Response } from "express";
 import { isSimulation } from "@shared/questions/question-type";
-import crypto from "node:crypto";
 import path from "node:path";
 import { and, eq } from "drizzle-orm";
 import { z } from "zod";
@@ -27,21 +26,19 @@ import { ancestorChain, inheritedAccess } from "@shared/access";
 import { visibleTopic } from "../services/topic-access";
 import { testReferencedTopicIds } from "../services/test-topic-context";
 import { assessTestPublish, type PublishCheckFinding } from "../services/draw-feasibility";
-import { planScormPublication, publishTest } from "../services/test-publish";
+import { planScormPublication, publishTest, type PublishOutcome } from "../services/test-publish";
 import {
-  createTestSnapshot,
   getPublicationState,
   publishedSnapshotOf,
   type TestSnapshotContent,
 } from "../services/test-snapshot";
 import { countUnmappedPages } from "../services/page-variant-audit";
-import { generateScormPackage } from "../scorm-exporter";
-import { buildScormExportData, ScormBuildError } from "../scorm/build-export-data";
+import { ScormBuildError } from "../scorm/build-export-data";
+import { buildScormArchive, type ScormArchive } from "../services/scorm-export";
 import { isSupportedTemplateApiVersion } from "../template-registry";
 import { DEFAULT_TEMPLATE_ID } from "../services/template-rebind";
 import { RETURN_TERM_MIN_HOURS, RETURN_TERM_MAX_HOURS } from "@shared/attempt/return-term";
 import { logger } from "../logger";
-import { telemetryBaseUrl } from "../config";
 import {
   testSettingsService,
   VersionConflictError,
@@ -49,7 +46,6 @@ import {
   type ScenarioPayload,
   type AdaptiveTopicPayload,
 } from "../services/test-settings";
-import { RequiredFieldsMissingError } from "../services/required-fields-validator";
 import { FlowPolicyValidationError } from "../services/flow-policy-validator";
 import { buildTestScoringContext } from "../services/effective-scoring";
 import { clearAssetAccessCache } from "../services/media/asset-access";
@@ -220,7 +216,8 @@ const testBodyBaseSchema = z.object({
   mode: z.enum(["standard", "adaptive", "scenario"]).optional(),
   showDifficultyLevel: z.boolean().optional(),
   adaptiveSettings: z.array(z.unknown()).optional(),
-  // PRD-7 new fields
+  // Accepted and NOT used: tabs opened before 2026-12-27 still send them. The status is changed
+  // by PATCH /:id/status and POST /:id/restore only.
   status: z.enum(["draft", "published", "archived"]).optional(),
   published: z.boolean().optional(),
   telemetryEnabled: z.boolean().optional(),
@@ -860,8 +857,6 @@ router.post("/", requirePermission("tests.create"), async (req, res) => {
       mode,
       showDifficultyLevel,
       adaptiveSettings,
-      status,
-      published,
       telemetryEnabled,
       simTraceRetentionDays,
       feedbackJson,
@@ -943,8 +938,6 @@ router.post("/", requirePermission("tests.create"), async (req, res) => {
         overallPassRuleJson: overallPassRuleJson ?? { type: "percent" as const, value: 70 },
         passDecisionPolicy,
         webhookUrl: webhookUrl || null,
-        status,
-        published,
         showCorrectAnswers,
         allowReturnToUnanswered,
         allowFreeSectionNavigation,
@@ -1326,9 +1319,9 @@ router.put("/:id/design", requirePermission("tests.edit"), requireTestScope("edi
 // PUT /api/tests/:id — Atomic save via TestSettingsService.
 //
 // Goes through the service so a single transaction covers: test row update,
-// sections replace, adaptive settings replace, system content_pages
-// reconciliation (PRD-7 §1.4), and required-fields validation when the
-// status transitions to "published" (PRD-1 §4.3.6).
+// sections replace, adaptive settings replace and system content_pages
+// reconciliation (PRD-7 §1.4). The status is not a setting and is not saved here:
+// PATCH /:id/status owns it, with every check a publication needs.
 router.put("/:id", requirePermission("tests.edit"), requireTestScope("edit"), async (req, res) => {
   try {
     const parsed = updateTestBodySchema.safeParse(req.body);
@@ -1371,8 +1364,6 @@ router.put("/:id", requirePermission("tests.edit"), requireTestScope("edit"), as
       mode,
       showDifficultyLevel,
       adaptiveSettings,
-      status,
-      published,
       telemetryEnabled,
       simTraceRetentionDays,
       feedbackJson,
@@ -1390,15 +1381,6 @@ router.put("/:id", requirePermission("tests.edit"), requireTestScope("edit"), as
     const expectedVersion = typeof (req.body as { expectedVersion?: unknown })?.expectedVersion === "number"
       ? (req.body as { expectedVersion: number }).expectedVersion
       : undefined;
-
-    // Сохранение пишет статус тем же правилом, что `resolveStatus` сервиса: без поля `status` тест становится
-    // черновиком или опубликованным. Переход через границу архива этим путём - то же архивирование или возврат
-    // из архива, и область у него та же, что у `PATCH /status`.
-    const currentTest = await storage.getTest(req.params.id);
-    const nextStatus = status ?? (published ? "published" : "draft");
-    if (currentTest && crossesArchive(currentTest.status, nextStatus) && !(await ensureArchiveScope(req, res, currentTest))) {
-      return;
-    }
 
     // PRD-15 block C (FR-22/E-13): sections/levels may only cite visible topics.
     // FR-25 derived in-context read: topics already referenced by this test are
@@ -1461,8 +1443,6 @@ router.put("/:id", requirePermission("tests.edit"), requireTestScope("edit"), as
         feedback,
         mode,
         showDifficultyLevel,
-        status,
-        published,
         telemetryEnabled,
         simTraceRetentionDays,
         // Настраиваемые поля идут ВЕРБАТИМ, без `?? undefined`. Два состояния, которые
@@ -1535,20 +1515,6 @@ router.put("/:id", requirePermission("tests.edit"), requireTestScope("edit"), as
         expectedVersion: error.expectedVersion,
       });
     }
-    if (error instanceof RequiredFieldsMissingError) {
-      // PRD-1 §4.3.6 / PRD-7 §1.4: structured payload listing the missing
-      // required placeholder keys per content_pages row.
-      return res.status(422).json({
-        error: "required_fields_missing",
-        fields: error.violations.flatMap((v) =>
-          v.missingFields.map((fieldName) => ({
-            pageId: v.pageId,
-            templateKey: v.templateKey,
-            fieldName,
-          })),
-        ),
-      });
-    }
     if (error instanceof FlowPolicyValidationError) {
       // PRD-4 v1.1 §3.1.2 / L3 server-side guard: (mode × flowMode) is invalid
       // or adaptive strict gating is breached. Mirrors the client-side
@@ -1579,6 +1545,44 @@ function publishInfeasibleBody(findings: PublishCheckFinding[]) {
     message: "Выдача вопросов невыполнима при текущем составе тем",
     findings,
   };
+}
+
+/**
+ * Answers a refused publication — one answer for every action that publishes.
+ *
+ * @param res the response
+ * @param refusal what {@link publishTest} refused with
+ * @param context the version the caller named, echoed in a version conflict; the sentence for a
+ *   test that kept changing, when it is not a plain publication
+ */
+function sendPublishRefusal(
+  res: Response,
+  refusal: Extract<PublishOutcome, { ok: false }>,
+  context: { expectedVersion?: number; changedMessage?: string } = {},
+) {
+  const { expectedVersion, changedMessage = "Тест изменили во время публикации. Повторите" } = context;
+  switch (refusal.reason) {
+    case "changed":
+      return res.status(409).json({ error: "publish_changed", message: changedMessage });
+    case "conflict":
+      return res.status(409).json({ error: "version_conflict", currentVersion: refusal.currentVersion, expectedVersion });
+    case "infeasible":
+      return res.status(409).json(publishInfeasibleBody(refusal.findings));
+    case "required_fields":
+      return res.status(422).json({
+        error: "required_fields_missing",
+        message: "Не заполнены обязательные поля страниц",
+        fields: refusal.violations.flatMap((v) =>
+          v.missingFields.map((field) => ({
+            pageId: v.pageId,
+            pageTitle: v.pageTitle,
+            templateKey: v.templateKey,
+            fieldName: field.key,
+            fieldLabel: field.label,
+          })),
+        ),
+      });
+  }
 }
 
 /**
@@ -1626,21 +1630,23 @@ router.patch("/:id/status", requirePermission("tests.publish"), requireTestScope
     if (!test) return res.status(404).json({ error: "Test not found" });
     if (crossesArchive(test.status, status as string) && !(await ensureArchiveScope(req, res, test))) return;
 
-    if (expectedVersion !== undefined && test.version !== Number(expectedVersion)) {
-      return res.status(409).json({
-        error: "version_conflict",
-        currentVersion: test.version,
-        expectedVersion: Number(expectedVersion),
-      });
-    }
+    // Refused early, before the publication checks; the write below compares the version once more.
+    const expected = expectedVersion === undefined ? undefined : Number(expectedVersion);
+    const conflict = (currentVersion: number) =>
+      res.status(409).json({ error: "version_conflict", currentVersion, expectedVersion: expected });
+    if (expected !== undefined && test.version !== expected) return conflict(test.version);
 
     // Publishing (feasibility check, snapshot, advisory breakdown notes) is one operation
     // shared with the SCORM export, which publishes too (decision Р7а). Draft/archive
     // create no snapshot.
     if (status === "published") {
-      const outcome = await publishTest(req.params.id, req.currentUser?.id ?? null);
+      const outcome = await publishTest(req.params.id, req.currentUser?.id ?? null, {
+        expectedVersion: expected,
+        // The right to bring a test back was checked above, for the test as it was then.
+        fromArchive: test.status === "archived",
+      });
       if (!outcome) return res.status(404).json({ error: "Test not found" });
-      if (!outcome.ok) return res.status(409).json(publishInfeasibleBody(outcome.findings));
+      if (!outcome.ok) return sendPublishRefusal(res, outcome, { expectedVersion: expected });
       const { updated, breakdownWarnings, scoringWarnings } = outcome;
       return res.json({
         ...updated,
@@ -1649,8 +1655,9 @@ router.patch("/:id/status", requirePermission("tests.publish"), requireTestScope
       });
     }
 
-    const updated = await storage.patchTestStatus(req.params.id, status as "draft" | "archived");
+    const updated = await storage.patchTestStatus(req.params.id, status as "draft" | "archived", expected);
     if (!updated) return res.status(404).json({ error: "Test not found" });
+    if ("conflict" in updated) return conflict(updated.conflict);
     res.json(updated);
   } catch (error) {
     logger.error("PATCH status error: " + (error as Error).message, "tests");
@@ -1671,17 +1678,16 @@ router.post("/:id/republish-force", requirePermission("tests.publish"), requireT
       return res.status(400).json({ error: "Test is not published", code: "not_published" });
     }
 
-    // Publish-time feasibility still applies (E-12): do not freeze an unplayable test.
-    const findings = await assessTestPublish(req.params.id);
-    if (findings.length > 0) return res.status(409).json(publishInfeasibleBody(findings));
-
-    const annulled = await storage.annulInProgressAttempts(req.params.id);
-    await createTestSnapshot(req.params.id, req.currentUser?.id ?? null);
+    // Publish-time feasibility still applies (E-12), and the attempts go only together with the
+    // new version: a publication that fails must not cost anybody their run.
+    const outcome = await publishTest(test.id, req.currentUser?.id ?? null, { annulInProgress: true });
+    if (!outcome) return res.status(404).json({ error: "Test not found" });
+    if (!outcome.ok) return sendPublishRefusal(res, outcome);
     logger.info(
-      `Force republish: test ${req.params.id} by ${req.currentUser?.id ?? "?"}, annulled ${annulled} in-progress attempts`,
+      `Force republish: test ${test.id} by ${req.currentUser?.id ?? "?"}, annulled ${outcome.annulled} in-progress attempts`,
       "tests",
     );
-    res.json({ ok: true, annulledAttempts: annulled });
+    res.json({ ok: true, annulledAttempts: outcome.annulled });
   } catch (error) {
     logger.error("Force republish error: " + (error as Error).message, "tests");
     res.status(500).json({ error: "Failed to force republish" });
@@ -1775,6 +1781,9 @@ router.get("/:id/export/options", requirePermission("tests.read"), requireTestSc
   }
 });
 
+/** Archives an export builds before giving up on a test that keeps changing: building one is slow. */
+const SCORM_EXPORT_ATTEMPTS = 2;
+
 // GET /api/tests/:id/export/scorm - Экспорт SCORM
 router.get("/:id/export/scorm", requirePermission("tests.export.scorm"), requireTestScope("edit"), async (req, res) => {
   try {
@@ -1783,84 +1792,52 @@ router.get("/:id/export/scorm", requirePermission("tests.export.scorm"), require
     if (req.query.source !== undefined) {
       return res.status(400).json({ error: "У выгрузки SCORM нет выбора версии: выгрузка публикует тест", field: "source" });
     }
-    // A draft, or a published test edited since its last publication, is published first and
-    // the package is baked from that new snapshot; an unchanged published test bakes its active
-    // snapshot. Archived tests are outside the decision: baked live, as before.
-    const plan = await planScormPublication(req.params.id);
+    // A draft, or a published test edited since its last publication, is published by the export,
+    // and the package is baked from that new version; an unchanged published test bakes its active
+    // one. Archived tests are outside the decision: baked live, as before.
+    //
+    // The package is built FIRST. Publishing before it would hand everybody a new version, and
+    // leave a package record behind, whenever the build failed — for an export nobody received.
+    const { id } = req.params;
+    const createdBy = req.session.userId!;
+    const plan = await planScormPublication(id);
+    let archive: ScormArchive;
     if (plan?.publishes) {
-      const outcome = await publishTest(req.params.id, req.currentUser?.id ?? null);
-      if (outcome && !outcome.ok) return res.status(409).json(publishInfeasibleBody(outcome.findings));
-      if (outcome?.ok) {
-        logger.info(`Published by SCORM export: test ${req.params.id} version ${plan.version} by user=${req.session.userId}`, "scorm-export");
-        if (outcome.breakdownWarnings.length > 0) {
-          logger.warn(`Breakdown publish warnings for test ${req.params.id}: ${outcome.breakdownWarnings.length}`, "scorm-export");
-        }
-        if (outcome.scoringWarnings.length > 0) {
-          logger.warn(`Scoring publish warnings for test ${req.params.id}: ${outcome.scoringWarnings.length}`, "scorm-export");
-        }
-      }
-    }
-    // Assemble the deliverable via the shared builder (NFR-18: the debug player
-    // builds the SAME data the same way).
-    const data = await buildScormExportData(req.params.id, {
-      source: "export",
-      version: plan?.version != null ? "published" : undefined,
-    });
-    const test = data.test;
-
-    // Телеметрия включается НАСТРОЙКОЙ ТЕСТА («Интеграция» → «Отправлять телеметрию о
-    // прохождении»), а адрес приёма — настройка УСТАНОВКИ (`scorm.telemetryBaseUrl`). Параметр
-    // запроса `?telemetry=true` больше не читается: интерфейс его никогда не передавал, и
-    // настройка теста до этого не влияла на пакет вовсе. У опубликованного теста флаг берётся
-    // из той же редакции, из которой собирается пакет.
-    let telemetryConfig = null;
-    const enableTelemetry = test.telemetryEnabled === true;
-
-    if (enableTelemetry) {
-      const apiBaseUrl = telemetryBaseUrl();
-      if (!apiBaseUrl) {
-        // Без адреса пакет отправлял бы данные в никуда, а автор узнал бы об этом только по
-        // пустой аналитике. Отказ до записи `scorm_packages`: пакета, который никуда не шлёт,
-        // в реестре быть не должно.
-        return res.status(422).json({
-          error: "Телеметрия включена в настройках теста, но адрес приёма телеметрии не задан в конфигурации системы (scorm.telemetryBaseUrl или server.appUrl)",
-          field: "telemetryBaseUrl",
-        });
-      }
-      const packageId = crypto.randomUUID();
-      const secretKey = crypto.randomBytes(32).toString("hex");
-
-      // Create scorm_package record
-      await storage.createScormPackage({
-        id: packageId,
-        testId: test.id,
-        testTitle: test.title,
-        testMode: test.mode || "standard",
-        secretKey: secretKey,
-        apiBaseUrl: apiBaseUrl,
-        exportedAt: new Date(),
-        createdBy: req.session.userId!,
-        isActive: true,
+      const built: ScormArchive[] = [];
+      const outcome = await publishTest(id, req.currentUser?.id ?? null, {
+        attempts: SCORM_EXPORT_ATTEMPTS,
+        build: async (release) => {
+          built.push(await buildScormArchive({ testId: id, createdBy, release }));
+          return built[built.length - 1].scormPackage;
+        },
       });
-
-      telemetryConfig = {
-        enabled: true,
-        packageId: packageId,
-        secretKey: secretKey,
-        apiBaseUrl: apiBaseUrl,
-      };
-
-      logger.info(`SCORM telemetry package created: ${packageId} test="${test.title}" (${test.id}) by user=${req.session.userId}`, "scorm-export");
+      if (!outcome) return res.status(404).json({ error: "Test not found" });
+      if (!outcome.ok) {
+        return sendPublishRefusal(res, outcome, { changedMessage: "Тест изменили во время выгрузки. Повторите" });
+      }
+      logger.info(`Published by SCORM export: test ${id} version ${outcome.publicationVersion} by user=${createdBy}`, "scorm-export");
+      if (outcome.breakdownWarnings.length > 0) {
+        logger.warn(`Breakdown publish warnings for test ${id}: ${outcome.breakdownWarnings.length}`, "scorm-export");
+      }
+      if (outcome.scoringWarnings.length > 0) {
+        logger.warn(`Scoring publish warnings for test ${id}: ${outcome.scoringWarnings.length}`, "scorm-export");
+      }
+      archive = built[built.length - 1];
+    } else {
+      archive = await buildScormArchive({ testId: id, createdBy, published: plan?.version != null });
+      if (archive.scormPackage) await storage.createScormPackage(archive.scormPackage);
     }
-
-    const buffer = await generateScormPackage({ ...data, telemetry: telemetryConfig });
+    const { title, buffer, scormPackage } = archive;
+    if (scormPackage) {
+      logger.info(`SCORM telemetry package created: ${scormPackage.id} test="${title}" (${id}) by user=${createdBy}`, "scorm-export");
+    }
 
     res.setHeader("Content-Type", "application/zip");
-    const safeTitle = test.title.replace(/[^a-zA-Zа-яА-ЯёЁ0-9]/g, "_").replace(/_+/g, "_").replace(/^_|_$/g, "") || "scorm_export";
+    const safeTitle = title.replace(/[^a-zA-Zа-яА-ЯёЁ0-9]/g, "_").replace(/_+/g, "_").replace(/^_|_$/g, "") || "scorm_export";
     const safeAscii = safeTitle.replace(/[^a-zA-Z0-9_]/g, "_") || "scorm_export";
     res.setHeader("Content-Disposition", `attachment; filename="${safeAscii}.zip"; filename*=UTF-8''${encodeURIComponent(safeTitle)}.zip`);
     res.setHeader("Content-Length", buffer.length);
-    logger.info(`SCORM exported: test="${test.title}" (${test.id}) telemetry=${enableTelemetry} by user=${req.session.userId}`, "scorm-export");
+    logger.info(`SCORM exported: test="${title}" (${id}) telemetry=${scormPackage !== null} by user=${createdBy}`, "scorm-export");
     res.send(buffer);
   } catch (error) {
     if (error instanceof ScormBuildError) {

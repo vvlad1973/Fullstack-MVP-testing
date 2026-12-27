@@ -16,15 +16,18 @@
  * imported by routes.
  */
 import { randomUUID } from "crypto";
-import { eq, and, or, sql, desc, inArray } from "drizzle-orm";
+import { eq, and, or, sql, desc, inArray, isNull } from "drizzle-orm";
 import { db } from "../db";
 import {
   tests, testSections, testScenarios, testSnapshots, attempts,
   adaptiveTopicSettings, adaptiveLevels, adaptiveLevelLinks,
   testAssignments, testAccessGrants, questions, questionMeasurements, contentPages,
-  assignmentAccessTokens, analyticsSlices, questionExposure, testPublicLinks, testQuestionScoring, mediaUsages,
+  assignmentAccessTokens, analyticsSlices, questionExposure, testPublicLinks, testQuestionScoring, mediaUsages, scormPackages,
   type Test, type TestPublicLink, type InsertTest, type TestSection, type TestScenario, type TestSnapshot,
+  type InsertScormPackage,
 } from "@shared/schema";
+// Type-only: `test-snapshot` reads the storage at runtime, a value import would close a cycle.
+import type { PreparedRelease } from "../services/test-snapshot";
 import { countTestLmsTrail, purgeTestLmsData, type DbTx, type TestLmsTrailCounts } from "./scorm-repository";
 
 /**
@@ -41,6 +44,47 @@ export interface SimGradedOverride {
 export interface TestDeleteImpact extends TestLmsTrailCounts {
   /** Attempts taken in the service itself. */
   webAttempts: number;
+}
+
+/** A test row right after a status change. */
+export interface TestStatusPatch {
+  id: string;
+  status: string;
+  version: number;
+}
+
+/** A SCORM package about to be recorded. */
+export type NewScormPackage = InsertScormPackage & { id: string };
+
+/** A public link to issue, with the package its passages are recorded under. */
+export interface PublicLinkReplacement {
+  testId: string;
+  token: string;
+  createdBy: string;
+  /** The group the passages are attributed to; `null` — recorded without a group. */
+  groupId: string | null;
+  pkg: NewScormPackage;
+}
+
+/** A publication to write: the assembled release and what must appear together with it. */
+export interface ReleaseCommit extends PreparedRelease {
+  publishedBy: string | null;
+  /** Delete the attempts in progress (forced republication, PRD-15 FR-14). */
+  annulInProgress?: boolean;
+  /** The package built from this release. */
+  scormPackage?: NewScormPackage | null;
+}
+
+/** What {@link TestsRepository.commitRelease} did. */
+export type ReleaseCommitResult =
+  | { ok: true; snapshotId: string; annulled: number; updated: TestStatusPatch }
+  | { ok: false; reason: "changed" | "missing" };
+
+/** A publication version without its content. */
+export interface SnapshotVersion {
+  id: string;
+  version: number;
+  publishedAt: Date;
 }
 
 /**
@@ -172,23 +216,63 @@ export class TestsRepository {
 
   // ─── Publication snapshots (PRD-15 block B) ────────────────────────────────
 
-  async createTestSnapshot(snapshot: {
-    testId: string;
-    version: number;
-    contentJson: unknown;
-    publishedBy: string | null;
-  }): Promise<TestSnapshot> {
-    const [row] = await db
-      .insert(testSnapshots)
-      .values({
-        id: randomUUID(),
-        testId: snapshot.testId,
-        version: snapshot.version,
-        contentJson: snapshot.contentJson,
-        publishedBy: snapshot.publishedBy,
-      })
-      .returning();
-    return row;
+  /**
+   * Publishes a test: the version, the status and everything that must appear together with them —
+   * the annulled attempts of a forced republication, the record of the SCORM package — in one
+   * transaction. The test row is locked first, so two publications cannot take the same number and
+   * an edit cannot slip in between the check and the write.
+   *
+   * @param release What `prepareRelease` assembled, who publishes it and what goes with it.
+   * @returns `changed` when the release went stale: the test was edited, moved in or out of the
+   *   archive, or published by somebody else since it was assembled; `missing` when the test is
+   *   gone. Nothing is written in either case.
+   */
+  async commitRelease(release: ReleaseCommit): Promise<ReleaseCommitResult> {
+    const { testId } = release;
+    return db.transaction(async (tx) => {
+      const [current] = await tx
+        .select({ version: tests.version, status: tests.status })
+        .from(tests)
+        .where(eq(tests.id, testId))
+        .for("update");
+      if (!current) return { ok: false, reason: "missing" };
+
+      const [latest] = await tx
+        .select({ version: testSnapshots.version })
+        .from(testSnapshots)
+        .where(eq(testSnapshots.testId, testId))
+        .orderBy(desc(testSnapshots.version))
+        .limit(1);
+      if (
+        current.version !== release.testVersion
+        || (current.status === "archived") !== release.archived
+        || (latest?.version ?? 0) + 1 !== release.version
+      ) {
+        return { ok: false, reason: "changed" };
+      }
+
+      const snapshotId = randomUUID();
+      await tx.insert(testSnapshots).values({
+        id: snapshotId,
+        testId,
+        version: release.version,
+        contentJson: release.content,
+        publishedBy: release.publishedBy,
+      });
+      const [updated] = await tx.update(tests)
+        .set({ status: "published", published: true, updatedAt: new Date() })
+        .where(eq(tests.id, testId))
+        .returning({ id: tests.id, status: tests.status, version: tests.version });
+      // Unfinished attempts never counted toward the retake limit (PRD-6 counts completed ones),
+      // so deleting them annuls without consuming an attempt (PRD-15 FR-14).
+      const annulled = release.annulInProgress
+        ? await tx.delete(attempts)
+          .where(and(eq(attempts.testId, testId), isNull(attempts.finishedAt)))
+          .returning({ id: attempts.id })
+        : [];
+      if (release.scormPackage) await tx.insert(scormPackages).values(release.scormPackage);
+      return { ok: true, snapshotId, annulled: annulled.length, updated };
+    });
   }
 
   async getLatestSnapshot(testId: string): Promise<TestSnapshot | undefined> {
@@ -219,37 +303,21 @@ export class TestsRepository {
     return row || undefined;
   }
 
-  async getSnapshotsForTest(testId: string): Promise<TestSnapshot[]> {
+  /**
+   * Versions of a test without their content, newest first. A version is never deleted while its
+   * test exists, and one weighs as much as the whole test, so a list never reads the content.
+   */
+  async getSnapshotVersions(testId: string): Promise<SnapshotVersion[]> {
     return db
-      .select()
+      .select({ id: testSnapshots.id, version: testSnapshots.version, publishedAt: testSnapshots.publishedAt })
       .from(testSnapshots)
       .where(eq(testSnapshots.testId, testId))
       .orderBy(desc(testSnapshots.version));
   }
 
-  /**
-   * Every snapshot in the database, for the media re-sync (Медиатека). The other
-   * reads are test-scoped; the rebuild needs the whole table, the same way
-   * `getAllContentPages` serves it.
-   */
-  async getAllSnapshots(): Promise<TestSnapshot[]> {
-    return db.select().from(testSnapshots);
-  }
-
-  async deleteSnapshotsForTest(testId: string): Promise<void> {
-    await db.delete(testSnapshots).where(eq(testSnapshots.testId, testId));
-  }
-
-  async getReferencedSnapshotIds(testId: string): Promise<string[]> {
-    const rows = await db
-      .selectDistinct({ snapshotId: attempts.snapshotId })
-      .from(attempts)
-      .where(and(eq(attempts.testId, testId), sql`${attempts.snapshotId} IS NOT NULL`));
-    return rows.map((r) => r.snapshotId).filter((id): id is string => !!id);
-  }
-
-  async deleteSnapshotById(id: string): Promise<void> {
-    await db.delete(testSnapshots).where(eq(testSnapshots.id, id));
+  /** Ids of every version in the database: the media re-sync reads the versions one by one. */
+  async getSnapshotIds(): Promise<string[]> {
+    return (await db.select({ id: testSnapshots.id }).from(testSnapshots)).map((row) => row.id);
   }
 
   // ─── Test rows + sections ──────────────────────────────────────────────────
@@ -307,26 +375,31 @@ export class TestsRepository {
   }
 
   /**
-   * Issue or rotate the test's public link: one row per test, the token is replaced. Stage 2
-   * passes the group the passages are attributed to and the link's own telemetry package;
-   * both are replaced together with the token (changing the group means a new link).
+   * Issue the test's public link or replace the one it has: one row per test, and the token, the
+   * group and the telemetry package change together. The package of the previous link stops
+   * recording in the same transaction, so a failure leaves the old link working and recording.
+   * The test row is locked: of two replacements at once the later one wins as a whole.
+   *
+   * @param input The new link and the package it reports with.
    */
-  async upsertTestPublicLink(
-    testId: string,
-    token: string,
-    createdBy: string,
-    extra: { groupId?: string | null; packageId?: string | null } = {},
-  ): Promise<TestPublicLink> {
-    const groupId = extra.groupId ?? null;
-    const packageId = extra.packageId ?? null;
-    const [row] = await db.insert(testPublicLinks)
-      .values({ id: randomUUID(), testId, token, createdBy, groupId, packageId })
-      .onConflictDoUpdate({
-        target: testPublicLinks.testId,
-        set: { token, createdBy, createdAt: new Date(), groupId, packageId },
-      })
-      .returning();
-    return row;
+  async replaceTestPublicLink(input: PublicLinkReplacement): Promise<TestPublicLink> {
+    const { testId, token, createdBy, groupId, pkg } = input;
+    return db.transaction(async (tx) => {
+      await tx.select({ id: tests.id }).from(tests).where(eq(tests.id, testId)).for("update");
+      const [previous] = await tx.select({ packageId: testPublicLinks.packageId })
+        .from(testPublicLinks)
+        .where(eq(testPublicLinks.testId, testId));
+      if (previous?.packageId) {
+        await tx.update(scormPackages).set({ isActive: false }).where(eq(scormPackages.id, previous.packageId));
+      }
+      await tx.insert(scormPackages).values(pkg);
+      const link = { token, createdBy, createdAt: new Date(), groupId, packageId: pkg.id };
+      const [row] = await tx.insert(testPublicLinks)
+        .values({ id: randomUUID(), testId, ...link })
+        .onConflictDoUpdate({ target: testPublicLinks.testId, set: link })
+        .returning();
+      return row;
+    });
   }
 
   /** The public link a telemetry package belongs to, if any (stage 2). */
@@ -335,9 +408,16 @@ export class TestsRepository {
     return row;
   }
 
-  /** Disable the test's public link. */
-  async deleteTestPublicLink(testId: string): Promise<void> {
-    await db.delete(testPublicLinks).where(eq(testPublicLinks.testId, testId));
+  /** Disable the test's public link: the address and its telemetry package go together. */
+  async removeTestPublicLink(testId: string): Promise<void> {
+    await db.transaction(async (tx) => {
+      const [removed] = await tx.delete(testPublicLinks)
+        .where(eq(testPublicLinks.testId, testId))
+        .returning({ packageId: testPublicLinks.packageId });
+      if (removed?.packageId) {
+        await tx.update(scormPackages).set({ isActive: false }).where(eq(scormPackages.id, removed.packageId));
+      }
+    });
   }
 
   /**
@@ -384,12 +464,27 @@ export class TestsRepository {
     });
   }
 
-  async patchTestStatus(id: string, status: "draft" | "published" | "archived"): Promise<{ id: string; status: string; version: number } | undefined> {
+  /**
+   * Change the status of a test without a new version (PRD-7 §9).
+   *
+   * @param id The test.
+   * @param status The status to set.
+   * @param expectedVersion The version the caller decided on; the write itself requires it.
+   * @returns The changed row; `conflict` with the current version when the test was edited since;
+   *   `undefined` when there is no such test.
+   */
+  async patchTestStatus(
+    id: string,
+    status: "draft" | "published" | "archived",
+    expectedVersion?: number,
+  ): Promise<TestStatusPatch | { conflict: number } | undefined> {
     const [row] = await db.update(tests)
       .set({ status, published: status === "published", updatedAt: new Date() })
-      .where(eq(tests.id, id))
+      .where(expectedVersion === undefined ? eq(tests.id, id) : and(eq(tests.id, id), eq(tests.version, expectedVersion)))
       .returning({ id: tests.id, status: tests.status, version: tests.version });
-    return row ?? undefined;
+    if (row || expectedVersion === undefined) return row ?? undefined;
+    const [current] = await db.select({ version: tests.version }).from(tests).where(eq(tests.id, id));
+    return current ? { conflict: current.version } : undefined;
   }
 
   /**

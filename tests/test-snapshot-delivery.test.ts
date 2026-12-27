@@ -2,7 +2,7 @@
  * @module tests/test-snapshot-delivery
  *
  * Integration tests of PRD-15 block B publication snapshots (T-24, BRC-20..24):
- * - createTestSnapshot freezes the deliverable and prunes stale versions (FR-10/FR-17);
+ * - prepareRelease assembles the next version without publishing anything (FR-10);
  * - dataSourceForAttempt serves a pinned attempt from its snapshot, isolated
  *   from later bank edits (FR-11/FR-13);
  * - getPublicationState detects pool drift and post-publish edits (FR-12).
@@ -32,12 +32,9 @@ const { storageMock } = vi.hoisted(() => ({
     getAdaptiveTopicSettingsByTest: vi.fn(),
     getAdaptiveLevelsByTest: vi.fn(),
     getAdaptiveLevelLinks: vi.fn(),
-    createTestSnapshot: vi.fn(),
     getLatestSnapshot: vi.fn(),
     getSnapshot: vi.fn(),
-    getSnapshotsForTest: vi.fn(),
-    getReferencedSnapshotIds: vi.fn(),
-    deleteSnapshotById: vi.fn(),
+    getSnapshotVersions: vi.fn(),
   },
 }));
 
@@ -45,11 +42,11 @@ vi.mock("../server/storage", () => ({ storage: storageMock }));
 
 import {
   buildSnapshotContent,
-  createTestSnapshot,
   dataSourceForAttempt,
   exportSourceForTest,
   ExportVersionUnavailableError,
   getPublicationState,
+  prepareRelease,
 } from "../server/services/test-snapshot";
 
 const q = (id: string, contentHash: string, topicId = "tp1") =>
@@ -70,9 +67,7 @@ beforeEach(() => {
   storageMock.getTestQuestionScoring.mockResolvedValue([]);
   storageMock.listReportBlocks.mockResolvedValue([]);
   storageMock.getLatestSnapshot.mockResolvedValue(undefined);
-  storageMock.getSnapshotsForTest.mockResolvedValue([]);
-  storageMock.getReferencedSnapshotIds.mockResolvedValue([]);
-  storageMock.createTestSnapshot.mockImplementation(async (s: any) => ({ id: "snap-new", ...s }));
+  storageMock.getSnapshotVersions.mockResolvedValue([]);
 });
 
 describe("buildSnapshotContent — captures the deliverable", () => {
@@ -105,27 +100,31 @@ describe("buildSnapshotContent — captures the deliverable", () => {
   });
 });
 
-describe("createTestSnapshot — versioning and retention (FR-10/FR-17)", () => {
-  it("assigns version latest+1", async () => {
-    storageMock.getLatestSnapshot.mockResolvedValue({ id: "old", version: 4 });
-    await createTestSnapshot("t1", "admin");
-    expect(storageMock.createTestSnapshot).toHaveBeenCalledWith(
-      expect.objectContaining({ testId: "t1", version: 5, publishedBy: "admin" }),
-    );
+describe("prepareRelease — the next version, not published yet (FR-10)", () => {
+  it("takes the number after the latest version and remembers what it was assembled from", async () => {
+    storageMock.getSnapshotVersions.mockResolvedValue([{ id: "old", version: 4 }, { id: "older", version: 3 }]);
+    expect(await prepareRelease("t1")).toMatchObject({ testId: "t1", testVersion: 3, version: 5, archived: false });
   });
 
-  it("prunes snapshots not kept and not referenced by attempts", async () => {
-    storageMock.getSnapshotsForTest.mockResolvedValue([
-      { id: "snap-new", version: 2 },
-      { id: "snap-old-unref", version: 1 },
-      { id: "snap-old-ref", version: 0 },
-    ]);
-    storageMock.getReferencedSnapshotIds.mockResolvedValue(["snap-old-ref"]);
-    await createTestSnapshot("t1", null);
-    // The new one and the referenced one are kept; the unreferenced old is dropped.
-    expect(storageMock.deleteSnapshotById).toHaveBeenCalledWith("snap-old-unref");
-    expect(storageMock.deleteSnapshotById).not.toHaveBeenCalledWith("snap-old-ref");
-    expect(storageMock.deleteSnapshotById).not.toHaveBeenCalledWith("snap-new");
+  it("the content already says the test is published, whatever it is now", async () => {
+    storageMock.getTest.mockResolvedValue({ id: "t1", title: "T", mode: "standard", version: 1, status: "archived", published: false });
+    const release = await prepareRelease("t1");
+    expect(release).toMatchObject({ version: 1, archived: true });
+    expect(release?.content.test).toMatchObject({ status: "published", published: true });
+  });
+
+  it("the content is what the database would give back: dates are strings", async () => {
+    storageMock.getTest.mockResolvedValue({
+      id: "t1", title: "T", mode: "standard", version: 1, status: "draft", createdAt: new Date("2026-12-27T10:00:00.000Z"),
+    });
+    const release = await prepareRelease("t1");
+    expect(release?.content.test.createdAt).toBe("2026-12-27T10:00:00.000Z");
+    expect(release?.content).toEqual(JSON.parse(JSON.stringify(release?.content)));
+  });
+
+  it("returns null for a missing test", async () => {
+    storageMock.getTest.mockResolvedValue(undefined);
+    expect(await prepareRelease("gone")).toBeNull();
   });
 });
 

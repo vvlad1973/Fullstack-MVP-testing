@@ -511,13 +511,6 @@ describe("POST /api/assignments/:id/resend", () => {
     expect(res.status).toBe(401);
   });
 
-  it("returns 404 when assignment has no tokens", async () => {
-    storageMock.getAssignmentAccessTokensByAssignment.mockResolvedValue([]);
-    const res = await asAuthor(request(makeApp()).post("/api/assignments/asgn1/resend"));
-    expect(res.status).toBe(404);
-    expect(res.body.error).toMatch(/no tokens/i);
-  });
-
   it("returns 404 when test not found", async () => {
     storageMock.getAssignmentAccessTokensByAssignment.mockResolvedValue([makeToken()]);
     storageMock.getTest.mockResolvedValue(undefined);
@@ -646,9 +639,7 @@ describe("Assignment link withheld for privileged recipients (D-3)", () => {
   });
 
   it("resend withholds a new token for a privileged recipient (still revokes the old one)", async () => {
-    storageMock.getAssignmentAccessTokensByAssignment.mockResolvedValue([
-      makeToken({ userId: "admin1" }),
-    ]);
+    storageMock.getAssignment.mockResolvedValue({ ...dbAssignment, userId: "admin1" });
     storageMock.getTest.mockResolvedValue(dbTest);
 
     const res = await asAuthor(request(makeApp()).post("/api/assignments/asgn1/resend"));

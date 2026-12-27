@@ -2,7 +2,8 @@ import { Router } from "express";
 import { logger } from "../logger";
 import { storage } from "../storage";
 import { requirePermission } from "../middleware/auth";
-import { deliverAssignmentLink } from "../services/assignment-link";
+import { deliverAssignmentLink, resolveAssignmentTokenExpiry } from "../services/assignment-link";
+import { calendarDayOf } from "../utils/calendar-day";
 
 const router = Router();
 
@@ -33,11 +34,16 @@ async function notifyNewGroupMember(userId: string, groupId: string) {
       const test = await storage.getTest(assignment.testId);
       if (!test) continue;
 
-      const expiresAt = assignment.linkExpiresAt
-        ? new Date(assignment.linkExpiresAt)
-        : assignment.dueDate
-          ? new Date(assignment.dueDate)
-          : new Date(Date.now() + 30 * 24 * 60 * 60 * 1000);
+      // Срок назначения прошёл: письмо принесло бы неработающую ссылку. Продлевает срок тот, кто
+      // назначал, — повторной отправкой.
+      const expiresAt = resolveAssignmentTokenExpiry(assignment.linkExpiresAt, assignment.dueDate);
+      if (expiresAt <= new Date()) {
+        logger.info(
+          `Assignment ${assignment.id} ended on ${calendarDayOf(expiresAt)}: no letter to user ${userId} added to group ${groupId}`,
+          "assignments",
+        );
+        continue;
+      }
 
       // A brand-new group member has no prior token for this assignment, so
       // there is nothing to revoke — `revokeExisting: false` skips that call.
@@ -49,7 +55,7 @@ async function notifyNewGroupMember(userId: string, groupId: string) {
         testTitle: test.title,
         testDescription: test.description,
         testDescriptionFormat: test.descriptionFormat,
-        dueDate: assignment.dueDate ? new Date(assignment.dueDate) : null,
+        dueDate: assignment.dueDate,
         expiresAt,
         revokeExisting: false,
       });

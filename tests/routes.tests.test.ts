@@ -71,11 +71,8 @@ const { storageMock, serviceMock, dbRows } = vi.hoisted(() => ({
     getTopicCourses: vi.fn().mockResolvedValue([]),
     getTopicEvents: vi.fn().mockResolvedValue([]),
     getLatestSnapshot: vi.fn().mockResolvedValue(undefined),
-    createTestSnapshot: vi.fn().mockResolvedValue({ id: "snap-1", version: 1 }),
-    getSnapshotsForTest: vi.fn().mockResolvedValue([]),
-    getReferencedSnapshotIds: vi.fn().mockResolvedValue([]),
-    deleteSnapshotById: vi.fn().mockResolvedValue(undefined),
-    annulInProgressAttempts: vi.fn().mockResolvedValue(0),
+    getSnapshotVersions: vi.fn().mockResolvedValue([]),
+    commitRelease: vi.fn(),
     getTopic: vi.fn().mockResolvedValue({ id: "tp1", name: "Тема" }),
     // PRD-15 block D: per-(test, question) scoring overrides.
     getQuestion: vi.fn(),
@@ -239,12 +236,18 @@ describe("PATCH /api/tests/:id/status", () => {
 
   it("200 — updates status and returns id/status/version", async () => {
     storageMock.getTest.mockResolvedValue(dbTest);
-    storageMock.patchTestStatus.mockResolvedValue({ id: "test1", status: "published", version: 3 });
+    storageMock.commitRelease.mockResolvedValue({
+      ok: true, snapshotId: "snap-1", annulled: 0, updated: { id: "test1", status: "published", version: 3 },
+    });
     const res = await asAuthor(request(app).patch("/api/tests/test1/status").send({ status: "published" }));
     expect(res.status).toBe(200);
-    expect(res.body.status).toBe("published");
-    expect(res.body.id).toBe("test1");
-    expect(storageMock.patchTestStatus).toHaveBeenCalledWith("test1", "published");
+    expect(res.body).toEqual({ id: "test1", status: "published", version: 3 });
+    expect(storageMock.commitRelease).toHaveBeenCalledWith(expect.objectContaining({
+      testId: "test1", testVersion: dbTest.version, version: 1, publishedBy: "author1",
+      content: expect.objectContaining({ test: expect.objectContaining({ status: "published", published: true }) }),
+    }));
+    // The status is written together with the version, never on its own.
+    expect(storageMock.patchTestStatus).not.toHaveBeenCalled();
   });
 
   it("200 — skips version check when expectedVersion absent", async () => {
@@ -266,6 +269,17 @@ describe("PATCH /api/tests/:id/status", () => {
     expect(storageMock.patchTestStatus).not.toHaveBeenCalled();
   });
 
+  it("409 — тест успели изменить между чтением и записью статуса", async () => {
+    storageMock.getTest.mockResolvedValue({ ...dbTest, version: 3 });
+    storageMock.patchTestStatus.mockResolvedValue({ conflict: 4 });
+    const res = await asAuthor(
+      request(app).patch("/api/tests/test1/status").send({ status: "draft", expectedVersion: 3 }),
+    );
+    expect(res.status).toBe(409);
+    expect(res.body).toEqual({ error: "version_conflict", currentVersion: 4, expectedVersion: 3 });
+    expect(storageMock.patchTestStatus).toHaveBeenCalledWith("test1", "draft", 3);
+  });
+
   it("200 — succeeds when expectedVersion matches", async () => {
     storageMock.getTest.mockResolvedValue({ ...dbTest, version: 3 });
     storageMock.patchTestStatus.mockResolvedValue({ id: "test1", status: "draft", version: 3 });
@@ -273,6 +287,29 @@ describe("PATCH /api/tests/:id/status", () => {
       request(app).patch("/api/tests/test1/status").send({ status: "draft", expectedVersion: 3 }),
     );
     expect(res.status).toBe(200);
+  });
+
+  it("422 — черновик с незаполненным обязательным полем не публикуется", async () => {
+    storageMock.getTest.mockResolvedValue(dbTest);
+    storageMock.getContentPages.mockResolvedValueOnce([
+      { id: "p-intro", kind: "intro", templateKey: "intro.hero", valuesJson: { values: {} } },
+    ]);
+    dbRows.current = [{
+      id: "default",
+      manifest: { contentTemplates: [{ key: "intro.hero", placeholders: [{ key: "title", label: "Заголовок", required: true }] }] },
+    }];
+    try {
+      const res = await asAuthor(request(app).patch("/api/tests/test1/status").send({ status: "published" }));
+      expect(res.status).toBe(422);
+      expect(res.body).toEqual({
+        error: "required_fields_missing",
+        message: "Не заполнены обязательные поля страниц",
+        fields: [{ pageId: "p-intro", pageTitle: "Вводная", templateKey: "intro.hero", fieldName: "title", fieldLabel: "Заголовок" }],
+      });
+      expect(storageMock.commitRelease).not.toHaveBeenCalled();
+    } finally {
+      dbRows.current = [];
+    }
   });
 
   it("400 — invalid status value", async () => {
@@ -307,12 +344,13 @@ describe("POST /api/tests/:id/republish-force", () => {
 
   it("200 — annuls in-progress attempts and creates a new snapshot", async () => {
     storageMock.getTest.mockResolvedValue({ ...dbTest, status: "published" });
-    storageMock.annulInProgressAttempts.mockResolvedValue(3);
+    storageMock.commitRelease.mockResolvedValue({
+      ok: true, snapshotId: "snap-1", annulled: 3, updated: { id: "test1", status: "published", version: 3 },
+    });
     const res = await asAuthor(request(app).post("/api/tests/test1/republish-force"));
     expect(res.status).toBe(200);
     expect(res.body.annulledAttempts).toBe(3);
-    expect(storageMock.annulInProgressAttempts).toHaveBeenCalledWith("test1");
-    expect(storageMock.createTestSnapshot).toHaveBeenCalled();
+    expect(storageMock.commitRelease).toHaveBeenCalledWith(expect.objectContaining({ testId: "test1", annulInProgress: true }));
   });
 
   it("400 — when the test is not published", async () => {
@@ -320,7 +358,7 @@ describe("POST /api/tests/:id/republish-force", () => {
     const res = await asAuthor(request(app).post("/api/tests/test1/republish-force"));
     expect(res.status).toBe(400);
     expect(res.body.code).toBe("not_published");
-    expect(storageMock.annulInProgressAttempts).not.toHaveBeenCalled();
+    expect(storageMock.commitRelease).not.toHaveBeenCalled();
   });
 
   it("409 — when the draw is infeasible, does not annul or snapshot", async () => {
@@ -333,8 +371,7 @@ describe("POST /api/tests/:id/republish-force", () => {
     const res = await asAuthor(request(app).post("/api/tests/test1/republish-force"));
     expect(res.status).toBe(409);
     expect(res.body.error).toBe("publish_infeasible");
-    expect(storageMock.annulInProgressAttempts).not.toHaveBeenCalled();
-    expect(storageMock.createTestSnapshot).not.toHaveBeenCalled();
+    expect(storageMock.commitRelease).not.toHaveBeenCalled();
   });
 });
 
@@ -721,16 +758,32 @@ describe("Backward compat — POST / and PUT /:id", () => {
     app = makeApp();
   });
 
-  it("POST / — creates test with legacy published field (no status in body)", async () => {
+  it("POST / — ignores a status sent along: a new test is a draft", async () => {
     serviceMock.create.mockResolvedValue(dbTest);
     const res = await asAuthor(request(app).post("/api/tests").send({
       title: "Legacy Test",
       sections: [{ topicId: "t1", drawCount: 3 }],
       overallPassRuleJson: { type: "percent", value: 70 },
+      status: "published",
       published: true,
     }));
     expect(res.status).toBe(201);
-    expect(serviceMock.create).toHaveBeenCalled();
+    const sent = serviceMock.create.mock.calls[0][0].test;
+    expect(sent).not.toHaveProperty("status");
+    expect(sent).not.toHaveProperty("published");
+  });
+
+  it("PUT /:id — accepts a status from an old tab and does not pass it on", async () => {
+    serviceMock.save.mockResolvedValue(dbTest);
+    const res = await asAuthor(request(app).put("/api/tests/test1").send({
+      title: "Updated",
+      status: "draft",
+      published: false,
+    }));
+    expect(res.status).toBe(200);
+    const sent = serviceMock.save.mock.calls[0][1].test;
+    expect(sent).not.toHaveProperty("status");
+    expect(sent).not.toHaveProperty("published");
   });
 
   it("PUT /:id — updates test without status field (legacy client)", async () => {
@@ -760,24 +813,6 @@ describe("Backward compat — POST / and PUT /:id", () => {
     expect(res.body.error).toBe("version_conflict");
     expect(res.body.currentVersion).toBe(7);
     expect(res.body.expectedVersion).toBe(3);
-  });
-
-  it("PUT /:id — returns 422 on RequiredFieldsMissingError with structured fields", async () => {
-    const { RequiredFieldsMissingError } = await import("../server/services/required-fields-validator");
-    serviceMock.save.mockRejectedValue(new RequiredFieldsMissingError([
-      { pageId: "p-intro", templateKey: "intro.hero", missingFields: ["title"] },
-      { pageId: "p-summary", templateKey: "summary.text", missingFields: ["result"] },
-    ]));
-    const res = await asAuthor(request(app).put("/api/tests/test1").send({
-      title: "X",
-      status: "published",
-    }));
-    expect(res.status).toBe(422);
-    expect(res.body.error).toBe("required_fields_missing");
-    expect(res.body.fields).toEqual([
-      { pageId: "p-intro", templateKey: "intro.hero", fieldName: "title" },
-      { pageId: "p-summary", templateKey: "summary.text", fieldName: "result" },
-    ]);
   });
 });
 
@@ -823,17 +858,15 @@ describe("POST /api/tests — Zod validation", () => {
     expect(res.body.fields.some((f: { field: string }) => f.field === "webhookUrl")).toBe(true);
   });
 
-  it("201 — passes PRD-7 fields (feedbackJson, telemetryEnabled, status) to service", async () => {
+  it("201 — passes PRD-7 fields (feedbackJson, telemetryEnabled) to service", async () => {
     serviceMock.create.mockResolvedValue(dbTest);
     await asAuthor(request(app).post("/api/tests").send({
       title: "PRD-7 Test",
       sections: [{ topicId: "t1", drawCount: 3 }],
-      status: "published",
       telemetryEnabled: true,
       feedbackJson: { format: "plain", text: "Well done", links: [], assets: [] },
     }));
     const [payload] = serviceMock.create.mock.calls[0] as [{ test: Record<string, unknown> }];
-    expect(payload.test.status).toBe("published");
     expect(payload.test.telemetryEnabled).toBe(true);
     expect(payload.test.feedbackJson).toMatchObject({ format: "plain", text: "Well done" });
   });
@@ -938,16 +971,14 @@ describe("PUT /api/tests/:id — Zod validation", () => {
     expect(res.body.fields.length).toBeGreaterThan(0);
   });
 
-  it("200 — passes PRD-7 status/feedbackJson to service.save", async () => {
+  it("200 — passes PRD-7 feedbackJson to service.save", async () => {
     serviceMock.save.mockResolvedValue(dbTest);
     await asAuthor(request(app).put("/api/tests/test1").send({
       title: "Updated",
-      status: "archived",
       feedbackJson: { format: "html", text: "<p>done</p>", links: [], assets: [] },
     }));
     const [testId, payload] = serviceMock.save.mock.calls[0] as [string, { test: Record<string, unknown> }];
     expect(testId).toBe("test1");
-    expect(payload.test.status).toBe("archived");
     expect(payload.test.feedbackJson).toMatchObject({ format: "html" });
   });
 
@@ -1244,21 +1275,14 @@ describe("архивирование и возврат из архива - то�
     expect(storageMock.patchTestStatus).not.toHaveBeenCalled();
   });
 
-  it("редактор не архивирует и не возвращает тест через сохранение PUT", async () => {
-    const archive = await asAuthor(request(app).put("/api/tests/test1").send({ title: "T", status: "archived" }));
-    expect(archive.status).toBe(403);
+  it("сохранение архивного теста редактору доступно и статуса не касается", async () => {
     storageMock.getTest.mockResolvedValue({ ...othersTest, status: "archived" });
-    // Без поля `status` сохранение сделало бы архивный тест черновиком - это тоже возврат из архива.
-    const unarchive = await asAuthor(request(app).put("/api/tests/test1").send({ title: "T" }));
-    expect(unarchive.status).toBe(403);
-    expect(serviceMock.save).not.toHaveBeenCalled();
-  });
-
-  it("сохранение архивного теста с его статусом редактору доступно: граница не пересекается", async () => {
-    storageMock.getTest.mockResolvedValue({ ...othersTest, status: "archived" });
-    const res = await asAuthor(request(app).put("/api/tests/test1").send({ title: "T", status: "archived" }));
-    expect(res.status).not.toBe(403);
-    expect(serviceMock.save).toHaveBeenCalled();
+    for (const body of [{ title: "T" }, { title: "T", status: "archived" }, { title: "T", status: "draft" }]) {
+      const res = await asAuthor(request(app).put("/api/tests/test1").send(body));
+      expect(res.status).toBe(200);
+    }
+    expect(serviceMock.save).toHaveBeenCalledTimes(3);
+    for (const [, payload] of serviceMock.save.mock.calls) expect(payload.test).not.toHaveProperty("status");
   });
 
   it("смена статуса в пределах «черновик / опубликован» остаётся за правом правки", async () => {
@@ -1273,6 +1297,6 @@ describe("архивирование и возврат из архива - то�
     storageMock.getTestGrantForUser.mockResolvedValue(undefined);
     const res = await asAuthor(request(app).patch("/api/tests/test1/status").send({ status: "archived" }));
     expect(res.status).toBe(200);
-    expect(storageMock.patchTestStatus).toHaveBeenCalledWith("test1", "archived");
+    expect(storageMock.patchTestStatus).toHaveBeenCalledWith("test1", "archived", undefined);
   });
 });

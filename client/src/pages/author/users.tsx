@@ -99,7 +99,10 @@ interface User {
   mustChangePassword: boolean;
   gdprConsent: boolean;
   lastLoginAt: string | null;
+  /** The term of the account: a day as midnight UTC, `null` — no term. */
   expiresAt: string | null;
+  /** Whether the term has run out by the clock of the SERVER, the one that refuses the sign-in. */
+  expired?: boolean;
   createdAt: string;
 }
 
@@ -119,7 +122,9 @@ class LinkingKeyConflict extends Error {
 class ExplainedRefusal extends Error {}
 
 /** Refusal codes of the users API that carry such a text. */
-const EXPLAINED_CODES: readonly unknown[] = ["reserved_email", "credentials_protected"];
+const EXPLAINED_CODES: readonly unknown[] = [
+  "reserved_email", "credentials_protected", "superadmin_term", "invalid_date",
+];
 
 /** Why a menu item of an account with locked credentials is dead. */
 const LOCKED_META = "Только суперадминистратор";
@@ -271,7 +276,7 @@ export default function UsersPage() {
         ? {
           email: data.email,
           name: data.name,
-          expiresAt: data.expiresAt,
+          expiresAt: data.expiresAt || null,
           isExternal: true,
           organization: data.organization,
           unit: data.unit,
@@ -279,7 +284,7 @@ export default function UsersPage() {
           lmsLearnerId: data.lmsLearnerId,
           externalKey: data.externalKey,
         }
-        : data;
+        : { ...data, expiresAt: data.expiresAt || null };
       const res = await fetch("/api/users", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -332,7 +337,11 @@ export default function UsersPage() {
 
   // Update user mutation
   const updateUserMutation = useMutation({
-    mutationFn: async ({ id, data, roles }: { id: string; data: Partial<typeof formData>; roles?: string[] }) => {
+    mutationFn: async ({ id, data, roles }: {
+      id: string;
+      data: Partial<Omit<typeof formData, "expiresAt">> & { expiresAt: string | null };
+      roles?: string[];
+    }) => {
       const res = await fetch(`/api/users/${id}`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
@@ -689,7 +698,9 @@ export default function UsersPage() {
       label: `${field.title}: ${field.options.find((o) => o.value === appliedFilter[field.key])?.label ?? appliedFilter[field.key]}`,
     }));
 
-  const getStatusBadge = (status: string) => {
+  const getStatusBadge = ({ status, expired }: User) => {
+    // A run-out term closes the door as surely as a block, so «Активен» would be a false statement.
+    if (expired) return <Tag tone="warning">{t.users.expired}</Tag>;
     const tone: Tone =
       status === "active" ? "success" : status === "inactive" ? "error" : "neutral";
     const label =
@@ -763,7 +774,7 @@ export default function UsersPage() {
       },
     },
     { key: "roles", header: t.users.role, render: (u) => renderRoleBadges(u.roles) },
-    { key: "status", header: t.users.status, render: (u) => getStatusBadge(u.status) },
+    { key: "status", header: t.users.status, render: getStatusBadge },
     { key: "lastLogin", header: t.users.lastLogin, render: (u) => <Text variant="body-s" tone="muted">{formatDate(u.lastLoginAt)}</Text> },
     { key: "createdAt", header: t.users.createdAt, render: (u) => <Text variant="body-s" tone="muted">{formatDate(u.createdAt)}</Text> },
     {
@@ -1189,8 +1200,9 @@ export default function UsersPage() {
                   data: {
                     email: formData.email,
                     name: formData.name || undefined,
-                    mustChangePassword: formData.mustChangePassword,
-                    expiresAt: formData.expiresAt || undefined,
+                    // An external participant has no password to replace.
+                    ...(selectedUser.isExternal ? {} : { mustChangePassword: formData.mustChangePassword }),
+                    expiresAt: formData.expiresAt || null,
                     // Always sent, empty included: the server tells «not sent» (keep)
                     // from «sent empty» (clear), and the form edits them both ways.
                     externalKey: formData.externalKey,
@@ -1243,15 +1255,25 @@ export default function UsersPage() {
               disabled={(selectedUser?.roles ?? []).includes("superadmin")}
             />
           </Stack>
-          <Checkbox
-            label={t.users.mustChangePassword}
-            checked={formData.mustChangePassword}
-            onChange={(e) => setFormData({ ...formData, mustChangePassword: e.target.checked })}
-          />
+          {!selectedUser?.isExternal && (
+            <Checkbox
+              label={t.users.mustChangePassword}
+              description={selectedUser?.credentialsLocked ? LOCKED_META : undefined}
+              checked={formData.mustChangePassword}
+              disabled={selectedUser?.credentialsLocked}
+              onChange={(e) => setFormData({ ...formData, mustChangePassword: e.target.checked })}
+            />
+          )}
           <Input
             label={t.users.expiresAt}
             type="date"
             fullWidth
+            disabled={selectedUser?.credentialsLocked}
+            hint={
+              selectedUser?.credentialsLocked
+                ? "Срок действия администратора меняет только суперадминистратор"
+                : undefined
+            }
             value={formData.expiresAt}
             onChange={(e) => setFormData({ ...formData, expiresAt: e.target.value })}
           />

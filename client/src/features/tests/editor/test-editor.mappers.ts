@@ -1546,7 +1546,8 @@ export function apiToEditorModel(api: unknown): TestEditorModel {
  * exported helpers `mapEditorSectionsToPayload` and `mapEditorAdaptiveToPayload`.
  *
  * Rules applied (decisions §6):
- *   - writes `status`, never `published` (§6.2);
+ *   - says nothing about the status: it belongs to «Опубликовать» / «В архив» in the tests
+ *     list, and a save from a tab opened before a publication must not undo it;
  *   - always writes `flowPolicyJson`, `linear_flat` included (§3.1, §6.3):
  *     the PUT patch treats a missing key as "keep the stored policy";
  *   - normalises empty `description`/`webhookUrl` to `null` (§6.8);
@@ -1571,7 +1572,6 @@ export function editorModelToPayload(model: TestEditorModel): TestSettingsPayloa
     title: model.basic.title,
     description: emptyToNull(model.basic.description),
     descriptionFormat: model.basic.descriptionFormat,
-    status: model.basic.status,
     mode: model.mode,
     flowMode: model.flowMode,
     // PRD-30 FR-17: «полное перемешивание» живёт только в сплошном режиме — тест,

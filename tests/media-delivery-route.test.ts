@@ -21,7 +21,9 @@ vi.mock("../server/services/media/asset-access", () => ({
   canDeliverAsset: accessMock.canDeliverAsset,
   clearAssetAccessCache: vi.fn(),
 }));
-vi.mock("../server/middleware/auth", () => ({
+// Only the capability gate is stubbed: the session guard of the delivery routes stays real.
+vi.mock("../server/middleware/auth", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../server/middleware/auth")>()),
   requirePermission: () => (_req: unknown, _res: unknown, next: () => void) => next(),
 }));
 vi.mock("../server/services/access", () => ({
@@ -84,6 +86,22 @@ describe("GET /api/media/:id", () => {
     storageMock.getMediaAsset.mockResolvedValue(undefined);
     const res = await request(makeApp()).get("/api/media/nope");
     expect(res.status).toBe(404);
+  });
+
+  it.each([
+    ["blocked", { status: "inactive" }, "account_blocked"],
+    ["expired", { status: "active", expiresAt: new Date("2020-01-01") }, "account_expired"],
+  ])("refuses a session whose account is %s, without asking the permission rule", async (_name, account, code) => {
+    storageMock.getUser.mockResolvedValue({ id: "learner-1", ...account });
+    const res = await request(makeApp()).get("/api/media/a1");
+    expect(res.status).toBe(403);
+    expect(res.body.code).toBe(code);
+    expect(accessMock.canDeliverAsset).not.toHaveBeenCalled();
+  });
+
+  it("reads the account once per file", async () => {
+    await request(makeApp()).get("/api/media/a1");
+    expect(storageMock.getUser).toHaveBeenCalledTimes(1);
   });
 
   it("refuses an anonymous request", async () => {

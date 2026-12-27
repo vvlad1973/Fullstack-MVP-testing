@@ -1436,68 +1436,12 @@ npm run build
 npm start
 ```
 
-### Деплой на VPS
+### Деплой на сервер
 
-```bash
-# 1. Установите Node.js 18+ и PostgreSQL на сервере
-# 2. Клонируйте проект
-git clone <repository-url>
-cd Fullstack-MVP-testing
-
-# 3. Установите зависимости
-npm ci --production
-
-# 4. Создайте .env с секретами и проверьте config/production.config.jsonc (см. раздел Конфигурация)
-# 5. Примените миграции БД
-node_modules/.bin/drizzle-kit migrate
-
-# 6. Соберите проект
-npm run build
-
-# 7. Запустите через PM2
-npm install -g pm2
-pm2 start dist/index.cjs --name scorm-app
-pm2 save
-pm2 startup
-```
-
-### Настройка Nginx (reverse proxy)
-
-```nginx
-server {
-    listen 80;
-    server_name your-domain.com;
-    return 301 https://$server_name$request_uri;
-}
-
-server {
-    listen 443 ssl http2;
-    server_name your-domain.com;
-
-    ssl_certificate /etc/letsencrypt/live/your-domain.com/fullchain.pem;
-    ssl_certificate_key /etc/letsencrypt/live/your-domain.com/privkey.pem;
-
-    client_max_body_size 200M;
-
-    location / {
-        proxy_pass http://127.0.0.1:5000;
-        proxy_http_version 1.1;
-        proxy_set_header Upgrade $http_upgrade;
-        proxy_set_header Connection 'upgrade';
-        proxy_set_header Host $host;
-        proxy_set_header X-Real-IP $remote_addr;
-        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-        proxy_set_header X-Forwarded-Proto $scheme;
-        proxy_cache_bypass $http_upgrade;
-    }
-
-    location /uploads {
-        alias /var/www/scorm-app/uploads;
-        expires 30d;
-        add_header Cache-Control "public, immutable";
-    }
-}
-```
+Приложение разворачивается в Docker скриптами `scripts/deploy/`: сборка образа, выкладка, копия базы перед
+миграциями, возврат на предыдущую версию. Порядок, параметры и восстановление базы описаны в
+[docker/README.md](docker/README.md). Готовые настройки nginx лежат в `docker/templates/nginx-site-http.conf` и
+`docker/templates/nginx-site-tls.conf`.
 
 ### Деплой на облачные платформы
 
@@ -1562,8 +1506,11 @@ config/<NODE_ENV>.config.jsonc  ->  <NODE_ENV>.config.jsonc  ->  config/config.j
 | `NODE_ENV` | Нет | Выбор файла конфигурации (в собранном сервере всегда `production`) |
 | `CONFIG_FILE` | Нет | Явный путь к файлу конфигурации, минуя поиск по `NODE_ENV` |
 
-Если SMTP не настроен (нет host/user/pass), отправка писем отключается, а ссылки сброса пароля
-выводятся в лог сервера.
+Если SMTP не настроен (нет host/user/pass), письма не отправляются. Ссылка из письма попадает в журнал только
+при разработке (`NODE_ENV=development`).
+
+`email.allowedRecipients` ограничивает, кому экземпляр может писать: адреса и домены вида `"@example.com"`,
+`null` -- всем, `[]` -- никому. На стенде и при разработке список обязателен: в базе там настоящие адреса.
 
 ### Лимиты
 
@@ -1571,6 +1518,8 @@ config/<NODE_ENV>.config.jsonc  ->  <NODE_ENV>.config.jsonc  ->  config/config.j
 | --- | --- | --- |
 | Размер медиа-файла | 200 MB | `server/middleware/upload.ts` (Multer) |
 | Время сессии | 24 часа | `server/routes.ts` (session cookie, `registerRoutes`) |
+| Неудачные входы за 15 минут на учётку с одного адреса | 10 | `limits.loginFailuresPerAccount` в `config/*.jsonc` |
+| Неудачные входы за 15 минут с одного адреса | 100 | `limits.loginFailuresPerAddress` в `config/*.jsonc` |
 | Body limit | 50 MB | `server/index.ts` (express.json) |
 
 ---

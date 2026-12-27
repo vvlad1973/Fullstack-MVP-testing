@@ -4,8 +4,9 @@
  * and the anonymous play (`server/routes/public-play.ts`). Verifies the edit gate, the
  * 409 for an unpublished test, token issue/rotation/disable, the host page and package
  * file serving, the no-index headers and the 404 for unknown, disabled or unpublished links.
- * Stage 2: the group is optional (an unknown one is refused), issuing creates the link's own telemetry package, rotating and
- * disabling deactivate it, and the host page serves that package with the browser's learner id.
+ * Stage 2: the group is optional (an unknown one is refused), issuing creates the link's own telemetry package, and the
+ * host page serves that package with the browser's learner id. Replacing and disabling a link as one write is covered on
+ * a real database in `tests/it/test-publication.it.test.ts`.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import request from "supertest";
@@ -20,13 +21,11 @@ const { storageMock, publishedSnapshotOfMock, getPublicPackageMock } = vi.hoiste
     getTestGrantForUser: vi.fn(),
     getTestPublicLink: vi.fn(),
     getTestPublicLinkByToken: vi.fn(),
-    upsertTestPublicLink: vi.fn(),
-    deleteTestPublicLink: vi.fn(),
+    replaceTestPublicLink: vi.fn(),
+    removeTestPublicLink: vi.fn(),
     getGroups: vi.fn(),
     getGroup: vi.fn(),
     createGroup: vi.fn(),
-    createScormPackage: vi.fn(),
-    updateScormPackage: vi.fn(),
     getScormPackage: vi.fn(),
   },
   publishedSnapshotOfMock: vi.fn(),
@@ -75,12 +74,10 @@ beforeEach(() => {
   storageMock.getTest.mockResolvedValue(baseTest);
   storageMock.getUserRoles.mockResolvedValue(["administrator"]);
   storageMock.getTestPublicLink.mockResolvedValue(undefined);
-  storageMock.upsertTestPublicLink.mockResolvedValue({});
-  storageMock.deleteTestPublicLink.mockResolvedValue(undefined);
+  storageMock.replaceTestPublicLink.mockResolvedValue({});
+  storageMock.removeTestPublicLink.mockResolvedValue(undefined);
   storageMock.getGroups.mockResolvedValue([{ id: "g2", name: "Яблоки" }, { id: "g1", name: "Демо 23.12" }]);
   storageMock.getGroup.mockImplementation(async (id: string) => (id === "g1" ? { id: "g1", name: "Демо 23.12" } : undefined));
-  storageMock.createScormPackage.mockResolvedValue({});
-  storageMock.updateScormPackage.mockResolvedValue({});
   publishedSnapshotOfMock.mockResolvedValue({ id: "snap-1" });
 });
 
@@ -116,8 +113,7 @@ describe("author API /api/tests/:id/public-link", () => {
     const res = await request(makeApp()).post("/api/tests/test-1/public-link").send({ groupId: "nope" });
     expect(res.status).toBe(400);
     expect(res.body.field).toBe("groupId");
-    expect(storageMock.createScormPackage).not.toHaveBeenCalled();
-    expect(storageMock.upsertTestPublicLink).not.toHaveBeenCalled();
+    expect(storageMock.replaceTestPublicLink).not.toHaveBeenCalled();
   });
 
   it("creates a group by name, or reuses one of the same name", async () => {
@@ -136,49 +132,34 @@ describe("author API /api/tests/:id/public-link", () => {
     const res = await request(makeApp()).post("/api/tests/test-1/public-link").send({});
     expect(res.status).toBe(200);
     expect(res.body).toMatchObject({ recording: true, group: null });
-    const pkg = storageMock.createScormPackage.mock.calls[0][0];
-    expect(storageMock.upsertTestPublicLink).toHaveBeenCalledWith(
-      "test-1", expect.stringMatching(/^[0-9a-f]{64}$/), "user-1", { groupId: null, packageId: pkg.id },
-    );
+    expect(storageMock.replaceTestPublicLink).toHaveBeenCalledWith(expect.objectContaining({ testId: "test-1", groupId: null }));
   });
 
   it("issues a link with its own active same-origin telemetry package", async () => {
     const res = await request(makeApp()).post("/api/tests/test-1/public-link").send({ groupId: "g1" });
     expect(res.status).toBe(200);
     expect(res.body.group).toEqual({ id: "g1", name: "Демо 23.12" });
-    const pkg = storageMock.createScormPackage.mock.calls[0][0];
+    expect(storageMock.replaceTestPublicLink).toHaveBeenCalledTimes(1);
+    const { pkg, ...link } = storageMock.replaceTestPublicLink.mock.calls[0][0];
     expect(pkg).toMatchObject({ testId: "test-1", apiBaseUrl: "", isActive: true, createdBy: "user-1" });
     expect(pkg.secretKey).toMatch(/^[0-9a-f]{64}$/);
-    expect(storageMock.upsertTestPublicLink).toHaveBeenCalledWith(
-      "test-1", expect.stringMatching(/^[0-9a-f]{64}$/), "user-1", { groupId: "g1", packageId: pkg.id },
-    );
-  });
-
-  it("deactivates the previous package when the link is rotated", async () => {
-    storageMock.getTestPublicLink.mockResolvedValue({ token: TOKEN, groupId: "g1", packageId: "old-pkg" });
-    await request(makeApp()).post("/api/tests/test-1/public-link").send({ groupId: "g1" });
-    expect(storageMock.updateScormPackage).toHaveBeenCalledWith("old-pkg", { isActive: false });
-  });
-
-  it("deactivates the package when the link is disabled", async () => {
-    storageMock.getTestPublicLink.mockResolvedValue({ token: TOKEN, groupId: "g1", packageId: "old-pkg" });
-    await request(makeApp()).delete("/api/tests/test-1/public-link");
-    expect(storageMock.updateScormPackage).toHaveBeenCalledWith("old-pkg", { isActive: false });
-    expect(storageMock.deleteTestPublicLink).toHaveBeenCalledWith("test-1");
+    expect(link).toEqual({
+      testId: "test-1", token: expect.stringMatching(/^[0-9a-f]{64}$/), createdBy: "user-1", groupId: "g1",
+    });
   });
 
   it("refuses to issue a link for a draft with 409", async () => {
     storageMock.getTest.mockResolvedValue({ ...baseTest, status: "draft" });
     const res = await request(makeApp()).post("/api/tests/test-1/public-link").send({ groupId: "g1" });
     expect(res.status).toBe(409);
-    expect(storageMock.upsertTestPublicLink).not.toHaveBeenCalled();
+    expect(storageMock.replaceTestPublicLink).not.toHaveBeenCalled();
   });
 
   it("issues a link for a test published before snapshots (no snapshot)", async () => {
     publishedSnapshotOfMock.mockResolvedValue(null);
     const res = await request(makeApp()).post("/api/tests/test-1/public-link").send({ groupId: "g1" });
     expect(res.status).toBe(200);
-    expect(storageMock.upsertTestPublicLink).toHaveBeenCalled();
+    expect(storageMock.replaceTestPublicLink).toHaveBeenCalled();
   });
 
   it("issues a link with a 64-hex token for a published test", async () => {
@@ -186,23 +167,22 @@ describe("author API /api/tests/:id/public-link", () => {
     expect(res.status).toBe(200);
     expect(res.body.url).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/p\/[0-9a-f]{64}$/);
     expect(res.body.published).toBe(true);
-    expect(storageMock.upsertTestPublicLink).toHaveBeenCalledWith(
-      "test-1", expect.stringMatching(/^[0-9a-f]{64}$/), "user-1", expect.objectContaining({ groupId: "g1" }),
-    );
+    const { token } = storageMock.replaceTestPublicLink.mock.calls[0][0];
+    expect(res.body.url.endsWith(`/p/${token}`)).toBe(true);
   });
 
   it("disables the link on DELETE", async () => {
     const res = await request(makeApp()).delete("/api/tests/test-1/public-link");
     expect(res.status).toBe(200);
     expect(res.body.url).toBeNull();
-    expect(storageMock.deleteTestPublicLink).toHaveBeenCalledWith("test-1");
+    expect(storageMock.removeTestPublicLink).toHaveBeenCalledWith("test-1");
   });
 
   it("returns 403 without tests.edit", async () => {
     storageMock.getUserRoles.mockResolvedValue(["learner"]);
     const res = await request(makeApp()).post("/api/tests/test-1/public-link");
     expect(res.status).toBe(403);
-    expect(storageMock.upsertTestPublicLink).not.toHaveBeenCalled();
+    expect(storageMock.replaceTestPublicLink).not.toHaveBeenCalled();
   });
 });
 

@@ -10,20 +10,30 @@
  * published test without changes exports its active snapshot and gets no new version.
  * Archived tests are outside the decision and keep their previous behaviour (live bake, no
  * publication) until the archive workflow is designed.
+ *
+ * Publishing is one write. Everything that may fail — the checks, assembling the version, building
+ * the SCORM package — happens before it, and the version, the status, the annulled attempts and the
+ * record of the package are then stored together or not at all.
  */
 import { storage } from "../storage";
 import { logger } from "../logger";
 import { assessTestPublish, type PublishCheckFinding } from "./draw-feasibility";
 import { assessBreakdownPublish } from "./breakdown-warnings";
 import { assessScoringPublish, type ScoringWarning } from "./scoring-warnings";
-import { createTestSnapshot, getPublicationState } from "./test-snapshot";
+import { assessRequiredFields, type RequiredFieldsViolation } from "./required-fields-validator";
+import { getPublicationState, indexReleaseMedia, prepareRelease, type PreparedRelease } from "./test-snapshot";
+import type { NewScormPackage } from "../storage/tests-repository";
 
 /** Result of {@link publishTest}. */
 export type PublishOutcome =
   | {
     ok: true;
-    /** The status row as `patchTestStatus` returns it. */
+    /** The test row right after the publication. */
     updated: { id: string; status: string; version: number };
+    /** The publication version that was written. */
+    publicationVersion: number;
+    /** Attempts in progress deleted by a forced republication. */
+    annulled: number;
     /** PRD-50 FR-45 - FR-47: advisory notes, never a reason to refuse. */
     breakdownWarnings: Awaited<ReturnType<typeof assessBreakdownPublish>>;
     /** Advisory notes about answer scoring (weighted reference mismatch); never a refusal. */
@@ -31,34 +41,119 @@ export type PublishOutcome =
   }
   | {
     ok: false;
+    reason: "infeasible";
     /** PRD-15 FR-06 (E-12): why the draw cannot be delivered with the current pools. */
     findings: PublishCheckFinding[];
+  }
+  | {
+    ok: false;
+    /** PRD-1 §4.3.6: pages of a test that is not published yet leave required fields empty. */
+    reason: "required_fields";
+    violations: RequiredFieldsViolation[];
+  }
+  | {
+    ok: false;
+    /** The test was edited since the caller read `expectedVersion`. */
+    reason: "conflict";
+    currentVersion: number;
+  }
+  | {
+    ok: false;
+    /** The test kept changing while it was being published: every assembled version went stale. */
+    reason: "changed";
   };
 
+/** How {@link publishTest} publishes. */
+export interface PublishOptions {
+  /** The test version the caller decided on; absent — publish whatever is there. */
+  expectedVersion?: number;
+  /**
+   * The caller may bring the test back from the archive and means to. Without it a test found in
+   * the archive is refused: its owner has put it away since the caller looked.
+   */
+  fromArchive?: boolean;
+  /** Delete the attempts in progress together with the publication (PRD-15 FR-14). */
+  annulInProgress?: boolean;
+  /**
+   * Work that must succeed before the test is published — building the SCORM package. It runs
+   * again when the test was edited meanwhile; whatever it throws reaches the caller and nothing is
+   * published. The package it returns is recorded together with the publication.
+   */
+  build?: (release: PreparedRelease) => Promise<NewScormPackage | null>;
+  /** How many times to assemble a version before giving up on a test that keeps changing. */
+  attempts?: number;
+}
+
+/** Assemblies tried by default: an edit that lands between two of them is rare, two in a row rarer. */
+const PUBLISH_ATTEMPTS = 3;
+
 /**
- * Publish a test: check the draw is feasible, flip the status and freeze a new snapshot.
+ * Publish a test: check it can be delivered, assemble the next version and write it.
  *
  * @param testId test
- * @param publishedBy user recorded on the snapshot
+ * @param publishedBy user recorded on the version
+ * @param options see {@link PublishOptions}
  * @returns the outcome; `null` when the test is missing
  */
-export async function publishTest(testId: string, publishedBy: string | null): Promise<PublishOutcome | null> {
-  // PRD-15 FR-06 (E-12): a test must not be published with an infeasible draw — pools,
-  // blueprint quotas and adaptive levels are checked against the current bank state.
-  const findings = await assessTestPublish(testId);
-  if (findings.length > 0) return { ok: false, findings };
+export async function publishTest(
+  testId: string,
+  publishedBy: string | null,
+  options: PublishOptions = {},
+): Promise<PublishOutcome | null> {
+  const { expectedVersion, fromArchive, annulInProgress, build, attempts = PUBLISH_ATTEMPTS } = options;
+  for (let attempt = 0; attempt < attempts; attempt += 1) {
+    const test = await storage.getTest(testId);
+    if (!test) return null;
+    if (expectedVersion !== undefined && test.version !== expectedVersion) {
+      return { ok: false, reason: "conflict", currentVersion: test.version };
+    }
+    if (test.status === "archived" && !fromArchive) return { ok: false, reason: "changed" };
 
-  const updated = await storage.patchTestStatus(testId, "published");
-  if (!updated) return null;
+    // PRD-15 FR-06 (E-12): a test must not be published with an infeasible draw — pools,
+    // blueprint quotas and adaptive levels are checked against the current bank state.
+    const findings = await assessTestPublish(testId);
+    if (findings.length > 0) return { ok: false, reason: "infeasible", findings };
 
-  // PRD-15 FR-10: publishing (and re-publishing) freezes the test into a new snapshot.
-  // Delivery of this test now reads from the snapshot; edits to the bank do not affect it
-  // until the next publish.
-  await createTestSnapshot(testId, publishedBy);
+    // A test that is already published is republished as it is: people are taking it, and a
+    // refusal would keep every other fix away from them.
+    if (test.status !== "published") {
+      const violations = await assessRequiredFields(testId);
+      if (violations.length > 0) return { ok: false, reason: "required_fields", violations };
+    }
 
-  // PRD-50 FR-45 - FR-47: warnings, not prohibitions. Gathered AFTER the publication has
-  // succeeded, so a failure to gather them is swallowed and logged rather than turning that
-  // success into an error for the author.
+    // PRD-15 FR-10: publishing freezes the test. Delivery reads the version from now on; edits to
+    // the bank do not reach it until the next publication.
+    const release = await prepareRelease(testId);
+    if (!release) return null;
+    const scormPackage = build ? await build(release) : null;
+    const committed = await storage.commitRelease({ ...release, publishedBy, annulInProgress, scormPackage });
+    if (!committed.ok) {
+      if (committed.reason === "missing") return null;
+      continue;
+    }
+
+    await indexReleaseMedia(committed.snapshotId, release.content);
+    return {
+      ok: true,
+      updated: committed.updated,
+      publicationVersion: release.version,
+      annulled: committed.annulled,
+      ...(await publishNotes(testId)),
+    };
+  }
+  return { ok: false, reason: "changed" };
+}
+
+/**
+ * Advisory notes about a test that has just been published. Gathered after the fact, so a failure
+ * to gather them is logged rather than turned into an error of a publication that succeeded.
+ *
+ * @param testId test
+ */
+async function publishNotes(
+  testId: string,
+): Promise<Pick<Extract<PublishOutcome, { ok: true }>, "breakdownWarnings" | "scoringWarnings">> {
+  // PRD-50 FR-45 - FR-47: warnings, not prohibitions.
   let breakdownWarnings: Awaited<ReturnType<typeof assessBreakdownPublish>> = [];
   try {
     breakdownWarnings = await assessBreakdownPublish(testId);
@@ -72,7 +167,7 @@ export async function publishTest(testId: string, publishedBy: string | null): P
   } catch (error) {
     logger.error("scoring publish warnings failed: " + (error as Error).message, "tests");
   }
-  return { ok: true, updated, breakdownWarnings, scoringWarnings };
+  return { breakdownWarnings, scoringWarnings };
 }
 
 /** What a SCORM export of a test does with its publication (decision Р7а). */
@@ -99,7 +194,7 @@ export async function planScormPublication(testId: string): Promise<ScormPublica
   if (!test) return null;
   if (test.status === "archived") return { publishes: false, version: null };
 
-  const latest = await storage.getLatestSnapshot(testId);
+  const [latest] = await storage.getSnapshotVersions(testId);
   const next = (latest?.version ?? 0) + 1;
   // A test published before snapshots existed has nothing to bake from: it is published anew.
   if (test.status !== "published" || !latest) return { publishes: true, version: next };

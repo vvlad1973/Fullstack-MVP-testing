@@ -5,6 +5,7 @@ import { logger } from "./logger";
 import { config, appBaseUrl } from "./config";
 import { EMAIL_COLORS as C } from "./email-theme";
 import { maskEmail } from "./utils/mask-email";
+import { calendarDayOf } from "./utils/calendar-day";
 import { richTextToHtml, richTextToPlain, type RichTextFormat } from "@shared/template/rich-text";
 
 // SMTP settings are read from `config` (populated by initConfig) inside the
@@ -31,6 +32,61 @@ function getTransporter(): Transporter | null {
   return transporter;
 }
 
+/**
+ * Whether this instance may write to an address (`email.allowedRecipients`).
+ *
+ * @param to The recipient as the letter names it. Several addresses in one string are refused: the
+ *   mail server would write to all of them, while only the last one would be compared.
+ */
+export function isAllowedRecipient(to: string): boolean {
+  const list = config.email.allowedRecipients;
+  if (list == null) return true;
+  const address = to.trim().toLowerCase();
+  const at = address.indexOf("@");
+  if (at < 1 || at !== address.lastIndexOf("@")) return false;
+  return list.includes(address) || list.includes(address.slice(at));
+}
+
+/** A letter ready to go. */
+interface Letter {
+  to: string;
+  subject: string;
+  html: string;
+  text?: string;
+}
+
+/** What happened to a letter: accepted by the mail server, or why not. */
+type Delivery = "sent" | "disabled" | "withheld" | "failed";
+
+/** The reason of an undelivered letter, as the log words it. */
+const UNDELIVERED: Record<Exclude<Delivery, "sent">, string> = {
+  disabled: "SMTP not configured",
+  withheld: "recipient is not in email.allowedRecipients",
+  failed: "email send failed",
+};
+
+/**
+ * Hand a letter to the mail server. The ONLY place that does: the check of the recipient lives
+ * here, so no kind of letter can go around it.
+ *
+ * @param what Kind of the letter, as the log names it.
+ * @param letter The letter.
+ * @returns What happened; the caller decides what else to log about a letter that did not go out.
+ */
+async function deliver(what: string, letter: Letter): Promise<Delivery> {
+  const transport = getTransporter();
+  if (!transport) return "disabled";
+  if (!isAllowedRecipient(letter.to)) return "withheld";
+  try {
+    await transport.sendMail({ from: `"${appName()}" <${fromAddress()}>`, ...letter });
+    logger.info(`${what} sent to ${letter.to}`);
+    return "sent";
+  } catch (error) {
+    logger.error(`Failed to send: ${what}: ${(error as Error).message}`);
+    return "failed";
+  }
+}
+
 /** Product name used in subjects/sender, read at send time. */
 function appName(): string {
   return config.server.appName;
@@ -39,6 +95,18 @@ function appName(): string {
 /** Envelope "from" address (falls back to the SMTP user), read at send time. */
 function fromAddress(): string {
   return config.email.from || config.email.auth.user;
+}
+
+/**
+ * Print the day of a term in Russian. The day is taken apart from the time zone first: a stored day
+ * is midnight UTC, and formatted as a moment it would read as the day before west of Greenwich.
+ *
+ * @param date A term as stored, or the moment a link stops working.
+ * @param month `long` — «31 декабря 2026 г.», `2-digit` — «31.12.2026».
+ */
+function printDay(date: Date, month: "long" | "2-digit"): string {
+  return new Date(`${calendarDayOf(date)}T00:00:00Z`)
+    .toLocaleDateString("ru-RU", { day: "2-digit", month, year: "numeric", timeZone: "UTC" });
 }
 
 /**
@@ -63,7 +131,7 @@ function mayLogEntryLink(): boolean {
 }
 
 /**
- * Record a password letter that did not go out (FIX-003).
+ * Record a letter with a link that did not go out (FIX-003).
  *
  * The fact and a recognisable recipient are always written: that is what an operator acts on. The
  * link is written in development only ({@link mayLogEntryLink}): it stays valid after the failure,
@@ -72,10 +140,10 @@ function mayLogEntryLink(): boolean {
  * @param what Kind of the letter, as the log names it.
  * @param to Recipient; only the masked form reaches the log.
  * @param link The link the letter carried.
- * @param why Short reason: "SMTP not configured" or "email send failed".
+ * @param why What happened to the letter.
  */
-function logUndeliveredLink(what: string, to: string, link: string, why: string): void {
-  logger.warn(`${what} was not delivered (${why}), recipient: ${maskEmail(to)}`, "email");
+function logUndeliveredLink(what: string, to: string, link: string, why: Exclude<Delivery, "sent">): void {
+  logger.warn(`${what} was not delivered (${UNDELIVERED[why]}), recipient: ${maskEmail(to)}`, "email");
   if (mayLogEntryLink()) logger.warn(`${what}: ${link}`, "email");
 }
 
@@ -122,14 +190,7 @@ export async function sendPasswordResetEmail(
   resetLink: string,
   userName?: string
 ): Promise<boolean> {
-  const transport = getTransporter();
   const APP_NAME = appName();
-  const SMTP_FROM = fromAddress();
-
-  if (!transport) {
-    logUndeliveredLink("Password reset link", to, resetLink, "SMTP not configured");
-    return false;
-  }
 
   const html = `
 <!DOCTYPE html>
@@ -194,21 +255,10 @@ ${resetLink}
 © ${new Date().getFullYear()} ${APP_NAME}
   `;
 
-  try {
-    await transport.sendMail({
-      from: `"${APP_NAME}" <${SMTP_FROM}>`,
-      to,
-      subject: `Сброс пароля - ${APP_NAME}`,
-      text,
-      html,
-    });
-    logger.info(`Password reset email sent to ${to}`);
-    return true;
-  } catch (error) {
-    logger.error("Failed to send password reset email: " + (error as Error).message);
-    logUndeliveredLink("Password reset link", to, resetLink, "email send failed");
-    return false;
-  }
+  const outcome = await deliver("Password reset email", { to, subject: `Сброс пароля - ${APP_NAME}`, text, html });
+  if (outcome === "sent") return true;
+  logUndeliveredLink("Password reset link", to, resetLink, outcome);
+  return false;
 }
 
 export async function sendAssignmentEmail(opts: {
@@ -231,14 +281,13 @@ export async function sendAssignmentEmail(opts: {
    * spelling out the protection in it is pointless disclosure).
    */
   magicLink?: string;
+  /** When `magicLink` stops working. Not the due date: the operator sets the two apart. */
+  linkExpiresAt?: Date | null;
 }): Promise<boolean> {
-  const transport = getTransporter();
   const APP_NAME = appName();
-  const SMTP_FROM = fromAddress();
 
-  const dueDateStr = opts.dueDate
-    ? opts.dueDate.toLocaleDateString("ru-RU", { day: "2-digit", month: "long", year: "numeric" })
-    : null;
+  const dueDateStr = opts.dueDate ? printDay(opts.dueDate, "long") : null;
+  const linkTerm = opts.linkExpiresAt ? ` Ссылка действительна до ${printDay(opts.linkExpiresAt, "long")}` : "";
 
   // No magic link was minted for this recipient: point at the TEST itself
   // (PRD-28 раздел 6) rather than the general login page — the recipient signs
@@ -248,7 +297,7 @@ export async function sendAssignmentEmail(opts: {
   const ctaHref = opts.magicLink ?? `${appBaseUrl()}/learner/test/${opts.testId}`;
 
   /**
-   * Record a letter that did not go out, in the two ways it can fail to.
+   * Record a letter that did not go out because the mail is off or broken.
    *
    * The recipient and the test are always written — that is what makes the
    * failure actionable. The destination is written only when it is not a
@@ -268,11 +317,6 @@ export async function sendAssignmentEmail(opts: {
     logger.info("===========================================");
   };
 
-  if (!transport) {
-    logUndelivered("SMTP not configured");
-    return false;
-  }
-
   // The call-to-action block: unchanged (byte-for-byte) when a magic link was
   // minted; falls back to a plain login CTA otherwise, with no hint of why.
   const ctaHtmlBlock = hasMagicLink
@@ -285,7 +329,7 @@ export async function sendAssignmentEmail(opts: {
         ${ctaHref}
       </p>
       <div class="warning">
-        ⚠️ Ссылка персональная — не передавайте её другим людям.${dueDateStr ? ` Ссылка действительна до ${dueDateStr}.` : ""}
+        ⚠️ Ссылка персональная — не передавайте её другим людям.${linkTerm}
       </div>`
     : `<p>Для прохождения теста нажмите на кнопку ниже:</p>
       <p style="text-align: center;">
@@ -339,7 +383,7 @@ export async function sendAssignmentEmail(opts: {
     ? `Для прохождения перейдите по ссылке (пароль не требуется):
 ${ctaHref}
 
-Ссылка персональная — не передавайте её другим.`
+Ссылка персональная — не передавайте её другим.${linkTerm}`
     : `Для прохождения теста перейдите по ссылке:
 ${ctaHref}
 
@@ -359,21 +403,14 @@ ${ctaTextBlock}
 © ${new Date().getFullYear()} ${APP_NAME}
   `;
 
-  try {
-    await transport.sendMail({
-      from: `"${APP_NAME}" <${SMTP_FROM}>`,
-      to: opts.to,
-      subject: `Вам назначен тест: ${opts.testTitle}`,
-      text,
-      html,
-    });
-    logger.info(`Assignment email sent to ${opts.to} for test "${opts.testTitle}"`);
-    return true;
-  } catch (error) {
-    logger.error("Failed to send assignment email: " + (error as Error).message);
-    logUndelivered("email send failed");
-    return false;
-  }
+  const outcome = await deliver(`Assignment email for test "${opts.testTitle}"`, {
+    to: opts.to, subject: `Вам назначен тест: ${opts.testTitle}`, text, html,
+  });
+  if (outcome === "sent") return true;
+  // On a stand the address belongs to a real person who was never meant to be written to.
+  if (outcome === "withheld") logUndeliveredLink("Assignment link", opts.to, ctaHref, outcome);
+  else logUndelivered(UNDELIVERED[outcome]);
+  return false;
 }
 
 export async function sendInviteEmail(opts: {
@@ -382,14 +419,7 @@ export async function sendInviteEmail(opts: {
   inviteLink: string;
   inviterName?: string;
 }): Promise<boolean> {
-  const transport = getTransporter();
   const APP_NAME = appName();
-  const SMTP_FROM = fromAddress();
-
-  if (!transport) {
-    logUndeliveredLink("Invite link", opts.to, opts.inviteLink, "SMTP not configured");
-    return false;
-  }
 
   const html = `
 <!DOCTYPE html>
@@ -469,21 +499,10 @@ ${opts.inviteLink}
 © ${new Date().getFullYear()} ${APP_NAME}
   `;
 
-  try {
-    await transport.sendMail({
-      from: `"${APP_NAME}" <${SMTP_FROM}>`,
-      to: opts.to,
-      subject: `Приглашение в ${APP_NAME}`,
-      text,
-      html,
-    });
-    logger.info(`Invite email sent to ${opts.to}`);
-    return true;
-  } catch (error) {
-    logger.error("Failed to send invite email: " + (error as Error).message);
-    logUndeliveredLink("Invite link", opts.to, opts.inviteLink, "email send failed");
-    return false;
-  }
+  const outcome = await deliver("Invite email", { to: opts.to, subject: `Приглашение в ${APP_NAME}`, text, html });
+  if (outcome === "sent") return true;
+  logUndeliveredLink("Invite link", opts.to, opts.inviteLink, outcome);
+  return false;
 }
 
 export async function verifySmtpConnection(): Promise<boolean> {
@@ -511,18 +530,9 @@ export async function sendReviewInviteEmail(opts: {
   magicLink: string;
   expiresAt: Date;
 }): Promise<boolean> {
-  const transport = getTransporter();
   const APP_NAME = appName();
-  const SMTP_FROM = fromAddress();
 
-  if (!transport) {
-    // Рабочее окружение ссылку в журнал НЕ пишет (урок PRD-28): файл журнала с
-    // сотнями рабочих входов — это утечка. В журнал идёт только факт.
-    logger.info(`Review invite prepared for ${opts.to} (SMTP not configured)`);
-    return false;
-  }
-
-  const until = opts.expiresAt.toLocaleDateString("ru-RU");
+  const until = printDay(opts.expiresAt, "2-digit");
   const html = `
 <!DOCTYPE html>
 <html>
@@ -554,17 +564,10 @@ export async function sendReviewInviteEmail(opts: {
 </body>
 </html>`;
 
-  try {
-    await transport.sendMail({
-      from: SMTP_FROM,
-      to: opts.to,
-      subject: `Тест «${opts.testTitle}» — на рецензирование`,
-      html,
-    });
-    logger.info(`Review invite sent to ${opts.to} for test "${opts.testTitle}"`);
-    return true;
-  } catch (error) {
-    logger.error("Review invite email error: " + (error as Error).message);
-    return false;
-  }
+  const outcome = await deliver(`Review invite for test "${opts.testTitle}"`, {
+    to: opts.to, subject: `Тест «${opts.testTitle}» — на рецензирование`, html,
+  });
+  if (outcome === "sent") return true;
+  logUndeliveredLink("Review link", opts.to, opts.magicLink, outcome);
+  return false;
 }

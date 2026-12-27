@@ -74,6 +74,23 @@ describe("buildPeople", () => {
     expect(result.activeAssignments).toBe(1);
   });
 
+  it("keeps an assignment active through the end of its last day", async () => {
+    // What the date field sends: midnight UTC of the day. The clock stands at noon of that day.
+    const today = new Date("2026-09-14T00:00:00Z");
+    const yesterday = new Date("2026-09-13T00:00:00Z");
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date(2026, 8, 14, 12) });
+    storageMock.getAllAssignments.mockResolvedValue([
+      { id: "a1", testId: "t1", userId: "u1", groupId: null, dueDate: today },
+      { id: "a2", testId: "t2", userId: "u2", groupId: null, dueDate: yesterday },
+    ]);
+
+    try {
+      expect((await buildPeople()).activeAssignments).toBe(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("counts «not started» only for personal assignments, never for group ones", async () => {
     storageMock.getAllAssignments.mockResolvedValue([
       { id: "a1", testId: "t1", userId: "u1", groupId: null, dueDate: null },
