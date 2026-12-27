@@ -238,6 +238,15 @@ describe("SCORM start screen — re-entry into the same learning («Просмо
     expect(ctx.course.subtitle).toBe("Попытка 1 из 1");
   });
 
+  it("the prior result of an adaptive test carries no verdict", () => {
+    const facts = { maxAttempts: 3, attemptsUsed: 1, best, intervalAllowed: true };
+    const standard = makeRuntime(facts);
+    expect(standard.buildScormStartContext().state.priorResult).toMatchObject({ verdictLabel: "не пройдено", verdictClass: "prior-fail" });
+    const adaptive = makeRuntime(facts);
+    adaptive.TEST_DATA.mode = "adaptive";
+    expect(adaptive.buildScormStartContext().state.priorResult).toMatchObject({ verdictLabel: "", verdictClass: "" });
+  });
+
   it("attempts remain: the hour interval still holds the next one back", () => {
     const rt = makeRuntime({ maxAttempts: 3, attemptsUsed: 1, best, intervalAllowed: false });
     const ctx = rt.buildScormStartContext();

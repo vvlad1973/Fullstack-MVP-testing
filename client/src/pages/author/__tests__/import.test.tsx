@@ -299,7 +299,7 @@ describe("<ImportPage /> — книга с целевым тестом", () => {
     fireEvent.click(screen.getByText("Выберите тест или создайте новый"));
     fireEvent.change(await screen.findByPlaceholderText("Поиск по названию теста"), { target: { value: "аттес" } });
 
-    expect(screen.getByRole("option", { name: "Аттестация" })).toBeInTheDocument();
+    expect(await screen.findByRole("option", { name: "Аттестация" })).toBeInTheDocument();
     expect(screen.queryByRole("option", { name: "Стресс-опросник" })).toBeNull();
   });
 

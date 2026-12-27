@@ -12,7 +12,7 @@
  * оценивания — что считать результатом, вердиктом и исходом.
  */
 
-import { hasPronouncedVerdict, nothingToGrade } from "@shared/scoring/pass-rule";
+import { gradedUnits, hasPronouncedVerdict, modePronouncesVerdict, nothingToGrade } from "@shared/scoring/pass-rule";
 import { ORG_FIELDS, normalizeOrgValue, orgValueKey, type OrgField } from "@shared/org-fields";
 
 import { storage } from "../../storage";
@@ -198,25 +198,6 @@ function possiblePointsOf(result: unknown): number | undefined {
 }
 
 /**
- * Единицы оценивания прохождения: достижимые баллы, а где их не записали — сам факт
- * посчитанного процента. У теста без проходного балла не считается ни то, ни другое.
- *
- * @param possiblePoints достижимые баллы из строки
- * @param percent посчитанный процент, если он есть
- * @param gradedTest объявляет ли тест проходной балл
- */
-function gradedUnits(
-  possiblePoints: number | null | undefined,
-  percent: number | null | undefined,
-  gradedTest: boolean | undefined,
-): number {
-  // Записанные баллы — прямой ответ, включая ноль: он и означает «оценивать было нечего».
-  if (possiblePoints !== null && possiblePoints !== undefined) return possiblePoints;
-  if (gradedTest === false) return 0;
-  return percent !== null && percent !== undefined ? 1 : 0;
-}
-
-/**
  * Выданные варианты веб-попытки картой «тема -> вариант».
  *
  * Пин лежит ПОСЕКЦИОННО (`variant_json.sections[].formId`, PRD-17 BR-12) — именно так его
@@ -320,12 +301,12 @@ export const toObservation = {
     // `totalPossiblePoints`, и требовать их значило бы выкинуть их результат из средних.
     // Но у теста без проходного балла ноль процентов не результат, а отсутствие оценивания
     // (PRD-29 §6.7), поэтому признак теста перевешивает содержимое строки.
-    // Адаптивное прохождение судят подтверждённые уровни, а не доля баллов: вердикт у него
-    // есть всегда, хотя процента может не быть вовсе (то же правило, что в `gradingOf`).
-    const adaptive = result?.mode === "adaptive";
+    // Адаптивное прохождение оценивается уровнями, а не долей баллов, и вердикта не несёт:
+    // «не сдан» у него не бывает (то же правило, что в `gradingOf`).
+    const adaptive = !modePronouncesVerdict(result?.mode);
     const gradedPoints = gradedUnits(possiblePoints, result?.overallPercent, ctx.gradedTest);
     const scored = finished && (adaptive || !nothingToGrade(gradedPoints));
-    const pronounced = finished && (adaptive || hasPronouncedVerdict(ctx.gradedTest, gradedPoints));
+    const pronounced = finished && !adaptive && hasPronouncedVerdict(ctx.gradedTest, gradedPoints);
     const passed = pronounced ? result?.overallPassed ?? null : null;
 
     const participant = attemptParticipant(
@@ -366,10 +347,10 @@ export const toObservation = {
     // То же правило, что у веба: телеметрия не всегда сообщает `max_points`, и процент
     // остаётся признаком того, что оценивание было.
     const possiblePoints = gradedUnits(row.maxPoints, row.resultPercent, ctx.gradedTest);
-    // The same rule as for a web attempt: the confirmed levels judge an adaptive passage.
+    // The same rule as for a web attempt: an adaptive passage ends with levels and has no verdict.
     const adaptive = ctx.adaptiveTest === true;
     const scored = finished && (adaptive || !nothingToGrade(possiblePoints));
-    const pronounced = finished && (adaptive || hasPronouncedVerdict(ctx.gradedTest, possiblePoints));
+    const pronounced = finished && !adaptive && hasPronouncedVerdict(ctx.gradedTest, possiblePoints);
     const passed = pronounced ? row.resultPassed ?? null : null;
     const participant = attemptParticipant(row, ctx.users);
 
@@ -638,9 +619,17 @@ async function normalise(
 ): Promise<Observation[]> {
   if (web.length === 0 && lms.length === 0) return [];
 
+  // Пакет — путь к тесту у ЖИВОЙ телеметрии: `/start` пишет строку без `test_id`. Нужен до чтения
+  // тестов: режим и порог такой строки — тоже свойства теста, найденного через пакет.
+  const needsPackage = lms.some(r => !r.testId && r.packageId);
+  const packages = needsPackage
+    ? new Map((await storage.getScormPackages()).map(p => [p.id, { testId: p.testId }]))
+    : new Map<string, { testId: string | null }>();
+  const testIdOf = (row: (typeof lms)[number]) => attemptTestId(row, packages);
+
   const testIds = new Set<string>([
     ...web.map(r => r.testId),
-    ...lms.map(r => r.testId).filter((id): id is string => !!id),
+    ...lms.map(testIdOf).filter((id): id is string => !!id),
   ]);
   // Тесты спрашиваются поимённо: выборка редко шире нескольких тестов, а чтение всего
   // справочника ради двух строк — то самое «загрузить таблицу целиком», от которого уходим.
@@ -662,20 +651,17 @@ async function normalise(
     }]),
   );
 
-  // Пакет — запасной путь к тесту у строк телеметрии, которым backfill ничего не нашёл.
-  const needsPackage = lms.some(r => !r.testId && r.packageId);
-  const packages = needsPackage
-    ? new Map((await storage.getScormPackages()).map(p => [p.id, { testId: p.testId }]))
-    : new Map<string, { testId: string | null }>();
-
   return [
     ...web.map(row => toObservation.web(row, { users, gradedTest: graded.get(row.testId) })),
-    ...lms.map(row => toObservation.lms(row, {
-      users,
-      packages,
-      gradedTest: row.testId ? graded.get(row.testId) : undefined,
-      adaptiveTest: !!row.testId && adaptiveTests.has(row.testId),
-    })),
+    ...lms.map(row => {
+      const testId = testIdOf(row);
+      return toObservation.lms(row, {
+        users,
+        packages,
+        gradedTest: testId ? graded.get(testId) : undefined,
+        adaptiveTest: !!testId && adaptiveTests.has(testId),
+      });
+    }),
   ];
 }
 

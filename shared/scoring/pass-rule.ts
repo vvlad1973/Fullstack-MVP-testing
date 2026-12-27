@@ -170,6 +170,30 @@ export function hasGradedScore(thresholdDeclared: boolean | undefined, possibleP
 }
 
 /**
+ * How much of a stored passage was graded, in points — the input of {@link nothingToGrade} and
+ * {@link hasPronouncedVerdict} for a row read back from the database.
+ *
+ * Recorded points are the direct answer, zero included: zero MEANS there was nothing to grade. Part
+ * of the rows carries no possible points, only a percent; the percent then proves that grading took
+ * place — unless the test declares no threshold, where zero percent is not a result (PRD-29 §6.7).
+ * The passage registry and the attempt details both ask here, so they cannot disagree on one row.
+ *
+ * @param possiblePoints possible points of the row, absent when not recorded
+ * @param percent recorded percent, absent when nothing was computed
+ * @param thresholdDeclared whether the test declares an overall threshold; `undefined` — unknown
+ * @returns graded points, `1` when only the fact of grading is known, `0` when nothing was graded
+ */
+export function gradedUnits(
+  possiblePoints: number | null | undefined,
+  percent: number | null | undefined,
+  thresholdDeclared: boolean | undefined,
+): number {
+  if (possiblePoints !== null && possiblePoints !== undefined) return possiblePoints;
+  if (thresholdDeclared === false) return 0;
+  return percent !== null && percent !== undefined ? 1 : 0;
+}
+
+/**
  * Was a VERDICT actually pronounced on this run (PRD-29 §6.7)?
  *
  * The same question as {@link hasGradedScore} with ONE deliberate difference: an
@@ -181,4 +205,31 @@ export function hasGradedScore(thresholdDeclared: boolean | undefined, possibleP
  */
 export function hasPronouncedVerdict(thresholdDeclared: boolean | undefined, possiblePoints: number): boolean {
   return !(nothingToGrade(possiblePoints) || thresholdDeclared === false);
+}
+
+/**
+ * Does a run of this mode pronounce a pass / fail verdict at all?
+ *
+ * An adaptive test MEASURES: its outcome is the level of the assessed competence, and it knows no
+ * «failed» (owner's decision, 2026-12-27). Whatever a stored row says — older attempts and older
+ * packages do carry a flag that means «every topic confirmed a level» — nobody may read it as
+ * «Сдан / Не сдан». Every host asks here instead of testing the mode on its own.
+ *
+ * @param mode mode of the run or of its test; unknown reads as an ordinary test
+ * @returns `false` for an adaptive run only
+ */
+export function modePronouncesVerdict(mode: string | null | undefined): boolean {
+  return mode !== "adaptive";
+}
+
+/**
+ * The verdict a stored attempt result carries.
+ *
+ * @param result `attempts.result_json`, of any mode; `null` for a run still in progress
+ * @returns `null` when there is none: no result, no flag, or an adaptive run
+ */
+export function storedVerdict(result: unknown): boolean | null {
+  const stored = result as { mode?: string; overallPassed?: unknown } | null | undefined;
+  if (!stored || !modePronouncesVerdict(stored.mode)) return null;
+  return typeof stored.overallPassed === "boolean" ? stored.overallPassed : null;
 }

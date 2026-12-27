@@ -1,7 +1,7 @@
 import type { Request } from "express";
 import { readableTestScope } from "../../services/test-access";
 import { storage } from "../../storage";
-import { resolveOverallRule, nothingToGrade, hasPronouncedVerdict } from "@shared/scoring/pass-rule";
+import { gradedUnits, resolveOverallRule, nothingToGrade, hasPronouncedVerdict, modePronouncesVerdict } from "@shared/scoring/pass-rule";
 import { isMeasurementOnly, isTextEntry, hasBlanks, isOpenText, isSimulation } from "@shared/questions/question-type";
 import { describeRuleSet } from "@shared/answer-check/describe";
 import type { AnswerRuleSet } from "@shared/answer-check";
@@ -297,12 +297,10 @@ export function measureCells(catalogue: MeasureCatalogue, result: unknown): Arra
  * awards points under an explicit «no threshold» still produced real scores, and
  * hiding them from the analyst would lose data, not a lie.
  *
- * ADAPTIVE runs are exempt from both gates and keep exactly today's behaviour: their
- * verdict is pronounced by the confirmed LEVELS, not by points
- * (`buildAdaptiveResult`), and their stored result carries no `totalPossiblePoints`
- * at all — 49 of the 72 finished attempts in the reference database are of this
- * shape, and feeding the points gate with the absent field would silence every one
- * of them.
+ * ADAPTIVE runs answer both questions by themselves. They ARE scored — the ladder checks
+ * the answers, though their stored result carries no `totalPossiblePoints` and the points
+ * gate would silence them — and they pronounce NO verdict: the outcome is the level reached
+ * (`modePronouncesVerdict`).
  *
  * @param result The attempt's stored result; `null` for a run still in progress.
  * @param thresholdDeclared Whether the TEST declares an overall threshold;
@@ -312,8 +310,8 @@ export function gradingOf(
   result: (Partial<AttemptResult> & { mode?: string }) | null | undefined,
   thresholdDeclared: boolean | undefined,
 ): { scored: boolean; verdictPronounced: boolean } {
-  if (result?.mode === "adaptive") return { scored: true, verdictPronounced: true };
-  const possiblePoints = result?.totalPossiblePoints ?? 0;
+  if (!modePronouncesVerdict(result?.mode)) return { scored: true, verdictPronounced: false };
+  const possiblePoints = gradedUnits(result?.totalPossiblePoints, result?.overallPercent, thresholdDeclared);
   return {
     scored: !nothingToGrade(possiblePoints),
     verdictPronounced: hasPronouncedVerdict(thresholdDeclared, possiblePoints),

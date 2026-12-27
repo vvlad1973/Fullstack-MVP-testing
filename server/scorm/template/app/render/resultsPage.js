@@ -492,7 +492,13 @@ function finishScormAdaptive(results, passedForLms, resultComputation, scaleComp
   // внутри ПОДТВЕРЖДЁННОГО уровня, а баллы (1 вопрос = 1 балл) считаются по всей
   // лестнице, поэтому `scaled` намеренно берётся от баллов: внутри одной записи
   // raw/max/scaled обязаны быть согласованы.
-  var objectives = results.topicResults.map(buildTopicObjective);
+  // Вердикта у темы нет: адаптивный тест показывает уровень, и «failed» у темы без уровня
+  // заявил бы о провале, которого он не выносит. Уровень уходит строкой `topic_<id>_level`.
+  var objectives = results.topicResults.map(function (tr) {
+    var objective = buildTopicObjective(tr);
+    objective.success = 'unknown';
+    return objective;
+  });
 
   var percentScore = Math.round(results.percent);
 

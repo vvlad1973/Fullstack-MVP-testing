@@ -218,6 +218,9 @@ function interactions(cmi: Record<string, string>) {
 }
 const levelOf = (cmi: Record<string, string>, topic: string) =>
   Object.entries(interactions(cmi)).find(([id]) => id.includes(`topic_${topic}_level`))?.[1];
+/** `success_status` of every topic objective the LMS received. */
+const objectiveStatuses = (cmi: Record<string, string>) =>
+  Object.keys(cmi).filter((k) => /^cmi\.objectives\.\d+\.success_status$/.test(k)).map((k) => cmi[k]);
 const questionCount = (cmi: Record<string, string>) =>
   Object.keys(interactions(cmi)).filter((id) => /topic-[ab]-\d+/.test(id)).length;
 
@@ -233,6 +236,7 @@ describe.each(FLOWS)("адаптивный пакет до конца, %s", (flo
     expect(cmi["cmi.score.raw"]).toBe("100");
     expect(cmi["cmi.completion_status"]).toBe("completed");
     expect(cmi["cmi.success_status"]).toBe("passed");
+    expect(objectiveStatuses(cmi)).toEqual(["unknown"]);
     expect(levelOf(cmi, A)).toContain("Продвинутый");
     expect(questionCount(cmi)).toBe(4);
   }, 60000);
@@ -249,6 +253,9 @@ describe.each(FLOWS)("адаптивный пакет до конца, %s", (flo
       [B, null, 0, 2],
     ]);
     expect(w.state.adaptiveState.result.overallPassed).toBe(false);
+    // Тема без уровня — не «failed»: вердикта адаптивный тест не выносит, курс закрыт.
+    expect(objectiveStatuses(cmi)).toEqual(["unknown", "unknown"]);
+    expect(cmi["cmi.success_status"]).toBe("passed");
     expect(levelOf(cmi, A)).toContain("Продвинутый");
     expect(levelOf(cmi, B)).toContain("Уровень не достигнут");
     expect(questionCount(cmi)).toBe(6);

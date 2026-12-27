@@ -102,15 +102,22 @@ beforeEach(async () => {
 });
 
 describe("overview of a test passed on the web and in an LMS", () => {
-  it("an adaptive test has no percent and no topic results, its verdicts count from every source", async () => {
+  it("an adaptive test has no percent, no verdict and no topic results, from any source", async () => {
     await seed("adaptive");
     const body = await overview();
 
-    expect(body.summary).toMatchObject({ totalAttempts: 3, completedAttempts: 3, avgPercent: null });
-    expect(body.summary.passRate).toBeCloseTo(200 / 3, 5);
+    expect(body.summary).toMatchObject({ totalAttempts: 3, completedAttempts: 3, avgPercent: null, passRate: null });
     expect(body.scoreDistribution.every((bucket: { count: number }) => bucket.count === 0)).toBe(true);
     expect(body.topicStats.map((topic: { inSample: number }) => topic.inSample)).toEqual([0]);
-    expect(body.passTrend).toMatchObject([{ attempts: 3, judged: 3, passed: 2 }]);
+    expect(body.passTrend).toMatchObject([{ attempts: 3, judged: 0, passed: 0 }]);
+  });
+
+  it("the registry shows no percent of an adaptive passage, whichever source it came from", async () => {
+    await seed("adaptive");
+    const res = await request(app).get(`/api/analytics/registry?testId=${TEST}&sort=result&dir=asc`);
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect(res.body.rows.map((row: { percent: number | null; outcome: string }) => [row.percent, row.outcome]))
+      .toEqual([[null, "completed"], [null, "completed"], [null, "completed"]]);
   });
 
   it("the same passages of a standard test have them all", async () => {
@@ -137,12 +144,12 @@ describe("comparison of slices (FR-07)", () => {
     expect(empty).toMatchObject({ participants: 0, passedParticipants: null, total: { percents: null } });
   });
 
-  it("an adaptive test is compared by its verdicts alone", async () => {
+  it("an adaptive test is compared without a pass criterion", async () => {
     await seed("adaptive");
     const body = await compared();
 
-    expect(body.adaptive).toBe(true);
-    expect(body.slices[0]).toMatchObject({ participants: 3, passedParticipants: 2, total: { percents: null } });
+    expect(body).toMatchObject({ adaptive: true, passCriterion: false });
+    expect(body.slices[0]).toMatchObject({ participants: 3, passedParticipants: null, total: { percents: null } });
     expect(body.slices[0].topics[0].percents).toBeNull();
   });
 });

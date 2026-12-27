@@ -15,7 +15,7 @@ import {
   type AggregateSection,
 } from "@shared/scoring/aggregate";
 import type { CorrectData, Answer } from "@shared/scoring/engine";
-import { resolveOverallRule, resolveTopicRule, type ResolvedRule } from "@shared/scoring/pass-rule";
+import { resolveOverallRule, resolveTopicRule, storedVerdict, type ResolvedRule } from "@shared/scoring/pass-rule";
 import { drawSection } from "@shared/draw/blueprint";
 import { computeWeights, weightedPick } from "@shared/draw/exposure";
 import { selectForm } from "@shared/draw/forms";
@@ -832,7 +832,7 @@ router.get("/learner/tests", requirePermission("attempts.self.read"), async (req
           assignmentId: a.assignmentId,
           finishedAt: a.finishedAt,
           // PRD-40: outcome of THIS attempt, for barrier A's outcome-split cooldown.
-          passed: (a.resultJson as AttemptResult | null)?.overallPassed ?? null,
+          passed: storedVerdict(a.resultJson),
         }));
         const completedAttempts = countAttemptsInAssignment(attemptFacts, currentAssignmentId);
 
@@ -884,7 +884,7 @@ router.get("/learner/tests", requirePermission("attempts.self.read"), async (req
           lastResult && typeof lastResult.overallPercent === "number"
             ? {
                 percent: lastResult.overallPercent,
-                passed: lastResult.overallPassed ?? null,
+                passed: storedVerdict(lastResult),
                 // PRD-31: «попытка K из M» counts inside the assignment, so it may only
                 // label a result that belongs to the CURRENT one. A result carried over
                 // from a previous assignment keeps its percent but loses the number —
@@ -999,7 +999,7 @@ router.post("/tests/:testId/attempts/start", requirePermission("attempts.take"),
         assignmentId: a.assignmentId,
         finishedAt: a.finishedAt,
         // PRD-40: outcome of THIS attempt, for barrier A's outcome-split cooldown.
-        passed: (a.resultJson as AttemptResult | null)?.overallPassed ?? null,
+        passed: storedVerdict(a.resultJson),
       }));
 
       const gate = decideRetake(retakePolicy, {
@@ -1294,7 +1294,7 @@ router.post("/tests/:testId/attempts/start-adaptive", requirePermission("attempt
         assignmentId: a.assignmentId,
         finishedAt: a.finishedAt,
         // PRD-40: outcome of THIS attempt, for barrier A's outcome-split cooldown.
-        passed: (a.resultJson as AttemptResult | null)?.overallPassed ?? null,
+        passed: storedVerdict(a.resultJson),
       }));
 
       const gate = decideRetake(retakePolicy, {
@@ -2524,7 +2524,7 @@ router.get("/attempts/:attemptId/result", requirePermission("attempts.self.read"
       assignmentId: a.assignmentId,
       finishedAt: a.finishedAt,
       // PRD-40: outcome of THIS attempt, for barrier A's outcome-split cooldown.
-      passed: (a.resultJson as AttemptResult | null)?.overallPassed ?? null,
+      passed: storedVerdict(a.resultJson),
     }));
     const completedAttempts = countAttemptsInAssignment(attemptFacts, currentAssignmentId);
     const maxAttempts = test?.maxAttempts || null;
@@ -2831,7 +2831,8 @@ router.get("/learner/attempts", requirePermission("attempts.self.read"), async (
         testVersion: attempt.testVersion,
         finishedAt: attempt.finishedAt,
         overallPercent: result?.overallPercent || 0,
-        overallPassed: result?.overallPassed || false,
+        // `null` — у адаптивной попытки вердикта нет, её итог — уровни по темам.
+        overallPassed: isAdaptive ? null : result?.overallPassed || false,
         totalEarnedPoints: result?.totalEarnedPoints || 0,
         totalPossiblePoints: result?.totalPossiblePoints || 0,
         isAdaptive,
@@ -3123,9 +3124,8 @@ async function buildAdaptiveResult(
     if (Object.keys(computation.scaleResults).length > 0) scaleResults = computation.scaleResults;
     if (Object.keys(computation.resultVariables).length > 0) resultVariables = computation.resultVariables;
     // `controls_status` is deliberately NOT applied here, unlike in the standard mode.
-    // An adaptive verdict is pronounced by the LADDER — `overallPassed` means «every
-    // topic confirmed a level» — and letting a formula overwrite it would make the
-    // level tags on the screen and the verdict above them state opposite things.
+    // An adaptive test pronounces no verdict: its outcome is the levels. `overallPassed` is only
+    // the fact «every topic confirmed a level», and a formula has nothing to overwrite here.
   }
 
   // Hoist the passthrough onto the topic result itself: `adaptiveTopicResultSchema`

@@ -338,7 +338,7 @@ router.post("/export/excel", requirePermission("analytics.export"), async (req: 
     // завершении, импорт — из блоков `topic_*` выгрузки отчёта; обе пишут их в одни колонки.
     // Слой наблюдений их не несёт: дочитываются одним запросом по выборке.
     const completedLms = observed.filter(o => (o.source === "telemetry" || o.source === "import") && o.outcome !== "incomplete");
-    const lmsOutcomes = (includeSheets.levelStats || includeSheets.recommendations) && completedLms.length
+    const lmsOutcomes = (includeSheets.attempts || includeSheets.levelStats || includeSheets.recommendations) && completedLms.length
       ? new Map((await storage.getScormAttemptOutcomes(completedLms.map(o => o.id))).map(row => [row.id, row]))
       : new Map<string, { achievedLevelsJson: unknown; failedTopicCoursesJson: unknown }>();
     // PRD-56 FR-21h: scale and indicator values the LMS runs REPORTED (telemetry, or the
@@ -470,9 +470,11 @@ router.post("/export/excel", requirePermission("analytics.export"), async (req: 
         const stored = await storedOf(o);
         const extra: unknown[] = [];
         if (adaptiveColumn) {
-          extra.push((stored?.topicResults ?? [])
-            .map(tr => `${tr.topicName}: ${tr.achievedLevelName || "—"}`)
-            .join("; "));
+          // The levels are the whole outcome of an adaptive run: the package reports them apart.
+          const levels = o.source === "web"
+            ? (stored?.topicResults ?? []).map(tr => ({ topicName: tr.topicName, levelName: tr.achievedLevelName }))
+            : jsonArray<ReportedLevel>(lmsOutcomes.get(o.id)?.achievedLevelsJson);
+          extra.push(levels.map(level => `${level.topicName || "—"}: ${level.levelName || "—"}`).join("; "));
         }
         if (singleMeasures) extra.push(...measureCells(singleMeasures, stored));
         if (topicIds.length > 0) {
@@ -489,8 +491,9 @@ router.post("/export/excel", requirePermission("analytics.export"), async (req: 
           o.startedAt ? new Date(o.startedAt).toLocaleString("ru-RU") : "",
           o.finishedAt ? new Date(o.finishedAt).toLocaleString("ru-RU") : "",
           o.durationMs === null ? "" : Math.round(o.durationMs / 1000),
-          o.percent === null ? NOT_APPLICABLE : passagePercent(o.percent),
-          ...passagePoints(o),
+          // An adaptive run ends with levels, whichever source it came from.
+          o.percent === null || o.adaptive ? NOT_APPLICABLE : passagePercent(o.percent),
+          ...(o.adaptive ? [NOT_APPLICABLE, NOT_APPLICABLE] : passagePoints(o)),
           outcomeTitle(o.outcome),
           SOURCE_TITLE[o.source],
           ...extra,

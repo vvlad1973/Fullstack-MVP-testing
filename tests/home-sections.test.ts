@@ -218,6 +218,32 @@ describe("buildAssigned", () => {
   });
 });
 
+describe("buildAssigned — cooldown split by outcome", () => {
+  const policy = {
+    enabled: true, cooldownPeriodDays: 30, cooldownByOutcome: true,
+    cooldownPeriodDaysPassed: 1, cooldownPeriodDaysFailed: 30,
+  };
+  const blocked = async (resultJson: unknown) => {
+    onNewAssignment();
+    storageMock.getAssignedTestsForUser.mockResolvedValue([{ ...t1, retakePolicyJson: policy }]);
+    storageMock.getAttemptsByUserAndTest.mockResolvedValue([
+      { id: "a1", assignmentId: "a-old", finishedAt: daysAgo(5), variantJson: null, resultJson },
+    ]);
+    return (await buildAssigned("u1")).items[0].blockedUntil;
+  };
+
+  it("an adaptive attempt has no outcome, so the longer wait applies whatever its levels are", async () => {
+    const withLevel = await blocked({ mode: "adaptive", overallPassed: true });
+    expect(withLevel).not.toBeNull();
+    expect(await blocked({ mode: "adaptive", overallPassed: false })).toBe(withLevel);
+  });
+
+  it("an ordinary attempt is still split", async () => {
+    expect(await blocked({ overallPassed: true })).toBeNull();
+    expect(await blocked({ overallPassed: false })).not.toBeNull();
+  });
+});
+
 describe("buildRecentResults", () => {
   it("returns the three most recent finished attempts, newest first", async () => {
     storageMock.getAttemptsByUser.mockResolvedValue([
@@ -235,6 +261,15 @@ describe("buildRecentResults", () => {
     expect(result.items[0].percent).toBe(90);
     expect(result.items[0].passed).toBe(true);
     expect(result.items[0].testTitle).toBe("JS");
+  });
+
+  it("an adaptive attempt has neither a percent nor a verdict", async () => {
+    storageMock.getAttemptsByUser.mockResolvedValue([
+      { id: "a1", testId: "t1", finishedAt: new Date("2026-01-01"), resultJson: { mode: "adaptive", overallPassed: false, topicResults: [] } },
+    ]);
+    storageMock.getTest.mockResolvedValue({ id: "t1", title: "JS" });
+
+    expect((await buildRecentResults("u1")).items[0]).toMatchObject({ percent: null, passed: null });
   });
 
   it("survives an attempt whose resultJson is missing", async () => {

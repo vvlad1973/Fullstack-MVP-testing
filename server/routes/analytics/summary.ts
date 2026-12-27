@@ -66,7 +66,6 @@ router.get("/summary", requirePermission("analytics.read"), async (req: Request,
       uniqueWebUsers: participantsOf(web),
       uniqueLmsUsers: participantsOf(lms),
       adaptiveAttempts: stats.adaptiveAttempts,
-      adaptivePassed: stats.adaptivePassed,
     });
   } catch (error) {
     logger.error("Summary analytics error: " + (error as Error).message, "analytics");

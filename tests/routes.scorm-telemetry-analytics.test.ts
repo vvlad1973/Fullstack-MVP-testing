@@ -271,6 +271,19 @@ describe("SCORM Telemetry — POST /scorm-telemetry/finish", () => {
     }));
   });
 
+  it("stores no verdict of an adaptive package, though the package sends one", async () => {
+    storageMock.getScormPackage.mockResolvedValue({ ...dbPkg, testMode: "adaptive" });
+    storageMock.getScormAttemptBySession.mockResolvedValue(dbScormAttempt);
+    storageMock.updateScormAttempt.mockResolvedValue({});
+    const ts = String(Date.now());
+    const data = { percent: 0, passed: false, achievedLevels: [] };
+    const sig = makeSignature("pkg1", "sess1", ts, data);
+    const res = await request(app).post("/api/scorm-telemetry/finish")
+      .send({ packageId: "pkg1", sessionId: "sess1", signature: sig, timestamp: ts, data });
+    expect(res.status).toBe(200);
+    expect(storageMock.updateScormAttempt).toHaveBeenCalledWith("satmp1", expect.objectContaining({ resultPassed: null }));
+  });
+
   it("returns 404 when attempt not found", async () => {
     storageMock.getScormPackage.mockResolvedValue(dbPkg);
     storageMock.getScormAttemptBySession.mockResolvedValue(undefined);
@@ -511,11 +524,27 @@ describe("Analytics — SCORM routes", () => {
     storageMock.getScormPackages.mockResolvedValue([dbPkg]);
     storageMock.getScormAttempt.mockResolvedValue(attempt);
     storageMock.getScormPackage.mockResolvedValue(dbPkg);
+    storageMock.getTest.mockResolvedValue({ id: "test1", title: "Test 1", mode: "standard" });
     storageMock.getScormAnswersByAttempt.mockResolvedValue([]);
     const list = await asAuthor(request(app).get("/api/analytics/scorm-attempts"));
     const details = await asAuthor(request(app).get("/api/analytics/scorm-attempts/satmp1"));
     expect(list.body[0].resultPercent).toBe(69.6);
     expect(details.body).toMatchObject({ overallPercent: 69.6, earnedPoints: 6.96, passed: false });
+  });
+
+  it("an adaptive passage has no verdict, whatever the package has sent", async () => {
+    const attempt = { ...finishedScormAttempt, resultPassed: false };
+    const pkg = { ...dbPkg, testMode: "adaptive" };
+    storageMock.getAllScormAttempts.mockResolvedValue([attempt]);
+    storageMock.getScormPackages.mockResolvedValue([pkg]);
+    storageMock.getScormAttempt.mockResolvedValue(attempt);
+    storageMock.getScormPackage.mockResolvedValue(pkg);
+    storageMock.getTest.mockResolvedValue({ id: "test1", title: "Test 1", mode: "adaptive" });
+    storageMock.getScormAnswersByAttempt.mockResolvedValue([]);
+    const list = await asAuthor(request(app).get("/api/analytics/scorm-attempts"));
+    const details = await asAuthor(request(app).get("/api/analytics/scorm-attempts/satmp1"));
+    expect(list.body[0].resultPassed).toBeNull();
+    expect(details.body).toMatchObject({ testMode: "adaptive", passed: null, verdictPronounced: false });
   });
 
   it("GET /scorm-attempts — returns 401 when not authenticated", async () => {

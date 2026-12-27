@@ -19,6 +19,11 @@ import {
   Text,
 } from "@skillum/ui-kit";
 
+/** A whole percent; a dash when no attempt of the period has such a number (adaptive tests only). */
+function wholePercent(value: number | null): string {
+  return value === null ? "—" : `${value}%`;
+}
+
 /**
  * The «Сводка» section.
  *
@@ -28,7 +33,7 @@ import {
 export function SummaryStrip({
   data,
 }: {
-  data: { attempts30d: number; passRate: number; avgPercent: number; activeUsers: number };
+  data: { attempts30d: number; passRate: number | null; avgPercent: number | null; activeUsers: number };
 }) {
   const [, navigate] = useLocation();
 
@@ -38,8 +43,8 @@ export function SummaryStrip({
       <CardBody>
         <Grid cols={2} gap={3}>
           <CardKpi label="Попытки" value={data.attempts30d} data-testid="home-summary-attempts" />
-          <CardKpi label="Доля сдачи" value={`${data.passRate}%`} data-testid="home-summary-pass-rate" />
-          <CardKpi label="Средний процент" value={`${data.avgPercent}%`} data-testid="home-summary-avg" />
+          <CardKpi label="Доля сдачи" value={wholePercent(data.passRate)} data-testid="home-summary-pass-rate" />
+          <CardKpi label="Средний процент" value={wholePercent(data.avgPercent)} data-testid="home-summary-avg" />
           <CardKpi label="Активные пользователи" value={data.activeUsers} data-testid="home-summary-users" />
         </Grid>
       </CardBody>

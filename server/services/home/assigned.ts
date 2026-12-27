@@ -11,6 +11,7 @@ import { scenariosByTest, testContentCount } from "../test-content-count";
 import { decideRetake, countAttemptsInAssignment } from "../retake-gate";
 import type { RetakePolicy, AttemptResult } from "@shared/schema";
 import type { AssignedTestItem, RecentResultItem } from "@shared/home/contract";
+import { modePronouncesVerdict, storedVerdict } from "@shared/scoring/pass-rule";
 
 /** How many assigned tests the section shows before «показать все» (FR-07). */
 const ASSIGNED_LIMIT = 4;
@@ -62,7 +63,7 @@ export async function buildAssigned(
         assignmentId: a.assignmentId,
         finishedAt: a.finishedAt,
         // PRD-40: outcome of THIS attempt, for barrier A's outcome-split cooldown.
-        passed: (a.resultJson as AttemptResult | null)?.overallPassed ?? null,
+        passed: storedVerdict(a.resultJson),
       }));
 
       const gate = decideRetake(test.retakePolicyJson as RetakePolicy | null, {
@@ -121,8 +122,10 @@ export async function buildRecentResults(userId: string): Promise<{ items: Recen
         attemptId: attempt.id,
         testTitle: test?.title ?? DELETED_TEST_TITLE,
         finishedAt: new Date(attempt.finishedAt as Date).toISOString(),
-        percent: typeof result?.overallPercent === "number" ? result.overallPercent : 0,
-        passed: result?.overallPassed ?? null,
+        percent: modePronouncesVerdict((result as { mode?: string } | null)?.mode)
+          ? (typeof result?.overallPercent === "number" ? result.overallPercent : 0)
+          : null,
+        passed: storedVerdict(result),
       };
       return item;
     }),

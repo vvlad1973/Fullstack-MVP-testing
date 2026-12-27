@@ -163,6 +163,16 @@ describe("RecentResultsSection", () => {
     expect(screen.getByTestId("home-results-history")).toBeInTheDocument();
   });
 
+  it("an adaptive attempt shows a dash and no pass label", () => {
+    render(
+      <RecentResultsSection
+        items={[{ attemptId: "at-1", testTitle: "Адаптивный", finishedAt: "2026-07-02T09:30:00.000Z", percent: null, passed: null }]}
+      />,
+    );
+    expect(screen.getByText("—")).toBeInTheDocument();
+    expect(screen.queryByText(/ачёт/)).toBeNull();
+  });
+
   it("shows the empty state without an action but keeps the history link", () => {
     render(<RecentResultsSection items={[]} />);
     expect(screen.getByText("Вы ещё не проходили тестов")).toBeInTheDocument();
@@ -219,6 +229,12 @@ describe("MyTopicsSection", () => {
 });
 
 describe("SummaryStrip", () => {
+  it("prints a dash when no attempt has a verdict or a percent", () => {
+    render(<SummaryStrip data={{ attempts30d: 3, passRate: null, avgPercent: null, activeUsers: 1 }} />);
+    expect(screen.getByTestId("home-summary-pass-rate")).toHaveTextContent("—");
+    expect(screen.getByTestId("home-summary-avg")).toHaveTextContent("—");
+  });
+
   it("shows four numbers and no chart at all", () => {
     const { container } = render(
       <SummaryStrip data={{ attempts30d: 1284, passRate: 78, avgPercent: 71, activeUsers: 342 }} />,

@@ -199,7 +199,9 @@ router.get("/registry", requirePermission("analytics.read"), async (req: Request
         startedAt: row.startedAt,
         finishedAt: row.finishedAt,
         durationMs: row.durationMs,
-        percent: row.percent,
+        // Итог адаптивного прохождения — уровень: доля баллов лестницы, которую шлёт пакет, рядом с
+        // прочерком веб-попытки читалась бы как провал.
+        percent: row.adaptive ? null : row.percent,
         passed: row.passed,
         outcome: row.outcome,
         source: row.source,

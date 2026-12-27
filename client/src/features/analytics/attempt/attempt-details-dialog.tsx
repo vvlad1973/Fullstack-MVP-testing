@@ -256,7 +256,13 @@ interface AttemptDetail {
   overallPercent: number;
   earnedPoints: number;
   possiblePoints: number;
-  passed: boolean;
+  passed: boolean | null;
+  /** The passage took place; `false` — started and left. */
+  finished: boolean;
+  /** Points or percent were graded at all: a questionnaire has none. */
+  scored: boolean;
+  /** «Сдан / Не сдан» was pronounced (PRD-29 §6.7); `false` — `passed` means nothing. */
+  verdictPronounced: boolean;
   answers: DetailedAnswer[];
   topicResults: TopicResult[];
   achievedLevels?: AchievedLevel[];
@@ -577,21 +583,36 @@ export function AttemptDetailsDialog({
         <Card>
           <CardHeader title="Результат" />
           <CardBody>
-            {details.testMode === "adaptive" ? (
+            {!details.finished ? (
+              <Tag variant="outline">НЕ ЗАВЕРШЁН</Tag>
+            ) : details.testMode === "adaptive" ? (
               <Cluster gap={4}>
                 <Tag tone="info"><CheckCircle />ЗАВЕРШЁН</Tag>
-                <Text variant="body-s" tone="muted">Результаты по достигнутым уровням — см. ниже</Text>
+                {(details.achievedLevels?.length ?? 0) > 0 && (
+                  <Text variant="body-s" tone="muted">Результаты по достигнутым уровням — см. ниже</Text>
+                )}
               </Cluster>
             ) : (
               <Cluster gap={4}>
-                <Stack gap={1} align="center">
-                  <Text variant="display-m" weight="bold">{formatPercent(details.overallPercent)}</Text>
-                  <Text variant="body-s" tone="muted">{formatPointsOf(details.earnedPoints, details.possiblePoints)}</Text>
-                </Stack>
-                <Box grow>
-                  <ProgressBar value={details.overallPercent} tone={details.passed ? "success" : "error"} size="m" hideHeader />
-                </Box>
-                {details.passed ? (
+                {details.scored && (
+                  <>
+                    <Stack gap={1} align="center">
+                      <Text variant="display-m" weight="bold">{formatPercent(details.overallPercent)}</Text>
+                      <Text variant="body-s" tone="muted">{formatPointsOf(details.earnedPoints, details.possiblePoints)}</Text>
+                    </Stack>
+                    <Box grow>
+                      <ProgressBar
+                        value={details.overallPercent}
+                        tone={!details.verdictPronounced ? "accent" : details.passed ? "success" : "error"}
+                        size="m"
+                        hideHeader
+                      />
+                    </Box>
+                  </>
+                )}
+                {!details.verdictPronounced ? (
+                  <Tag tone="info"><CheckCircle />ЗАВЕРШЁН</Tag>
+                ) : details.passed ? (
                   <Tag tone="success"><CheckCircle />СДАН</Tag>
                 ) : (
                   <Tag tone="error" variant="solid"><XCircle />НЕ СДАН</Tag>
@@ -611,7 +632,7 @@ export function AttemptDetailsDialog({
                   <Box key={level.topicId} pad={4} surface="muted" radius="l">
                     <Cluster justify="between">
                       <Text weight="medium">{level.topicName}</Text>
-                      <Tag variant="outline">{level.levelName || `Уровень ${(level.levelIndex || 0) + 1}`}</Tag>
+                      <Tag variant="outline">{level.levelName || (level.levelIndex == null ? "Не достигнут" : `Уровень ${level.levelIndex + 1}`)}</Tag>
                     </Cluster>
                   </Box>
                 ))}

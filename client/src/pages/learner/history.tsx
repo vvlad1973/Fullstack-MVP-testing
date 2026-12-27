@@ -31,7 +31,8 @@ interface AttemptData {
   testVersion: number;
   finishedAt: string;
   overallPercent: number;
-  overallPassed: boolean;
+  /** `null` for an adaptive attempt: it has levels, not a verdict. */
+  overallPassed: boolean | null;
   totalEarnedPoints: number;
   totalPossiblePoints: number;
   delta: number | null;

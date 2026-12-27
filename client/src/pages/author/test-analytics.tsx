@@ -655,7 +655,8 @@ export default function TestAnalyticsPage() {
             <PassTrend
                 points={passTrend}
                 minObservations={analytics.minObservations}
-                measurement={measurementTest}
+                // Вердикта нет и у адаптивного теста: доля успешных в «Динамике» была бы пустой строкой.
+                measurement={measurementTest || adaptive}
                 selection={selection}
             />
             {/* Э3.4: точки внимания уровня теста — качество вопросов. Сводка посчитанного; строка

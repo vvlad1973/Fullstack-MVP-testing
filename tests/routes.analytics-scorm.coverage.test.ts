@@ -259,6 +259,28 @@ describe("GET /scorm-attempts/:attemptId", () => {
     expect(res.body.achievedLevels).toBeNull();
   });
 
+  // The attempt window must agree with the registry row it was opened from.
+  const threshold = { type: "percent", value: 80 };
+  it.each([
+    ["a finished graded passage", {}, threshold, { finished: true, scored: true, verdictPronounced: true }],
+    ["started and left", { finishedAt: null, resultPassed: null, resultPercent: 0, maxPoints: 0 }, threshold,
+      { finished: false, scored: false, verdictPronounced: false }],
+    ["a questionnaire: the package sends «not passed» over zero points", { resultPassed: false, resultPercent: 0, maxPoints: 0 },
+      { type: "none" }, { finished: true, scored: false, verdictPronounced: false }],
+    ["graded, but the test declares no threshold", { resultPassed: false }, { type: "none" },
+      { finished: true, scored: true, verdictPronounced: false }],
+    ["points not reported, percent is", { maxPoints: null, resultPassed: false }, threshold,
+      { finished: true, scored: true, verdictPronounced: true }],
+  ])("status of %s", async (_name, over, overallPassRuleJson, expected) => {
+    storageMock.getScormAttempt.mockResolvedValue({ ...baseAttempt, ...over });
+    storageMock.getScormPackage.mockResolvedValue(pkgOwned);
+    storageMock.getTest.mockResolvedValue({ id: "test1", title: "Test 1", mode: "standard", overallPassRuleJson });
+    const res = await asAuthor(request(app).get("/api/analytics/scorm-attempts/sa1"));
+    storageMock.getTest.mockResolvedValue(undefined);
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject(expected);
+  });
+
   it("applies null-field fallbacks with a deleted package", async () => {
     storageMock.getScormAttempt.mockResolvedValue({
       ...baseAttempt, packageId: "missing",

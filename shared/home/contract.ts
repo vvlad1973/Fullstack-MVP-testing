@@ -62,7 +62,9 @@ export interface RecentResultItem {
   attemptId: string;
   testTitle: string;
   finishedAt: string;
-  percent: number;
+  /** `null` — the run has no percent: an adaptive test ends with levels. */
+  percent: number | null;
+  /** `null` — nobody pronounced a verdict. */
   passed: boolean | null;
 }
 
@@ -109,7 +111,7 @@ export interface HomePayload {
   myTests?: HomeSection<{ items: MyTestItem[]; total: number }>;
   myTopics?: HomeSection<{ items: MyTopicItem[]; total: number }>;
   peopleAssignments?: HomeSection<{ activeAssignments: number; notStarted: number; newUsers7d: number }>;
-  summary?: HomeSection<{ attempts30d: number; passRate: number; avgPercent: number; activeUsers: number }>;
+  summary?: HomeSection<{ attempts30d: number; passRate: number | null; avgPercent: number | null; activeUsers: number }>;
   /**
    * The documentation shelf. `docs` is already filtered by the reader's rights.
    * The block used to list the design templates in the `active` state as well;

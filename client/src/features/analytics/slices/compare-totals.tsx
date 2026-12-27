@@ -35,7 +35,7 @@ export function CompareTotals({ data, tones }: CompareTotalsProps) {
   const rows = [
     {
       key: "participants",
-      // The result of an adaptive test is a verdict: there is no final percent to speak of.
+      // An adaptive test ends with levels: neither a final percent nor a verdict to speak of.
       label: data.adaptive ? "Участников, завершивших тест" : <TermHint entry="compareParticipants" />,
       value: (slice: ComparedSlice) => String(slice.participants),
     },
