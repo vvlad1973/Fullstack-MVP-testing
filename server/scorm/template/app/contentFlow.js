@@ -93,12 +93,14 @@
    *
    * Items without a topicId (router page, test-before, test-after) stop
    * any running section timer — the learner is no longer inside a section.
+   * So does every content page, the section's own included: the time of a section
+   * is spent on its questions and its обзор only (shared/flow/section-budget,
+   * PRD-67). The remainder is frozen, not reset.
    *
-   * Expiry callback skips past the remaining items of the section so the
-   * learner lands on the next topic's first item (or test-end). Section
-   * result is still computed by maybeExposeSectionResult on the next
-   * after_topic entry; expired sections fall back to whatever partial
-   * answers exist in state.answers / state.adaptiveState.
+   * Expiry callback is {@link skipSectionFromCurrent}. Section result is still
+   * computed by maybeExposeSectionResult on the next after_topic entry; expired
+   * sections fall back to whatever partial answers exist in state.answers /
+   * state.adaptiveState.
    */
   function maybeUpdateSectionTimer(item) {
     var currentTopicId = topicIdForItem(item);
@@ -106,7 +108,8 @@
       state.sectionTimer && state.sectionTimer.topicId
         ? state.sectionTimer.topicId
         : null;
-    if (runningTopicId === currentTopicId) return; // same section — keep running
+    var onPage = !!item && item.kind === "content";
+    if (!onPage && runningTopicId === currentTopicId) return; // same section — keep running
     if (typeof stopSectionTimer === "function") stopSectionTimer();
     if (!currentTopicId) return; // outside any section (test-scope/router page)
     // ОТСЧЁТ НАЧИНАЕТСЯ ТАМ, ГДЕ НАЧИНАЮТСЯ ВОПРОСЫ. Страницы раздела до вопросов —
@@ -119,15 +122,25 @@
     //
     // Так ведёт себя веб-хост: `use-section-timer` включён только в фазе вопроса
     // (`client/src/pages/learner/take-test.tsx`). До этой правки расходился ПАКЕТ.
-    if (item && item.kind === "content") return;
+    if (onPage) return;
+    runSectionTimer(currentTopicId);
+  }
+
+  /**
+   * Runs the clock of a section from its saved remainder; a section without a limit
+   * has none. Also called by the обзор, which is a part of the section although it
+   * is not an item of the sequence.
+   */
+  function runSectionTimer(topicId) {
+    if (!topicId || (state.sectionTimer && state.sectionTimer.topicId === topicId)) return;
     var section = (TEST_DATA.sections || []).find(function (s) {
-      return s.topicId === currentTopicId;
+      return s.topicId === topicId;
     });
     if (!section || !section.timeLimitMinutes || section.timeLimitMinutes <= 0) {
       return; // section has no limit (inherit_test or none)
     }
     if (typeof startSectionTimer === "function") {
-      startSectionTimer(currentTopicId, section.timeLimitMinutes, function (expiredTopicId) {
+      startSectionTimer(topicId, section.timeLimitMinutes, function (expiredTopicId) {
         // Skip forward past the rest of this section's items.
         skipSectionFromCurrent(expiredTopicId);
       });
@@ -146,11 +159,62 @@
     return null;
   }
 
+  /** How long an ended scenario run has to hand its result in after the time of its menu item. */
+  var SCENARIO_CLOSE_GRACE_MS = 2000;
+
+  /** Whether the learner is inside a topic of a STANDARD test taken from the sections menu. */
+  function inStandardRouterTopic(topicId) {
+    return TEST_DATA.mode !== "adaptive" && !!topicId && state.currentRouterTopic === topicId &&
+      typeof RouterFlow !== "undefined" && RouterFlow.isRouterMode();
+  }
+
+  /** Whether the time of a section is used up: nothing of it can be answered or revised. */
+  function sectionTimeIsUp(topicId) {
+    return typeof isSectionSpent === "function" && isSectionSpent(topicId);
+  }
+
   /**
-   * Advance pageSequence past every item belonging to `topicId`. Used by
-   * the section-timer expiry handler. Stops at the first item of a
-   * different topic (or test-scope) and re-enters that item via
-   * syncPhaseToCurrentPage + render, so its timer / phase logic fires.
+   * The time of a topic taken from the sections menu ran out (standard test). Only this topic
+   * is over: its pages after the questions follow, then its results and the menu. The sequence
+   * holds one topic, so its end is NOT the end of the test. Pages the learner has already read
+   * (the обзор comes after them) are not repeated.
+   */
+  function closeRouterTopicOnTimeout(topicId) {
+    if (typeof stopSectionTimer === "function") stopSectionTimer();
+    if (typeof showToast === "function") {
+      showToast("Время темы истекло. Продолжаем с выбора раздела", "warn", 8000);
+    }
+    state.feedbackShown = false;
+    state.navStack = []; // «Назад» must not lead into the closed questions
+    var seq = state.pageSequence;
+    var last = -1;
+    for (var i = 0; i < seq.length; i++) if (seq[i].kind === "question") last = i;
+    // Leaving the last item played is what an ordinary end of the topic does.
+    state.currentPageIndex = Math.max(state.currentPageIndex || 0, last);
+    advancePageSequence();
+    state.navStack = [];
+    if (typeof saveCurrentSession === "function") saveCurrentSession();
+  }
+
+  /**
+   * The time of a scenario item of the menu ran out. The player has the same limit and hands its
+   * run in itself; only a run that did not (entered with no time left) is closed from here.
+   */
+  function closeSpentScenario(topicId) {
+    setTimeout(function () {
+      if (state.submitted || state.currentRouterTopic !== topicId) return;
+      if (typeof showToast === "function") {
+        showToast("Время темы истекло. Продолжаем с выбора раздела", "warn", 8000);
+      }
+      RouterFlow.returnFromTopic();
+    }, SCENARIO_CLOSE_GRACE_MS);
+  }
+
+  /**
+   * Leaves the section `topicId`: its time ran out, or it was committed from the обзор / its
+   * results in a linear flow. Moves to the first item of a different topic (or test-scope) and
+   * re-enters it via syncPhaseToCurrentPage + render, so its timer / phase logic fires. Under
+   * the sections menu the way out is the menu, never the end of the test.
    */
   function skipSectionFromCurrent(topicId) {
     if (!state.pageSequence) return;
@@ -158,6 +222,13 @@
     // session would hold the screen and the next topic would never start.
     if (typeof AdaptiveSession !== "undefined" && AdaptiveSession.interrupt) AdaptiveSession.interrupt();
     state.fromReview = false; // left the section — clear the «К обзору» review flag.
+    // The confirm window of the обзор belongs to the section being left.
+    if (typeof closeFinishConfirm === "function") closeFinishConfirm();
+    if (inStandardRouterTopic(topicId)) {
+      if (topicId.indexOf("scenario:") === 0) closeSpentScenario(topicId);
+      else closeRouterTopicOnTimeout(topicId);
+      return;
+    }
     var i = state.currentPageIndex || 0;
     // PRD-4 §4.7: an adaptive topic taken from the sections menu ends in the menu. Its last
     // pages are still shown, and the end of its chunk is not the end of the test.
@@ -352,11 +423,12 @@
     return true;
   }
 
-  /** Whether the previous item of the sequence is a page to step back to (an adaptive topic is not). */
+  /** Whether the previous item is a page to step back to: an adaptive topic or a timed-out question is not. */
   function hasPrevPage() {
     var index = state.currentPageIndex || 0;
     var prev = index > 0 ? (state.pageSequence || [])[index - 1] : null;
-    return !!prev && prev.kind !== "adaptive-session";
+    if (!prev || prev.kind === "adaptive-session") return false;
+    return prev.kind !== "question" || !sectionTimeIsUp(topicIdForItem(prev));
   }
 
   // Shared «Назад» affordance for page-level screens (section-intro, gallery):
@@ -425,6 +497,7 @@
       // → advanceAfterSection() calls returnFromTopic. Strict mode returns directly.
       if (
         !(state.sectionCommitted && state.sectionCommitted[state.currentRouterTopic]) &&
+        !sectionTimeIsUp(state.currentRouterTopic) && // nothing left to revise there
         typeof reviewIsWorthShowing === "function" &&
         reviewIsWorthShowing(state.currentRouterTopic) &&
         typeof goToReview === "function"
@@ -626,6 +699,7 @@
   // PRD-19 D5: section-finish «Продолжить» advances past the committed section
   // (submits the attempt on the last section) — reused as the resume step.
   root.skipSectionFromCurrent = skipSectionFromCurrent;
+  root.runSectionTimer = runSectionTimer;
   root.pageProgressPercent = pageProgressPercent;
   root.getProgressMode = getProgressMode;
 })(typeof window !== "undefined" ? window : global);

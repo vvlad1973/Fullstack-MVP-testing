@@ -63,6 +63,19 @@ describe("contentPagesBetween", () => {
     expect(ids(contentPagesBetween(seq, null, null))).toEqual(["before-1"]);
   });
 
+  // Under the sections menu the sequence holds no question: the «До теста» zone used to come back
+  // before every next question of a topic.
+  it("returns nothing after a question the sequence does not hold", () => {
+    const seq = buildPageSequence({
+      flowMode: "router_by_topics",
+      sections: [{ topicId: "t1" }, { topicId: "t2" }],
+      contentPages: [...CONTENT, { id: "hub", kind: "router", topicId: null, position: "before", sortOrder: 1 }],
+      flatQuestions: [{ topicId: "t1" }, { topicId: "t1" }],
+    }).sequence;
+    expect(contentPagesBetween(seq, 0, 1)).toEqual([]);
+    expect(contentPagesBetween(seq, 1, null)).toEqual([]);
+  });
+
   it("treats an unknown question index as an open bound rather than dropping pages", () => {
     expect(ids(contentPagesBetween(SEQUENCE, null, 99))).toEqual([
       "before-1", "t1-pre", "t1-post", "t2-pre", "after-1",

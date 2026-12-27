@@ -976,6 +976,21 @@ describe("POST .../section-result — branches", () => {
     expect(res.body).toMatchObject({ topicId: "t1", correct: 1, total: 1, percent: 100, passed: true });
   });
 
+  it("judges a section whose time is over on the answers it had by then, like /finish", async () => {
+    storageMock.getAttempt.mockResolvedValue({
+      ...dbAttempt,
+      answersJson: { q1: 1 },
+      sectionTimerJson: { gate: { open: null, closed: ["t1"] } },
+    });
+    storageMock.getTest.mockResolvedValue(dbTest);
+    storageMock.getTestSections.mockResolvedValue([{ topicId: "t1", topicPassRuleJson: { type: "percent", value: 70 } }]);
+    storageMock.getTestQuestionScoring.mockResolvedValue([]);
+    storageMock.getQuestionsByIds.mockResolvedValue([dbQuestion]);
+    const res = await asLearner(request(app).post("/api/attempts/atmp1/section-result")
+      .send({ topicId: "t1", answers: { q1: 0 } }));
+    expect(res.body).toMatchObject({ correct: 0, passed: false });
+  });
+
   it("returns 404 when the attempt is missing", async () => {
     storageMock.getAttempt.mockResolvedValue(undefined);
     const res = await asLearner(request(app).post("/api/attempts/x/section-result").send({ topicId: "t1" }));

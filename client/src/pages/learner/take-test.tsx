@@ -179,6 +179,10 @@ export function contentPagesBetween(
   const positionOf = (qi: number) =>
     sequence.findIndex((item) => item.kind === "question" && item.questionIndex === qi);
   const rawStart = fromQuestionIndex === null ? -1 : positionOf(fromQuestionIndex);
+  // The question being left is not in the sequence: under the sections menu it ends with the menu
+  // and holds no question at all. Nothing lies «between» there; taking the start of the run for
+  // the origin replayed the «До теста» zone before every next question of a topic.
+  if (fromQuestionIndex !== null && rawStart < 0) return [];
   const rawEnd = toQuestionIndex === null ? sequence.length : positionOf(toQuestionIndex);
   const start = rawStart < 0 ? -1 : rawStart;
   const end = rawEnd < 0 ? sequence.length : rawEnd;
@@ -204,6 +208,9 @@ interface SectionConditionsState {
 }
 
 const NO_SECTION_CONDITIONS: SectionConditionsState = { policy: null, byTopic: {} };
+
+/** How long an ended scenario run has to hand its result in after the time of its menu item. */
+const SCENARIO_CLOSE_GRACE_MS = 2000;
 
 /** PRD-73: the обзор action rendered inert while the finish is blocked. */
 const FINISH_REVIEW_BLOCKED: readonly string[] = ["finish-review"];
@@ -707,8 +714,18 @@ export default function TakeTestPage() {
    */
   const [sectionPositions, setSectionPositions] = useState<Record<string, number>>({});
   const [showHub, setShowHub] = useState(false);
-  /** Set while a section's «после темы» zone plays on the way back to the hub. */
-  const [pendingHubReturn, setPendingHubReturn] = useState<string | null>(null);
+  /**
+   * Set while the pages after a topic play in the sections menu: the topic ends once they are read
+   * (see `endRouterTopic`). `pages` is the whole zone, for «Назад»; `timedOut` — its time ran out,
+   * so its questions are closed.
+   */
+  const [topicEnding, setTopicEnding] = useState<
+    { topicId: string; pages: RenderableContentPage[]; timedOut: boolean } | null
+  >(null);
+  /** The topic being closed: a late «time is up» for it changes nothing any more. */
+  const closingTopic = useRef<string | null>(null);
+  /** The results of a section are being computed; a second click must not ask for them again. */
+  const gradingSection = useRef(false);
 
   // Defensive: never strand the learner on a content phase with nothing to render
   // (the template fetch failed, or the queue drained through another path). Falling
@@ -858,9 +875,8 @@ export default function TakeTestPage() {
     attemptId: attempt?.id ?? null,
     questions: flatQuestions,
     currentIndex,
-    // PRD-67: under «Закрывать раздел при выходе» the section-results screen and the router
-    // hub are past the section — the learner has left it. Without the setting both keep the
-    // old behaviour (the section clock is not stopped there).
+    // The time of a section is spent on its questions and its обзор. The section-results screen
+    // and the router hub are past the section (PRD-67), content pages are another phase.
     // «Сценарий в ИС»: у теста «Сценарий» время ведёт плеер (его лимит — остаток времени теста),
     // часов раздела у него нет; без этого хук доотправлял их уже после завершения попытки.
     enabled:
@@ -868,7 +884,8 @@ export default function TakeTestPage() {
       !scenarioTest &&
       phase === "question" &&
       flatQuestions.length > 0 &&
-      !(navSettings.closeSectionOnLeave && (sectionResultView || showHub)),
+      !sectionResultView &&
+      !showHub,
     onExpire: (topicId, reason) => sectionExpireRef.current(topicId, reason),
   });
 
@@ -2250,6 +2267,7 @@ export default function TakeTestPage() {
       delete next[topicId];
       return next;
     });
+    closingTopic.current = null;
     setCurrentRouterTopic(topicId);
     setShowHub(false);
     const pre = contentPagesFor(flowStructure.contentPages, topicId, "before_topic") as RenderableContentPage[];
@@ -2274,11 +2292,74 @@ export default function TakeTestPage() {
     // editable, the same as the SCORM runtime does in returnFromTopic.
     setSectionCommitted((prev) => ({ ...prev, [topicId]: true }));
     setCurrentRouterTopic(null);
-    setPendingHubReturn(null);
+    setTopicEnding(null);
     // Clear any staged in-section screens so the hub is what actually renders.
     setShowReview(false);
     setSectionResultView(null);
     setShowHub(true);
+  };
+
+  // A topic whose time ran out must never stay «В процессе»: it can be neither answered nor
+  // finished, and «Завершить» waits for it. Attempts begun before the time of a topic led back to
+  // the menu are left with such topics; they are closed as soon as the menu opens.
+  useEffect(() => {
+    if (!isRouterMode || !showHub || testMode === "adaptive") return;
+    const spent = [...lockedTopics].filter((topicId) => routerTopicStates[topicId] === "inProgress");
+    if (spent.length === 0) return;
+    const over = <V,>(value: V) => Object.fromEntries(spent.map((topicId) => [topicId, value]));
+    setRouterTopicStates((prev) => ({ ...prev, ...over("completed" as const) }));
+    setSectionCommitted((prev) => ({ ...prev, ...over(true) }));
+  }, [isRouterMode, showHub, testMode, lockedTopics, routerTopicStates]);
+
+  /**
+   * The questions of the menu's topic are over: its last one is left, or its time ran out. The
+   * end of a topic is the same in the package and in the linear flow (test-structure-contract):
+   * its pages, its обзор, its results, then the menu.
+   */
+  const leaveRouterTopic = (topicId: string, timedOut: boolean, status = questionStatus) => {
+    const pages = contentTpl
+      ? (contentPagesFor(flowStructure.contentPages, topicId, "after_topic") as RenderableContentPage[])
+      : [];
+    if (pages.length > 0) {
+      setTopicEnding({ topicId, pages, timedOut });
+      setPageQueue(pages);
+      setPhase("content");
+      return;
+    }
+    endRouterTopic(topicId, timedOut, status);
+  };
+
+  /** The rest of the topic's end, after its pages. */
+  const endRouterTopic = (topicId: string, timedOut: boolean, status = questionStatus) => {
+    if (gradingSection.current) return;
+    /** Takes the page away; обзор, results and the menu are drawn over the question phase. */
+    const leavePages = () => {
+      setTopicEnding(null);
+      setPageQueue([]);
+      setPhase("question");
+    };
+    if (sectionCommitted[topicId]) {
+      leavePages();
+      returnToHub(topicId);
+      return;
+    }
+    // Nothing can be revised after the time, so the обзор has no use then.
+    if (
+      !timedOut &&
+      wantsReview({
+        allowReturnToUnanswered: navSettings.allowReturnToUnanswered,
+        allowAnswerChange: navSettings.allowAnswerChange,
+        hasUnanswered: hasUnansweredIn(status, topicId),
+        skipReviewWhenComplete: navSettings.skipReviewWhenComplete,
+      })
+    ) {
+      leavePages();
+      setReviewFromButton(false);
+      setShowReview(true);
+      return;
+    }
+    // The page (or the обзор) stays until the results are there: the question under it is over.
+    void finishSectionWeb(topicId, false, status).then(leavePages);
   };
 
   /** «Завершить» on the hub: the «После теста» zone, then submit. */
@@ -2327,38 +2408,9 @@ export default function TakeTestPage() {
         // Persist directly, NOT through applyAdvance: its boundary logic also
         // handles the linear «next section» crossing, which the hub owns here.
         saveProgress(nextAnswers, currentIndex, nextStatus);
-        // PRD-19 §4: `router_by_topics` is a SECTIONAL flow, so the section ends
-        // on its обзор (when there is anything to act on there) and then on its
-        // results — never straight back to the hub, which closed the section as
-        // passed with questions the learner had deliberately skipped.
-        if (!sectionCommitted[currentRouterTopic]) {
-          if (
-            wantsReview({
-              allowReturnToUnanswered: navSettings.allowReturnToUnanswered,
-              allowAnswerChange: navSettings.allowAnswerChange,
-              hasUnanswered: hasUnansweredIn(nextStatus, currentRouterTopic),
-              skipReviewWhenComplete: navSettings.skipReviewWhenComplete,
-            })
-          ) {
-            setReviewFromButton(false);
-            setShowReview(true);
-            return;
-          }
-          // Nothing to act on: commit the section and go to its results (FR-05a),
-          // which continue to the hub.
-          void finishSectionWeb(currentRouterTopic, false);
-          return;
-        }
-        const post = contentTpl
-          ? (contentPagesFor(flowStructure.contentPages, currentRouterTopic, "after_topic") as RenderableContentPage[])
-          : [];
-        if (post.length > 0) {
-          setPendingHubReturn(currentRouterTopic);
-          setPageQueue(post);
-          setPhase("content");
-          return;
-        }
-        returnToHub(currentRouterTopic);
+        // PRD-19 §4: `router_by_topics` is a SECTIONAL flow, so the section ends on its обзор
+        // (when there is anything to act on there) and its results, never straight in the hub.
+        leaveRouterTopic(currentRouterTopic, false, nextStatus);
         return;
       }
     }
@@ -2479,20 +2531,23 @@ export default function TakeTestPage() {
    * the computed section-results (FR-05a, when `showSectionResults`) fetched via
    * the shared server grader (parity with SCORM), or advance to the next section.
    */
-  const finishSectionWeb = async (topicId: string, isLast: boolean) => {
+  const finishSectionWeb = async (topicId: string, isLast: boolean, status = questionStatus) => {
+    if (gradingSection.current) return;
+    closingTopic.current = topicId;
     setSectionCommitted((prev) => ({ ...prev, [topicId]: true })); // FR-06 freeze
-    setShowReview(false);
     if (navSettings.showSectionResults && attempt && sectionResultsTpl) {
+      gradingSection.current = true;
       try {
         const res = await fetch(`/api/attempts/${attempt.id}/section-result`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           credentials: "include",
           // PRD-19 Block E: drafts/skipped don't count toward the section score in flexible.
-          body: JSON.stringify({ topicId, answers: pickGradedAnswers(answers, questionStatus, navSettings.allowReturnToUnanswered) }),
+          body: JSON.stringify({ topicId, answers: pickGradedAnswers(answers, status, navSettings.allowReturnToUnanswered) }),
         });
         if (res.ok) {
           const d = await res.json();
+          setShowReview(false);
           setSectionResultView({
             topicId,
             topicName: d.topicName,
@@ -2510,6 +2565,8 @@ export default function TakeTestPage() {
         }
       } catch {
         /* fall through to advancing without the (optional) section-results screen */
+      } finally {
+        gradingSection.current = false;
       }
     }
     continueAfterSection(topicId, isLast);
@@ -2521,18 +2578,8 @@ export default function TakeTestPage() {
     setShowReview(false);
     // Router mode: a finished section hands control back to the hub — never to
     // whatever question comes next, and never straight to submit (the hub's own
-    // «Завершить» does that). The «После раздела» zone plays on the way, exactly
-    // as it does when the section ends without an обзор.
+    // «Завершить» does that). Its «После раздела» pages have been read before.
     if (isRouterMode) {
-      const post = contentTpl
-        ? (contentPagesFor(flowStructure.contentPages, topicId, "after_topic") as RenderableContentPage[])
-        : [];
-      if (post.length > 0) {
-        setPendingHubReturn(topicId);
-        setPageQueue(post);
-        setPhase("content");
-        return;
-      }
       returnToHub(topicId);
       return;
     }
@@ -2564,7 +2611,9 @@ export default function TakeTestPage() {
     if (!attempt) return;
 
     const submitAnswers = fresh?.answers ?? answers;
-    const unansweredQuestions = flatQuestions.filter(
+    // A section whose time ran out takes no more answers, so its gaps are not a mistake to
+    // correct: asking for them left the attempt impossible to hand in.
+    const unansweredQuestions = flatQuestions.filter((q) => !lockedTopics.has(q.topicId)).filter(
       (fq) => submitAnswers[fq.question.id] === undefined || submitAnswers[fq.question.id] === null
     );
 
@@ -2686,8 +2735,13 @@ export default function TakeTestPage() {
       description: "Вы вышли из него до завершения. Ответы, данные до выхода, сохранены.",
     });
 
-  // Section-timer expiry (PRD-4 v1.1 §3.2): the viewed topic ran out of time.
-  // Force-advance past it to the next non-locked topic (or finish the test).
+  /** The time of a section ran out; `next` says where the learner is taken. */
+  const noticeTimeOut = (next: string) =>
+    toast({ tone: "error", title: "Время темы истекло", description: next });
+
+  // Section-timer expiry (PRD-4 v1.1 §3.2): the viewed topic ran out of time. Under the sections
+  // menu only that topic is over and the way out is the menu; in a linear flow the learner is
+  // moved to the next non-locked topic (or the test is finished).
   // `lockedTopics` lags the just-expired topic by a tick, so union it in.
   const handleSectionExpire = (expiredTopicId: string, reason: SectionStopReason = "time") => {
     setStandardFeedbackShown(false);
@@ -2699,24 +2753,73 @@ export default function TakeTestPage() {
       void submitAttempt();
       return;
     }
+    // Under the menu only the topic on screen can run out. The clock is stopped after the screen has
+    // changed, so its last answer may come a moment later, when that topic is left for good.
+    if (isRouterMode && currentRouterTopic !== expiredTopicId) return;
+    // The section is being closed already (its results are on their way).
+    if (closingTopic.current === expiredTopicId) return;
+    const pagesRead = showReview && !reviewFromButton; // the обзор comes after the topic's pages
+    setFinishConfirm(null);
+    // Under the menu the обзор gives way to the results themselves (see `endRouterTopic`).
+    if (!(isRouterMode && pagesRead)) setShowReview(false);
+    setReviewFromButton(false);
+    setSimDialog(null);
+
+    if (isRouterMode) {
+      if (reason === "closed") {
+        // PRD-67 (FR-12): the learner came back into a section they had left.
+        noticeSectionClosed(flatQuestions.find((q) => q.topicId === expiredTopicId)?.topicName);
+        returnToHub(expiredTopicId);
+        return;
+      }
+      if (isScenarioItemKey(expiredTopicId)) {
+        // The player has the same limit and hands its run in itself; only a run that did not
+        // (entered with no time left) is closed from here.
+        window.setTimeout(() => closeSpentScenario.current(expiredTopicId), SCENARIO_CLOSE_GRACE_MS);
+        return;
+      }
+      noticeTimeOut("Продолжаем с выбора раздела");
+      closingTopic.current = expiredTopicId;
+      if (pagesRead) endRouterTopic(expiredTopicId, true);
+      else leaveRouterTopic(expiredTopicId, true);
+      return;
+    }
+
     const locked = new Set(lockedTopics);
     locked.add(expiredTopicId);
     const target = forceAdvanceTarget(flatQuestions, expiredTopicId, currentIndex, locked);
     if (reason === "closed") {
-      // PRD-67 (FR-12): the learner came back into a section they had left.
       noticeSectionClosed(flatQuestions.find((q) => q.topicId === expiredTopicId)?.topicName);
     } else {
-      toast({
-        tone: "error",
-        title: "Время темы истекло",
-        description: target === null ? "Завершаем тест" : "Переходим к следующей теме",
-      });
+      noticeTimeOut(target === null ? "Завершаем тест" : "Переходим к следующей теме");
     }
-    if (target === null) {
-      void submitAttempt();
-    } else {
+    // The pages of the section left behind are skipped, those ahead are not: the intro of the
+    // next section, or «После теста» when there is none (as in the package).
+    const ahead = contentTpl
+      ? contentPagesBetween(pageSequence, currentIndex, target).filter(
+          (p) => ((p as { topicId?: string | null }).topicId ?? null) !== expiredTopicId,
+        )
+      : [];
+    if (target !== null) {
+      setArrivalZone(ahead.length > 0 ? { forIndex: target, pages: ahead } : null);
       setCurrentIndex(target);
+      return;
     }
+    if (ahead.length > 0 && !afterZonePlayed) {
+      setAfterZonePlayed(true);
+      setPageQueue(ahead);
+      setPendingSubmit(true);
+      setPhase("content");
+      return;
+    }
+    void submitAttempt();
+  };
+  /** Closes a scenario item of the menu whose time is over, unless its run has ended by itself. */
+  const closeSpentScenario = useRef<(topicId: string) => void>(() => {});
+  closeSpentScenario.current = (topicId) => {
+    if (currentRouterTopic !== topicId || showHub) return;
+    noticeTimeOut("Продолжаем с выбора раздела");
+    returnToHub(topicId);
   };
   // Keep the hook's expiry callback pointed at the latest closure each render.
   sectionExpireRef.current = handleSectionExpire;
@@ -3233,6 +3336,17 @@ export default function TakeTestPage() {
           testMode === "adaptive"
             ? // The topic starts with its first question, so leaving its pages undoes nothing.
               adaptiveNext?.kind === "select" ? () => leaveAdaptivePages(true) : undefined
+            : topicEnding
+            ? // A step back: the previous page, then the last question unless its time is over.
+              pageQueue.length < topicEnding.pages.length
+              ? () => setPageQueue(topicEnding.pages.slice(topicEnding.pages.length - pageQueue.length - 1))
+              : topicEnding.timedOut
+              ? undefined
+              : () => {
+                  setTopicEnding(null);
+                  setPageQueue([]);
+                  setPhase("question");
+                }
             : isRouterMode && currentRouterTopic
             ? () => {
                 const topicId = currentRouterTopic;
@@ -3254,6 +3368,11 @@ export default function TakeTestPage() {
             runAdaptiveNext(adaptiveNext);
             return;
           }
+          // The pages after a topic of the menu are read: its обзор, its results or the menu.
+          if (topicEnding && rest.length === 0) {
+            endRouterTopic(topicEnding.topicId, topicEnding.timedOut);
+            return;
+          }
           setPageQueue(rest);
           if (rest.length > 0) return;
           // Страницы «После теста» доиграны — прохождение закончено (зеркало пакета:
@@ -3268,11 +3387,6 @@ export default function TakeTestPage() {
           if (pendingSubmit) {
             setPendingSubmit(false);
             void submitAttempt();
-            return;
-          }
-          // The section's «после темы» zone played on the way back to the hub.
-          if (pendingHubReturn) {
-            returnToHub(pendingHubReturn);
             return;
           }
           // «До теста» finished in a router test: the hub is what comes next, not
@@ -3896,7 +4010,9 @@ export default function TakeTestPage() {
       committed: standardFeedbackShown || committedCurrent,
       canPrev: prevIdx !== null,
       answerReady: !isSubmitting && (!submitModeCurrent || answerReady),
-      hasNext: !isLastQuestion,
+      // Under the sections menu the last question ends its topic, never the test: that is what
+      // «Завершить» of the menu does.
+      hasNext: !isLastQuestion || isRouterMode,
       showAccept: showCorrectAnswers && submitModeCurrent,
       showReview: hasSkipped,
     };

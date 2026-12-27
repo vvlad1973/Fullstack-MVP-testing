@@ -2295,10 +2295,18 @@ router.post("/attempts/:attemptId/section-result", requirePermission("attempts.t
     if (!attempt) return res.status(404).json({ error: "Attempt not found" });
     if (attempt.userId !== req.session.userId) return res.status(403).json({ error: "Forbidden" });
 
-    const { topicId, answers } = req.body as { topicId?: string; answers?: Record<string, unknown> };
+    const { topicId, answers: posted } = req.body as { topicId?: string; answers?: Record<string, unknown> };
     if (!topicId) return res.status(400).json({ error: "topicId required" });
 
     const variant = attempt.variantJson as TestVariant;
+    // The same freeze as in /finish (PRD-67 FR-10): a section whose time is over is judged on the
+    // answers it had by then, or its results would differ from the results of the test.
+    const answers = freezeLockedAnswers<unknown>(
+      posted ?? {},
+      attempt.answersJson as Record<string, unknown> | null,
+      variant.sections,
+      attempt.sectionTimerJson,
+    );
     const variantSection = variant.sections.find((s) => s.topicId === topicId);
     if (!variantSection) return res.status(404).json({ error: "Section not found in attempt" });
 
@@ -2321,8 +2329,8 @@ router.post("/attempts/:attemptId/section-result", requirePermission("attempts.t
         const effective = scoring.resolve(q);
         // «Сценарий в ИС», шаг П4: ответ сценария оценивается так же, как при завершении попытки, —
         // переигрыванием и общей оценкой; иначе итоги раздела разошлись бы с итогом теста.
-        const posted = (answers ?? {})[q.id];
-        const answer = isSimulation(q.type) && posted != null ? gradedSimAnswer(q, posted, effective.scoring).answer : posted;
+        const given = answers[q.id];
+        const answer = isSimulation(q.type) && given != null ? gradedSimAnswer(q, given, effective.scoring).answer : given;
         return {
           id: q.id,
           type: q.type as QuestionType,

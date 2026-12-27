@@ -291,13 +291,14 @@ describe("Runtime content flow — старт таймера раздела", ()
     expect((globalThis as any).startSectionTimer).toHaveBeenCalledWith("t1", 20, expect.any(Function));
   });
 
-  it("продолжает идти на странице раздела ПОСЛЕ вопросов, а не начинается заново", () => {
+  it("стоит на странице раздела ПОСЛЕ вопросов и не начинается заново", () => {
     (globalThis as any).goToPageSequenceIndex(1);
     (globalThis as any).state.sectionTimer = { topicId: "t1", remainingSeconds: 900 };
     (globalThis as any).startSectionTimer.mockClear();
     (globalThis as any).stopSectionTimer.mockClear();
     (globalThis as any).goToPageSequenceIndex(2);
     expect((globalThis as any).startSectionTimer).not.toHaveBeenCalled();
-    expect((globalThis as any).stopSectionTimer).not.toHaveBeenCalled();
+    // The remainder is frozen by the stop; a question entered again goes on from it.
+    expect((globalThis as any).stopSectionTimer).toHaveBeenCalled();
   });
 });

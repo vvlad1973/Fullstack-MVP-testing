@@ -279,7 +279,19 @@ function goToReview(fromButton) {
     state.phase = 'review';
     state.feedbackShown = false;
     state.reviewOrigin = fromButton ? state.currentIndex : null;
+    // The обзор is a part of the section, so its time goes on there — also after the pages
+    // following the questions, where it stands. Without sections there is no clock to resume.
+    if (TEST_DATA.answerCommitScope === 'section' && typeof runSectionTimer === 'function') {
+        var fq = state.flatQuestions && state.flatQuestions[state.currentIndex];
+        if (fq) runSectionTimer(fq.topicId);
+    }
     render();
+}
+
+/** Removes the finish-confirm window, when it is open. */
+function closeFinishConfirm() {
+    var open = document.getElementById('tb-finish-modal');
+    if (open && open.parentNode) open.parentNode.removeChild(open);
 }
 
 /**
@@ -288,8 +300,7 @@ function goToReview(fromButton) {
  * questions; «Отмена» dismisses, the confirm button runs `onConfirm`.
  */
 function showFinishConfirm(unansweredCount, finishLabel, onConfirm) {
-    var prev = document.getElementById('tb-finish-modal');
-    if (prev && prev.parentNode) prev.parentNode.removeChild(prev);
+    closeFinishConfirm();
     var back = document.createElement('div');
     back.id = 'tb-finish-modal';
     // DS ou-modal; <html> is the .ou theme provider, so DS tokens resolve here.
@@ -498,6 +509,8 @@ function finishSection(topicId, isLast, unansweredCount, skipConfirm) {
         if (!state.sectionCommitted) state.sectionCommitted = {};
         state.sectionCommitted[topicId] = true; // FR-06: freeze the section.
         state.fromReview = false; // leaving the section — clear the «К обзору» flag.
+        // Committed: its clock stops here and does not run on its results.
+        if (typeof stopSectionTimer === 'function') stopSectionTimer();
         if (typeof saveSessionState === 'function') saveSessionState();
         if (TEST_DATA.showSectionResults) {
             state.sectionResultsTopicId = topicId;
@@ -597,7 +610,8 @@ function renderSectionResults(topicId, isLast) {
  * {@link wireQuestionNav} binds them to this runtime's functions.
  */
 function buildQuestionNavState(current, total) {
-    var hasNext = current < total - 1 ||
+    // Under the sections menu the last question ends its topic, never the test.
+    var hasNext = current < total - 1 || !!state.currentRouterTopic ||
         (state.pageSequence && state.currentPageIndex < state.pageSequence.length - 1);
 
     // «Отправить ответ»/«Принять» is available only when the current question has
