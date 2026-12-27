@@ -119,7 +119,8 @@ function server(options: { testConfig?: string } = {}) {
   };
 }
 
-describe.skipIf(!available)("скрипты выкатки", () => {
+// Every step is a call into a container; next to other runs one test takes well over the default 5 s.
+describe.skipIf(!available)("скрипты выкатки", { timeout: 60_000 }, () => {
   beforeAll(() => {
     const dir = mkdtempSync(path.join(tmpdir(), "deploy-"));
     for (const sub of ["deploy", "stubs"]) mkdirSync(path.join(dir, sub));
