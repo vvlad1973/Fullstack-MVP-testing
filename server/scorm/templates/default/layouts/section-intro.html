@@ -26,7 +26,7 @@
       {{#if sectionIntro.isRequired}}<span><span class="ou-tag ou-tag--neutral">Обязательная тема</span></span>{{/if}}
       {{#if sectionIntro.hasDescription}}<span class="tb-scene__lead" data-path="sectionIntro.description"></span>{{/if}}
       <div class="tb-meta-dots">
-        <span class="tb-meta-dots__item"><span class="tb-meta-dots__dot" aria-hidden="true"></span>{{ sectionIntro.questionCountLabel }}</span>
+        {{#if sectionIntro.questionCountLabel}}<span class="tb-meta-dots__item"><span class="tb-meta-dots__dot" aria-hidden="true"></span>{{ sectionIntro.questionCountLabel }}</span>{{/if}}
         {{#if sectionIntro.hasTimeLimit}}<span class="tb-meta-dots__item"><span class="tb-meta-dots__dot" aria-hidden="true"></span>{{ sectionIntro.timeLimitLabel }}</span>{{/if}}
       </div>
       {{#if sectionIntro.passCondition}}<span class="tb-scene__lead" data-path="sectionIntro.passCondition"></span>{{/if}}

@@ -1613,7 +1613,8 @@ export interface SectionIntroInput {
   topicName: string;
   /** Topic description from its properties. */
   description?: string | null;
-  questionCount: number;
+  /** Absent when it is not known beforehand (an adaptive topic): the label is then empty. */
+  questionCount?: number;
   timeLimitMinutes?: number | null;
   /** Author instruction (HTML/text); non-empty → the instruction block shows. */
   instruction?: string | null;
@@ -1662,7 +1663,7 @@ export function buildSectionIntroContext(input: SectionIntroInput): {
     description: desc,
     hasDescription: desc.length > 0,
     questionCount: count,
-    questionCountLabel: count + " " + pluralQuestions(count),
+    questionCountLabel: input.questionCount == null ? "" : count + " " + pluralQuestions(count),
     hasTimeLimit: hasTime,
     // Same formatter the start screen prints its limit with: one course must not
     // say «45 минут» on the section intro and «45 мин» on the cover.

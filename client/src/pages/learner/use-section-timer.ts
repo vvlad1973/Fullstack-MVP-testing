@@ -138,6 +138,12 @@ export function forceAdvanceTarget(
   return nextAccessibleIndex(questions, after, locked);
 }
 
+/** Why `topicId` stopped taking answers, by the list of what a leave has closed. */
+function stopReason(topicId: string, closed: string[]): SectionStopReason {
+  if (closed.includes(WHOLE_TEST_SECTION)) return "test-closed";
+  return closed.includes(topicId) ? "closed" : "time";
+}
+
 /** Structural equality for two string sets (avoids needless re-renders). */
 function sameSet(a: Set<string>, b: Set<string>): boolean {
   if (a.size !== b.size) return false;
@@ -238,12 +244,7 @@ export function useSectionTimer({
       signaledRef.current.add(topicId);
       // The reason is read from THIS answer, not from state: the state update above lands
       // on the next render, after the caller has already acted.
-      const reason: SectionStopReason = closedList.includes(WHOLE_TEST_SECTION)
-        ? "test-closed"
-        : closedList.includes(topicId)
-          ? "closed"
-          : "time";
-      onExpireRef.current(topicId, reason);
+      onExpireRef.current(topicId, stopReason(topicId, closedList));
     }
   };
 
@@ -295,8 +296,11 @@ export interface UseAdaptiveSectionTimerArgs {
   limitMinutes: number | null;
   /** When false the timer is idle (finished / not in the question phase). */
   enabled: boolean;
-  /** Fired once per topic when its budget runs out; caller asks the server to advance. */
-  onExpire: (topicId: string) => void;
+  /**
+   * Fired once per topic when it stops taking answers, with the reason; the caller asks the
+   * server to advance.
+   */
+  onExpire: (topicId: string, reason: SectionStopReason) => void;
 }
 
 /**
@@ -341,7 +345,7 @@ export function useAdaptiveSectionTimer({
         !signaledRef.current.has(active)
       ) {
         signaledRef.current.add(active);
-        onExpireRef.current(active);
+        onExpireRef.current(active, stopReason(active, view.closedTopics ?? []));
       }
     };
     void ping();

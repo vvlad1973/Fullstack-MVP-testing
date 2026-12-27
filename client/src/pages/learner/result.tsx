@@ -67,6 +67,9 @@ interface AttemptWithResult extends Attempt {
   postResultsPages?: RenderableContentPage[];
 }
 
+/** The caption of the adaptive layout's closing button (`data-action="finish"`). */
+const ADAPTIVE_FINISH_CAPTION = /(<button\b[^>]*data-action="finish"[^>]*>)[^<]*(<\/button>)/;
+
 export default function ResultPage() {
   const { attemptId } = useParams<{ attemptId: string }>();
   const [, navigate] = useLocation();
@@ -170,7 +173,23 @@ function TemplateResultPage({ attempt }: { attempt: AttemptWithResult }) {
   // `result.nav.primaryAction` (the server labels it «К списку тестов»), so a second
   // button with the same caption would just repeat it.
   const showBack = !!ctx?.result?.adaptive;
-  const context = { ...(ctx ?? {}), result: { ...(ctx?.result ?? {}), showBack } };
+  // The adaptive layout has no `primaryAction`: its way on is the closing button the package
+  // turns on with `showFinish` and re-captions «Далее» when pages follow the results. The web
+  // asks for the same row, so every template — external ones included — leads to the pages
+  // without a new layout. The re-run then takes the package's secondary place beside it.
+  const adaptiveNext = showBack && postPages.length > 0;
+  const nav = ctx?.result?.nav as { canRetake?: boolean } | undefined;
+  const context = {
+    ...(ctx ?? {}),
+    result: {
+      ...(ctx?.result ?? {}),
+      showBack,
+      ...(adaptiveNext
+        ? { showFinish: true, canRetry: !!nav?.canRetake, nav: { ...nav, canRetake: false } }
+        : {}),
+    },
+  };
+  const layout = adaptiveNext ? render.layout.replace(ADAPTIVE_FINISH_CAPTION, "$1Далее$2") : render.layout;
 
   /**
    * «Скачать отчёт» — the shared PDF generator, loaded on demand. Failures are shown:
@@ -245,7 +264,7 @@ function TemplateResultPage({ attempt }: { attempt: AttemptWithResult }) {
           },
           stamp: attempt.id ? { id: String(attempt.id).slice(0, 6), at: new Date() } : null,
         })}
-        layout={render.layout}
+        layout={layout}
         css={render.css}
         cssVars={render.cssVars}
         dataAttrs={render.dataAttrs}
@@ -260,11 +279,11 @@ function TemplateResultPage({ attempt }: { attempt: AttemptWithResult }) {
             void handleReport();
             return;
           }
-          if (action === RESULTS_NAV_ACTIONS.retry && attempt.canRetake) {
+          if ((action === RESULTS_NAV_ACTIONS.retry || action === "restart-adaptive") && attempt.canRetake) {
             navigate(`/learner/test/${attempt.testId}`);
             return;
           }
-          if (action === RESULTS_NAV_ACTIONS.next) {
+          if (action === RESULTS_NAV_ACTIONS.next || action === "finish") {
             void enterPostResults();
             return;
           }

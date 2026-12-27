@@ -251,6 +251,21 @@ export function buildTopicChunk(
   return seq;
 }
 
+/**
+ * One ADAPTIVE topic's run: «перед темой» → the session marker → «после темы». The topic's
+ * questions are one marker, because which of them are asked is decided as the learner
+ * answers; the host's engine takes over the screen until the topic is done. Used for the
+ * router's per-topic chunks and for the linear build.
+ */
+export function buildAdaptiveTopicChunk(
+  contentPages: FlowContentPage[] | null | undefined,
+  topicId: string,
+): FlowItem[] {
+  const pages = (position: FlowPosition): FlowItem[] =>
+    contentPagesFor(contentPages, topicId, position).map((page) => ({ kind: "content", page, isRouter: false }));
+  return [...pages("before_topic"), { kind: "adaptive-session", topicId }, ...pages("after_topic")];
+}
+
 /** Groups flat question indices by topic, preserving draw order within a topic. */
 export function questionIndicesByTopic(
   flatQuestions: FlowQuestionRef[] | null | undefined,
@@ -300,15 +315,7 @@ export function buildPageSequence(input: PageSequenceInput): PageSequenceResult 
     for (const section of sections) {
       placed[section.topicId] = true;
       if (adaptive) {
-        // Adaptive replaces the topic's question stretch with a single marker;
-        // the host's engine takes over rendering until the topic completes.
-        for (const page of contentPagesFor(contentPages, section.topicId, "before_topic")) {
-          sequence.push({ kind: "content", page, isRouter: false });
-        }
-        sequence.push({ kind: "adaptive-session", topicId: section.topicId });
-        for (const page of contentPagesFor(contentPages, section.topicId, "after_topic")) {
-          sequence.push({ kind: "content", page, isRouter: false });
-        }
+        sequence.push(...buildAdaptiveTopicChunk(contentPages, section.topicId));
         continue;
       }
       for (const item of buildTopicChunk(contentPages, section.topicId, byTopic[section.topicId] || [])) {

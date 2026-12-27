@@ -85,10 +85,13 @@ Guard действует только на `/api/*`. Всё вне `/api` про
 | GET | `/api/tests/:testId/resume` | |
 | POST | `/api/attempts/:attemptId/save-progress` | |
 | POST | `/api/attempts/:attemptId/section-timer` | |
+| POST | `/api/attempts/:attemptId/timer-start` | Старт отсчёта теста на первом вопросе |
 | POST | `/api/attempts/:attemptId/section-result` | |
 | POST | `/api/attempts/:attemptId/finish` | |
+| POST | `/api/attempts/:attemptId/select-topic-adaptive` | Выбор темы в меню разделов |
 | POST | `/api/attempts/:attemptId/answer-adaptive` | |
 | POST | `/api/attempts/:attemptId/expire-topic-adaptive` | |
+| POST | `/api/attempts/:attemptId/finish-adaptive` | |
 | GET | `/api/attempts/:attemptId/result` | |
 | GET | `/api/report/lib/:file` | Библиотеки отчёта о попытке |
 | GET | `/api/report/asset/:file` | Подложки и логотип отчёта |

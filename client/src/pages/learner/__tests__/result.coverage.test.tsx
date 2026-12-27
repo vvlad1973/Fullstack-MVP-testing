@@ -47,6 +47,13 @@ vi.mock("@/components/template-screen", () => ({
     <div data-testid="template-screen">
       <pre data-testid="ts-context">{JSON.stringify(props.context)}</pre>
       <pre data-testid="ts-css">{props.css}</pre>
+      <pre data-testid="ts-layout">{props.layout}</pre>
+      <button data-testid="ts-adaptive-finish" onClick={() => props.onAction && props.onAction("finish")}>
+        adaptive finish
+      </button>
+      <button data-testid="ts-adaptive-restart" onClick={() => props.onAction && props.onAction("restart-adaptive")}>
+        adaptive restart
+      </button>
       <button data-testid="ts-restart" onClick={() => props.onAction && props.onAction("restart")}>
         restart
       </button>
@@ -268,6 +275,43 @@ describe("<ResultPage /> templated surface", () => {
     expect(screen.getByTestId("cs-next").textContent).toBe("Завершить тест");
     fireEvent.click(screen.getByTestId("cs-next"));
     expect(navigateSpy).toHaveBeenCalledWith("/learner");
+    vi.unstubAllGlobals();
+  });
+
+  // The adaptive layout draws the package's closing button only when the host asks for it; the
+  // web asks when there is somewhere to go, and captions it «Далее» as the package does.
+  it("the adaptive results lead to the pages after them through the layout's closing button", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: true, json: async () => ({ layout: "<div></div>" }) }));
+    const adaptive = (extra: Record<string, unknown>) => ({
+      isLoading: false,
+      error: null,
+      data: fullAttempt({
+        canRetake: true,
+        render: renderPayload({
+          layout: '<button class="x" data-action="finish">Завершить тест</button>',
+          context: { result: { adaptive: true, nav: { canRetake: true, showReport: true } } },
+        }),
+        ...extra,
+      }),
+    });
+    queryState.value = adaptive({ postResultsPages: [{ id: "contacts" }] });
+    const { unmount } = render(<ResultPage />);
+    const ctx = JSON.parse(screen.getByTestId("ts-context").textContent || "{}");
+    // One row, as in the package: the re-run steps back to a secondary button.
+    expect(ctx.result).toMatchObject({ showFinish: true, canRetry: true, nav: { canRetake: false, showReport: true } });
+    expect(screen.getByTestId("ts-layout").textContent).toBe('<button class="x" data-action="finish">Далее</button>');
+    fireEvent.click(screen.getByTestId("ts-adaptive-restart"));
+    expect(navigateSpy).toHaveBeenCalledWith("/learner/test/test-1");
+    fireEvent.click(screen.getByTestId("ts-adaptive-finish"));
+    expect(await screen.findByTestId("content-screen")).toBeInTheDocument();
+    unmount();
+
+    // No pages behind the results — the footer stays as it was.
+    queryState.value = adaptive({ postResultsPages: [] });
+    render(<ResultPage />);
+    const plain = JSON.parse(screen.getByTestId("ts-context").textContent || "{}");
+    expect(plain.result.showFinish).toBeUndefined();
+    expect(plain.result.nav.canRetake).toBe(true);
     vi.unstubAllGlobals();
   });
 

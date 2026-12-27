@@ -8,6 +8,13 @@ import { TemplateQuestionScreen } from "./template-question-screen";
 import { fmtIsoDateHuman, fmtIsoInstantHuman } from "./cooldown-format";
 import { downloadAttemptReport } from "@/features/learner/attempt-report";
 import { deliversShuffledOrder, hasAnswer, rankingDeliveryOrder } from "./answer-gate";
+import {
+  adaptiveShuffleMapping,
+  pagesBetweenTopics,
+  type AdaptiveHub,
+  type AdaptiveNext,
+  type AdaptiveTopicInfo,
+} from "./adaptive-flow";
 import { isSingleIndexChoice, isMeasurementOnly, isSimulation } from "@shared/questions/question-type";
 import { createQuestionTime } from "@shared/questions/question-time";
 // PRD-10 (FR-12): мгновенный вердикт по ответу считает тот же движок, что и итоги
@@ -255,8 +262,6 @@ interface AdaptiveState {
     questionNumber: number;
     totalInLevel: number;
   } | null;
-  totalTopics: number;
-  currentTopicIndex: number;
   answer: any;
   lastResult: {
     isCorrect: boolean;
@@ -274,8 +279,52 @@ interface AdaptiveState {
     };
   } | null;
   isFinished: boolean;
-  result: any;
-  questionsAnswered: number;
+}
+
+/** One answer of the server that moves an adaptive run on (an answer or a topic expiry). */
+interface AdaptiveStep {
+  nextQuestion?: AdaptiveState["currentQuestion"];
+  isFinished?: boolean;
+  levelTransition?: NonNullable<AdaptiveState["lastResult"]>["levelTransition"] | null;
+  topicTransition?: NonNullable<AdaptiveState["lastResult"]>["topicTransition"] | null;
+  hub?: AdaptiveHub;
+}
+
+/** How long the level-change screen stays before the run goes on by itself. */
+const TRANSITION_MS = 2500;
+
+/** PRD-34: the protection settings of an attempt payload; an absent field reads as its default. */
+function readProtection(payload: {
+  copyProtection?: boolean;
+  protectionWatermark?: boolean;
+  protectionHideOnBlur?: boolean;
+}): ProtectionSettings {
+  return {
+    copyProtection: payload.copyProtection ?? true,
+    watermark: payload.protectionWatermark ?? false,
+    hideOnBlur: payload.protectionHideOnBlur ?? false,
+  };
+}
+
+/**
+ * The refusal of an attempt start as the error the start screen understands. One reading for
+ * both delivery modes: the exhausted limit, the calendar cooldown and the hour interval mean
+ * the same thing whichever start route answered.
+ */
+async function startRefusal(res: Response): Promise<Error> {
+  const body = await res.json().catch(() => ({}));
+  if (body.code === "ATTEMPTS_EXHAUSTED") return new Error("ATTEMPTS_EXHAUSTED");
+  if (body.code !== "RETAKE_COOLDOWN" && body.code !== "ATTEMPT_INTERVAL") return new Error("Failed to start attempt");
+  const error = new Error(body.code) as Error & { retake?: RetakeCooldownFacts };
+  error.retake = {
+    blockedBy: body.blockedBy,
+    cooldownPeriodDays: body.cooldownPeriodDays,
+    intervalHours: body.intervalHours,
+    availableDate: body.availableDate,
+    availableAt: body.availableAt,
+    daysUntil: body.daysUntil,
+  };
+  return error;
 }
 
 /**
@@ -912,6 +961,18 @@ export default function TakeTestPage() {
 
   // Adaptive mode state
   const [adaptiveState, setAdaptiveState] = useState<AdaptiveState | null>(null);
+  /** The topics of the adaptive attempt: it has no question list to read them from. */
+  const [adaptiveTopics, setAdaptiveTopics] = useState<AdaptiveTopicInfo[]>([]);
+  /** What follows the pages in the queue of an adaptive run; `null` when none are played. */
+  const [adaptiveNext, setAdaptiveNext] = useState<AdaptiveNext | null>(null);
+  /** The run is over: a late answer of the server must not bring a question back. */
+  const adaptiveOver = useRef(false);
+  /** A request of the learner is on its way: a second press of the button is ignored. */
+  const adaptiveBusy = useRef(false);
+  /** Number of the last request that moves the run; an answer to an earlier one is dropped. */
+  const adaptiveStepId = useRef(0);
+  /** The step the shown verdict holds back until «Далее». */
+  const adaptiveHeldStep = useRef<AdaptiveStep | null>(null);
 
   // PRD-66 FR-37a: секундомер задания — ОДИН на оба хоста (`shared/questions/question-time`).
   // Живёт в ref, а не в состоянии: его показания меняются каждую миллисекунду, и перерисовывать
@@ -952,13 +1013,14 @@ export default function TakeTestPage() {
 
   // PRD-4 v1.1 §3.2 — adaptive topic timer (forward-only; expiry asks the
   // server to advance, with retry, so transient network loss can't strand it).
-  const adaptiveExpireRef = useRef<(topicId: string) => void>(() => {});
+  const adaptiveExpireRef = useRef<(topicId: string, reason: SectionStopReason) => void>(() => {});
   const { sectionRemainingSeconds: adaptiveSectionRemaining } = useAdaptiveSectionTimer({
     attemptId: adaptiveState?.attemptId ?? null,
     topicId: adaptiveState?.currentQuestion?.topicId ?? null,
     limitMinutes: adaptiveState?.currentQuestion?.sectionTimeLimitMinutes ?? null,
-    enabled: testMode === "adaptive" && phase === "question" && !!adaptiveState && !adaptiveState.isFinished,
-    onExpire: (topicId) => adaptiveExpireRef.current(topicId),
+    enabled:
+      testMode === "adaptive" && phase === "question" && !showHub && !!adaptiveState && !adaptiveState.isFinished,
+    onExpire: (topicId, reason) => adaptiveExpireRef.current(topicId, reason),
   });
   const [lastAnswerResult, setLastAnswerResult] = useState<{
     isCorrect: boolean;
@@ -983,32 +1045,15 @@ export default function TakeTestPage() {
   // hasAnswer + rankingDeliveryOrder + deliversShuffledOrder live in ./answer-gate
   // (pure + unit-tested).
 
-  const createAdaptiveShuffleMapping = (question: any): any => {
-    if (!deliversShuffledOrder(question)) return null;
-    const type = question.type;
-    const data = question.dataJson as any;
-    if (type === "single" || type === "multiple") {
-      return createShuffleMapping(data.options.length);
-    }
-    if (type === "matching") {
-      return {
-        left: createShuffleMapping(data.left.length),
-        right: createShuffleMapping(data.right.length),
-      };
-    }
-    if (type === "ranking") {
-      return rankingDeliveryOrder(data.items.length, (question.correctJson as any)?.correctOrder);
-    }
-    return null;
-  };
-
   // Timer effect
   useEffect(() => {
     if (remainingSeconds === null || remainingSeconds <= 0) return;
 
     timerRef.current = setInterval(() => {
       setRemainingSeconds(prev => {
-        if (prev === null || prev <= 1) {
+        // The clock was taken off between two ticks: the run ended by itself, not by time.
+        if (prev === null) return null;
+        if (prev <= 1) {
           // Время истекло
           if (timerRef.current) {
             clearInterval(timerRef.current);
@@ -1043,38 +1088,9 @@ export default function TakeTestPage() {
         // Принудительное завершение без проверки ответов
         void submitAttempt();
       } else if (testMode === "adaptive" && adaptiveState && !adaptiveState.isFinished) {
-        // The adaptive run ends on the SERVER too — the standard branch above is not a
-        // special case. Flipping only local state used to leave `finished_at` and
-        // `result_json` NULL while the effect below walked the learner to the result
-        // page of that still-open attempt: «Результаты не найдены», run lost.
-        const finishAdaptive = async () => {
-          setIsSubmitting(true);
-          try {
-            const res = await fetch(`/api/attempts/${adaptiveState.attemptId}/finish-adaptive`, {
-              method: "POST",
-              credentials: "include",
-            });
-            if (!res.ok) throw new Error("Failed to finish");
-            const data = await res.json();
-            setAdaptiveState(prev => prev ? {
-              ...prev,
-              isFinished: true,
-              result: data.result ?? { topicResults: [], timeExpired: true },
-              currentQuestion: null,
-            } : null);
-          } catch (err) {
-            // Leave the attempt OPEN on failure: it stays resumable, which beats
-            // sending the learner to a result page that has nothing to show.
-            toast({
-              tone: "error",
-              title: "Не удалось завершить тест",
-              description: "Время истекло, но результат не сохранён. Обновите страницу.",
-            });
-          } finally {
-            setIsSubmitting(false);
-          }
-        };
-        finishAdaptive();
+        // The run ends on the SERVER: it holds the answers, and topics never opened stay
+        // without a level.
+        void finishAdaptive(false);
       }
     }
   }, [remainingSeconds]);
@@ -1185,7 +1201,6 @@ export default function TakeTestPage() {
     try {
       if (testMode === "adaptive") {
         await startAdaptiveAttempt();
-        setPhase("question");
       } else {
         // PRD-12 FR-6: enter the «До теста» content zone when the author placed
         // pages there. With no pages, a router test opens on its hub and a linear
@@ -1303,11 +1318,13 @@ export default function TakeTestPage() {
    * start screen stays when the finish fails — the attempt is still open, with its answers.
    */
   const handInUnresumable = async (
-    closed: { id: string; contentPages?: FlowContentPage[] },
+    closed: { id: string; mode?: string; contentPages?: FlowContentPage[] },
     savedAnswers: Record<string, any>,
     notice: { title: string; description: string },
   ) => {
-    const res = await fetch(`/api/attempts/${closed.id}/finish`, {
+    // An adaptive attempt keeps its answers on the server and has its own finish.
+    const route = closed.mode === "adaptive" ? "finish-adaptive" : "finish";
+    const res = await fetch(`/api/attempts/${closed.id}/${route}`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       credentials: "include",
@@ -1349,17 +1366,6 @@ export default function TakeTestPage() {
         return;
       }
 
-      if (testMode === "adaptive") {
-        // TODO: Реализовать восстановление адаптивного теста
-        toast({
-          tone: "info",
-          title: "Информация",
-          description: "Восстановление адаптивного теста пока не поддерживается. Начинаем заново.",
-        });
-        await handleStartTest();
-        return;
-      }
-
       // PRD-74: the attempt waited for the learner longer than the test's return term. The
       // server does not close it on its own — the client hands it in through `/finish`, which
       // grades the answers SAVED before the leave and ignores the body.
@@ -1391,6 +1397,11 @@ export default function TakeTestPage() {
         return;
       }
 
+      if (data.attempt.mode === "adaptive") {
+        resumeAdaptiveAttempt(data, secondsLeft);
+        return;
+      }
+
       // Восстанавливаем стандартный тест
       setAttempt(data.attempt);
       setShowCorrectAnswers(data.attempt.showCorrectAnswers || false);
@@ -1414,11 +1425,7 @@ export default function TakeTestPage() {
         requireAllAnsweredToFinish: data.attempt.requireAllAnsweredToFinish ?? false,
         answerCommitScope: data.attempt.answerCommitScope ?? "test",
       });
-      setProtectionSettings({
-        copyProtection: data.attempt.copyProtection ?? true,
-        watermark: data.attempt.protectionWatermark ?? false,
-        hideOnBlur: data.attempt.protectionHideOnBlur ?? false,
-      });
+      setProtectionSettings(readProtection(data.attempt));
       setQuestionStatus(data.questionStatus || {});
       // Where the learner stopped inside each section — a re-entry from the hub
       // continues from that question instead of restarting the section.
@@ -1585,27 +1592,7 @@ export default function TakeTestPage() {
       method: "POST",
       credentials: "include",
     });
-    if (!res.ok) {
-      const error = await res.json();
-      if (error.code === "ATTEMPTS_EXHAUSTED") {
-        // Race: the attempts ran out between loading the start screen and this
-        // click (another tab). Rethrow so the shared catch can fold the fact into
-        // the start screen — a magic-link session has no test list to fall back to.
-        throw new Error("ATTEMPTS_EXHAUSTED");
-      }
-      if (error.code === "RETAKE_COOLDOWN") {
-        const e = new Error("RETAKE_COOLDOWN") as Error & {
-          retake?: RetakeCooldownFacts;
-        };
-        e.retake = {
-          cooldownPeriodDays: error.cooldownPeriodDays,
-          availableDate: error.availableDate,
-          daysUntil: error.daysUntil,
-        };
-        throw e;
-      }
-      throw new Error("Failed to start attempt");
-    }
+    if (!res.ok) throw await startRefusal(res);
     const data = await res.json();
     setAttempt(data);
     setShowCorrectAnswers(data.showCorrectAnswers || false);
@@ -1627,11 +1614,7 @@ export default function TakeTestPage() {
       requireAllAnsweredToFinish: data.requireAllAnsweredToFinish ?? false,
       answerCommitScope: data.answerCommitScope ?? "test",
     });
-    setProtectionSettings({
-      copyProtection: data.copyProtection ?? true,
-      watermark: data.protectionWatermark ?? false,
-      hideOnBlur: data.protectionHideOnBlur ?? false,
-    });
+    setProtectionSettings(readProtection(data));
     setQuestionStatus({});
 
     // Таймер ждёт первого вопроса
@@ -1723,48 +1706,98 @@ export default function TakeTestPage() {
     return { leadPages: leadPages, flowMode: structure.flowMode };
   };
 
+  /**
+   * Puts an adaptive attempt on the page, fresh or resumed: the author's structure, the
+   * topics and the state of the menu. What is shown first is the caller's decision.
+   */
+  const enterAdaptiveRun = (attemptId: string, run: any, hub: AdaptiveHub) => {
+    adaptiveOver.current = false;
+    adaptiveBusy.current = false;
+    adaptiveStepId.current += 1;
+    adaptiveHeldStep.current = null;
+    const topics: AdaptiveTopicInfo[] = run.topics ?? [];
+    setTestMode("adaptive");
+    setAdaptiveTopics(topics);
+    setSections(topics.map((topic) => ({ topicId: topic.topicId, required: topic.required !== false })));
+    setFlowStructure({
+      flowMode: run.flowMode ?? "linear_by_topics",
+      contentPages: run.contentPages ?? [],
+      routerPolicy: run.routerPolicy ?? null,
+    });
+    setSectionConditions(NO_SECTION_CONDITIONS);
+    setProtectionSettings(readProtection(run));
+    applyAdaptiveHub(hub);
+    setFeedbackShown(false);
+    setLastAnswerResult(null);
+    setShowTransition(false);
+    setAdaptiveState({
+      attemptId,
+      testTitle: run.testTitle,
+      showDifficultyLevel: run.showDifficultyLevel,
+      showCorrectAnswers: run.showCorrectAnswers || false,
+      currentQuestion: null,
+      answer: null,
+      lastResult: null,
+      isFinished: false,
+    });
+  };
+
   // Adaptive attempt start
   const startAdaptiveAttempt = async () => {
     const res = await fetch(`/api/tests/${testId}/attempts/start-adaptive`, {
       method: "POST",
       credentials: "include",
     });
-    if (!res.ok) {
-      const error = await res.json();
-      if (error.code === "ATTEMPTS_EXHAUSTED") {
-        // Race: the attempts ran out between loading the start screen and this
-        // click (another tab). Rethrow so the shared catch can fold the fact into
-        // the start screen — a magic-link session has no test list to fall back to.
-        throw new Error("ATTEMPTS_EXHAUSTED");
-      }
-      throw new Error("Failed to start adaptive attempt");
-    }
+    if (!res.ok) throw await startRefusal(res);
     const data = await res.json();
-
-    if (data.currentQuestion) {
-      setShuffleMappings(prev => ({
-        ...prev,
-        [data.currentQuestion.question.id]: createAdaptiveShuffleMapping(data.currentQuestion.question),
-      }));
-    }
-
-    setAdaptiveState({
-      attemptId: data.attemptId,
-      testTitle: data.testTitle,
-      showDifficultyLevel: data.showDifficultyLevel,
-      showCorrectAnswers: data.showCorrectAnswers || false,
-      currentQuestion: data.currentQuestion,
-      totalTopics: data.totalTopics,
-      currentTopicIndex: data.currentTopicIndex,
-      answer: null,
-      lastResult: null,
-      isFinished: false,
-      result: null,
-      questionsAnswered: 0,
-    });
-
+    enterAdaptiveRun(data.attemptId, data, data.hub);
+    setRemainingSeconds(null);
     // Таймер ждёт первого вопроса
     armTestTimer(data.timeLimitMinutes);
+    showAdaptiveStart(data.attemptId, data, data.currentQuestion);
+  };
+
+  /** The first screen of a run: the pages «До теста», then the menu or the first question. */
+  const showAdaptiveStart = (attemptId: string, run: any, question: AdaptiveState["currentQuestion"]) => {
+    const structure = { flowMode: run.flowMode, contentPages: run.contentPages ?? [], topics: run.topics ?? [] };
+    if (question) showAdaptiveQuestion(attemptId, question);
+    playAdaptivePages(
+      pagesBetweenTopics(structure, null, question?.topicId ?? null),
+      question ? { kind: "question" } : { kind: "hub" },
+    );
+  };
+
+  /**
+   * Continues an adaptive attempt where it was left: in the menu, on the question of the
+   * running topic, or — in a run without a menu — on the pages before a topic nothing was
+   * answered in, because they had not led anywhere yet.
+   */
+  const resumeAdaptiveAttempt = (data: any, secondsLeft: number | null) => {
+    const run = data.attempt;
+    const hub: AdaptiveHub = data.hub;
+    const question: AdaptiveState["currentQuestion"] = data.currentQuestion ?? null;
+    enterAdaptiveRun(run.id, run, hub);
+    if (secondsLeft === null) armTestTimer(run.timeLimitMinutes);
+    else setRemainingSeconds(secondsLeft);
+
+    const statuses = Object.values(hub.topicStates);
+    const untouched = statuses.every((status) => status === "notStarted");
+    if (untouched) {
+      showAdaptiveStart(run.id, run, question);
+    } else if (question) {
+      showAdaptiveQuestion(run.id, question);
+      const topicId = question.topicId ?? null;
+      const before = topicId !== null && hub.topicStates[topicId] === "notStarted"
+        ? (contentPagesFor(run.contentPages, topicId, "before_topic") as RenderableContentPage[])
+        : [];
+      playAdaptivePages(before, { kind: "question" });
+    } else {
+      playAdaptivePages([], { kind: "hub" });
+    }
+    toast({
+      tone: "success", title: "Тест восстановлен",
+      description: question ? `Продолжаем с темы «${question.topicName}»` : "Продолжаем с выбора раздела",
+    });
   };
 
   /** Queue the progress of an attempt. The first call for an attempt opens its queue. */
@@ -2079,8 +2112,14 @@ export default function TakeTestPage() {
    * итогов, и веб обязан вести себя так же (PRD-12 FR-6). Пока экран итогов живёт
    * отдельным маршрутом `/learner/result/:id`, веб успевает отыграть их только когда
    * итоги СКРЫТЫ, — тогда порядок совпадает с пакетом ровно.
+   *
+   * Берутся из самой зоны, а не из `builtSequence`: у теста с меню разделов последовательность
+   * кончается меню, и страницы за итогами в неё не входят.
    */
-  const postResultsPages = builtSequence.postResultsPages as RenderableContentPage[];
+  const postResultsPages = useMemo(
+    () => buildAfterZone(flowStructure.contentPages).postResultsPages as RenderableContentPage[],
+    [flowStructure.contentPages],
+  );
 
   // Deliver the entered section's «перед темой» zone once the learner has actually
   // arrived at its first question — i.e. after the previous section's обзор /
@@ -2100,14 +2139,14 @@ export default function TakeTestPage() {
   // Показом считается ИМЕННО экран задания: обзор, итоги раздела и страницы содержания счёт
   // останавливают — время, проведённое в обзоре, не есть время на задании.
   useEffect(() => {
-    const onQuestion = phase === "question" && !showReview && !sectionResultView;
+    const onQuestion = phase === "question" && !showHub && !showReview && !sectionResultView;
     const shownId = testMode === "adaptive"
       ? adaptiveState?.currentQuestion?.id
       : flatQuestions[currentIndex]?.question.id;
     if (onQuestion && shownId) questionTime.show(shownId);
     else questionTime.leave();
   }, [
-    phase, showReview, sectionResultView, currentIndex, flatQuestions,
+    phase, showHub, showReview, sectionResultView, currentIndex, flatQuestions,
     testMode, adaptiveState?.currentQuestion?.id, questionTime,
   ]);
 
@@ -2239,26 +2278,57 @@ export default function TakeTestPage() {
     [flowStructure.contentPages],
   );
 
-  /** Section list for the hub, enriched from the drawn variant. */
+  /**
+   * The topics of the run, for the menu and the section intro. A standard run reads them from
+   * its delivered questions; an adaptive one has no such list and takes them from the server.
+   * How many questions an adaptive topic will ask depends on the answers, so it has no count.
+   */
+  const runTopics = useMemo(
+    () =>
+      testMode === "adaptive"
+        ? adaptiveTopics.map((topic) => ({
+            topicId: topic.topicId,
+            topicName: topic.topicName,
+            questionCount: undefined as number | undefined,
+            timeLimitMinutes: topic.timeLimitMinutes ?? null,
+            required: topic.required !== false,
+          }))
+        : sections.map((s) => {
+            const own = flatQuestions.filter((fq) => fq.topicId === s.topicId);
+            return {
+              topicId: s.topicId,
+              topicName: own[0]?.topicName ?? "",
+              questionCount: own.length as number | undefined,
+              timeLimitMinutes: own[0]?.sectionTimeLimitMinutes ?? null,
+              // PRD-4 v1.1 §4.7: an OPTIONAL section never blocks «Завершить» — the same
+              // rule the package applies, from the same field.
+              required: s.required !== false,
+            };
+          }),
+    [testMode, adaptiveTopics, sections, flatQuestions],
+  );
+
+  /** Section list for the hub. */
   const hubSections = useMemo(
     () =>
-      sections.map((s) => {
-        const q = flatQuestions.find((fq) => fq.topicId === s.topicId);
-        return {
-          topicId: s.topicId,
-          topicName: q?.topicName || s.topicId,
-          drawCount: flatQuestions.filter((fq) => fq.topicId === s.topicId).length,
-          timeLimitMinutes: q?.sectionTimeLimitMinutes ?? null,
-          // PRD-4 v1.1 §4.7: an OPTIONAL section never blocks «Завершить» — the same
-          // rule the package applies, from the same field.
-          required: s.required !== false,
-        };
-      }),
-    [sections, flatQuestions],
+      runTopics.map(({ questionCount, ...topic }) => ({
+        ...topic,
+        topicName: topic.topicName || topic.topicId,
+        drawCount: questionCount,
+      })),
+    [runTopics],
   );
 
   /** Enters a section from the hub: its «перед темой» zone, then its questions. */
   const selectRouterTopic = (topicId: string) => {
+    if (testMode === "adaptive") {
+      // A topic already running has shown its pages; the server gives its current question.
+      const pages = routerTopicStates[topicId] === "inProgress"
+        ? []
+        : (contentPagesFor(flowStructure.contentPages, topicId, "before_topic") as RenderableContentPage[]);
+      playAdaptivePages(pages, { kind: "select", topicId });
+      return;
+    }
     const firstOfTopic = flatQuestions.findIndex((q) => q.topicId === topicId);
     // Re-entering a started section resumes at the question the learner stopped on
     // (the saved position), not at its beginning — «продолжить», not «начать заново».
@@ -2306,14 +2376,17 @@ export default function TakeTestPage() {
 
   /** «Завершить» on the hub: the «После теста» zone, then submit. */
   const finishFromHub = () => {
-    setShowHub(false);
     // Только то, что стоит ДО «Итогов теста»: страницы за ними играются после экрана
     // итогов (`buildAfterZone`, тем же правилом, что в пакете и в «Структуре»).
-    const after = contentTpl && !afterZonePlayed
-      ? (buildAfterZone(flowStructure.contentPages).preResults
-          .map((item) => (item.kind === "content" ? item.page : null))
-          .filter(Boolean) as RenderableContentPage[])
-      : [];
+    const closing = buildAfterZone(flowStructure.contentPages).preResults
+      .map((item) => (item.kind === "content" ? item.page : null))
+      .filter(Boolean) as RenderableContentPage[];
+    if (testMode === "adaptive") {
+      playAdaptivePages(closing, { kind: "finish" });
+      return;
+    }
+    setShowHub(false);
+    const after = contentTpl && !afterZonePlayed ? closing : [];
     if (after.length > 0) {
       setAfterZonePlayed(true);
       setPageQueue(after);
@@ -2686,6 +2759,26 @@ export default function TakeTestPage() {
     }
   };
 
+  /** PRD-67: the whole test was closed because the learner left it. */
+  const noticeTestClosed = () =>
+    toast({
+      tone: "info",
+      duration: LEAVE_NOTICE_MS,
+      icon: <Lock size={18} aria-hidden="true" />,
+      title: "Попытка завершена",
+      description: "Вы вышли из теста до завершения. Засчитаны ответы, данные до выхода.",
+    });
+
+  /** PRD-67 (FR-12): the learner came back into a section they had left. */
+  const noticeSectionClosed = (topicName: string | undefined) =>
+    toast({
+      tone: "info",
+      duration: LEAVE_NOTICE_MS,
+      icon: <Lock size={18} aria-hidden="true" />,
+      title: topicName ? `Раздел «${topicName}» закрыт` : "Раздел закрыт",
+      description: "Вы вышли из него до завершения. Ответы, данные до выхода, сохранены.",
+    });
+
   // Section-timer expiry (PRD-4 v1.1 §3.2): the viewed topic ran out of time.
   // Force-advance past it to the next non-locked topic (or finish the test).
   // `lockedTopics` lags the just-expired topic by a tick, so union it in.
@@ -2695,13 +2788,7 @@ export default function TakeTestPage() {
     // PRD-67: a test without sections was left — it is one section, so the attempt is over.
     // The server already froze every answer; this only hands the run in.
     if (reason === "test-closed") {
-      toast({
-        tone: "info",
-        duration: LEAVE_NOTICE_MS,
-        icon: <Lock size={18} aria-hidden="true" />,
-        title: "Попытка завершена",
-        description: "Вы вышли из теста до завершения. Засчитаны ответы, данные до выхода.",
-      });
+      noticeTestClosed();
       void submitAttempt();
       return;
     }
@@ -2710,14 +2797,7 @@ export default function TakeTestPage() {
     const target = forceAdvanceTarget(flatQuestions, expiredTopicId, currentIndex, locked);
     if (reason === "closed") {
       // PRD-67 (FR-12): the learner came back into a section they had left.
-      const topicName = flatQuestions.find((q) => q.topicId === expiredTopicId)?.topicName;
-      toast({
-        tone: "info",
-        duration: LEAVE_NOTICE_MS,
-        icon: <Lock size={18} aria-hidden="true" />,
-        title: topicName ? `Раздел «${topicName}» закрыт` : "Раздел закрыт",
-        description: "Вы вышли из него до завершения. Ответы, данные до выхода, сохранены.",
-      });
+      noticeSectionClosed(flatQuestions.find((q) => q.topicId === expiredTopicId)?.topicName);
     } else {
       toast({
         tone: "error",
@@ -2734,39 +2814,188 @@ export default function TakeTestPage() {
   // Keep the hook's expiry callback pointed at the latest closure each render.
   sectionExpireRef.current = handleSectionExpire;
 
-  // Adaptive mode handlers
+  // ─── Adaptive run: one way through pages, menu, questions and the finish ───────
 
-  // Apply an expire-topic-adaptive response: jump straight to the next topic's
-  // first question (the learner didn't act — we auto-advance), or finish.
-  const applyAdaptiveExpireResult = (data: any) => {
-    if (data.isFinished) {
-      setAdaptiveState((prev) =>
-        prev ? { ...prev, isFinished: true, result: data.result, currentQuestion: null } : null,
-      );
+  /** Takes over the state of the menu as the server reports it. */
+  function applyAdaptiveHub(hub: AdaptiveHub | undefined) {
+    if (!hub) return;
+    setRouterTopicStates(hub.topicStates);
+    setRouterSectionResults(hub.sectionResults);
+  }
+
+  /** Puts a question into the run; whether it is on screen decides the phase. */
+  function showAdaptiveQuestion(attemptId: string, next: NonNullable<AdaptiveState["currentQuestion"]>) {
+    setShuffleMappings((prev) => ({
+      ...prev,
+      [next.question.id]: adaptiveShuffleMapping(attemptId, next.question),
+    }));
+    setAdaptiveState((prev) => (prev ? { ...prev, currentQuestion: next, answer: null, lastResult: null } : null));
+  }
+
+  /** Shows the author's pages, then goes on to `next`; without pages goes on at once. */
+  function playAdaptivePages(pages: RenderableContentPage[], next: AdaptiveNext) {
+    if (pages.length > 0 && contentTpl) {
+      setShowHub(false);
+      setPageQueue(pages);
+      setAdaptiveNext(next);
+      setPhase("content");
       return;
     }
-    if (data.nextQuestion) {
-      setShuffleMappings((prev) => ({
-        ...prev,
-        [data.nextQuestion.question.id]: createAdaptiveShuffleMapping(data.nextQuestion.question),
-      }));
-      setFeedbackShown(false);
-      setShowTransition(false);
-      setAdaptiveState((prev) =>
-        prev
-          ? {
-              ...prev,
-              currentQuestion: data.nextQuestion,
-              currentTopicIndex: data.topicTransition
-                ? prev.currentTopicIndex + 1
-                : prev.currentTopicIndex,
-              answer: null,
-              lastResult: null,
-            }
-          : null,
+    runAdaptiveNext(next);
+  }
+
+  /** The pages are over: nothing of the queue may stay behind the next screen. */
+  function leaveAdaptivePages(hubShown: boolean) {
+    setPageQueue([]);
+    setAdaptiveNext(null);
+    setShowHub(hubShown);
+    setPhase("question");
+  }
+
+  /**
+   * The step after the pages. Opening a topic and finishing the test ask the server first,
+   * so the screen the learner stands on stays until it answers.
+   */
+  function runAdaptiveNext(next: AdaptiveNext) {
+    if (next.kind === "select") return void openAdaptiveTopic(next.topicId);
+    if (next.kind === "finish") return void finishAdaptive(true);
+    leaveAdaptivePages(next.kind === "hub");
+    if (next.kind === "results") finishRun(adaptiveState?.attemptId);
+  }
+
+  /** The attempt is over on the server: stop the clocks and leave for the results. */
+  function endAdaptiveRun(pages: RenderableContentPage[]) {
+    adaptiveOver.current = true;
+    adaptiveHeldStep.current = null;
+    setRemainingSeconds(null);
+    setArmedLimitSeconds(null);
+    setFeedbackShown(false);
+    setShowTransition(false);
+    setAdaptiveState((prev) => (prev ? { ...prev, isFinished: true, currentQuestion: null } : null));
+    playAdaptivePages(pages, { kind: "results" });
+  }
+
+  /** Starts the topic chosen in the menu: its countdown and its first question begin here. */
+  async function openAdaptiveTopic(topicId: string) {
+    if (adaptiveBusy.current || !adaptiveState) return;
+    adaptiveBusy.current = true;
+    const stepId = ++adaptiveStepId.current;
+    try {
+      const res = await fetch(`/api/attempts/${adaptiveState.attemptId}/select-topic-adaptive`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        body: JSON.stringify({ topicId }),
+      });
+      if (adaptiveOver.current || stepId !== adaptiveStepId.current) return;
+      if (res.status === 404) { setAttemptGone(true); return; }
+      const data = await res.json();
+      if (data.code === "attempt_finished") { endAdaptiveRun([]); return; }
+      if (res.status === 409) {
+        // The menu on screen was out of date: show what the server knows.
+        applyAdaptiveHub(data.hub);
+        leaveAdaptivePages(true);
+        return;
+      }
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      applyAdaptiveHub(data.hub);
+      if (!data.currentQuestion) {
+        playAdaptivePages(
+          contentPagesFor(flowStructure.contentPages, topicId, "after_topic") as RenderableContentPage[],
+          { kind: "hub" },
+        );
+        return;
+      }
+      showAdaptiveQuestion(adaptiveState.attemptId, data.currentQuestion);
+      leaveAdaptivePages(false);
+    } catch {
+      toast({ tone: "error", title: t.common.error, description: "Не удалось открыть раздел" });
+    } finally {
+      adaptiveBusy.current = false;
+    }
+  }
+
+  /**
+   * Finishes the attempt. `fromHub` marks the learner's own «Завершить», which the server
+   * checks against the author's condition; without it the time of the test has run out.
+   */
+  async function finishAdaptive(fromHub: boolean) {
+    if (!adaptiveState || adaptiveOver.current || (fromHub && adaptiveBusy.current)) return;
+    adaptiveBusy.current = true;
+    setIsSubmitting(true);
+    try {
+      const res = await fetch(`/api/attempts/${adaptiveState.attemptId}/finish-adaptive`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        body: JSON.stringify(fromHub ? { fromHub: true } : {}),
+      });
+      if (adaptiveOver.current) return;
+      if (res.status === 404) { setAttemptGone(true); return; }
+      if (res.status === 409) {
+        applyAdaptiveHub((await res.json()).hub);
+        leaveAdaptivePages(true);
+        return;
+      }
+      if (!res.ok) throw new Error("Failed to finish");
+      endAdaptiveRun([]);
+    } catch {
+      // The attempt stays OPEN: it can be continued, which beats a result page with nothing
+      // to show.
+      toast(
+        fromHub
+          ? { tone: "error", title: "Ошибка отправки", description: "Не удалось отправить ответы" }
+          : {
+              tone: "error",
+              title: "Не удалось завершить тест",
+              description: "Время истекло, но результат не сохранён. Обновите страницу.",
+            },
+      );
+    } finally {
+      adaptiveBusy.current = false;
+      setIsSubmitting(false);
+    }
+  }
+
+  /**
+   * Moves the run on by one answer of the server: the next question, the pages between two
+   * topics, the menu, or the results.
+   *
+   * A topic whose time ran out keeps its last pages only in a test with a menu. Without a
+   * menu the run goes straight to what follows the topic, as the package does.
+   */
+  function applyAdaptiveStep(step: AdaptiveStep, fromTopicId: string | null, expired = false) {
+    if (adaptiveOver.current || !adaptiveState) return;
+    adaptiveHeldStep.current = null;
+    setFeedbackShown(false);
+    setLastAnswerResult(null);
+    setShowTransition(false);
+    applyAdaptiveHub(step.hub);
+
+    const structure = { flowMode: flowStructure.flowMode, contentPages: flowStructure.contentPages, topics: adaptiveTopics };
+    const pagesTo = (topicId: string | null) =>
+      pagesBetweenTopics(structure, fromTopicId, topicId).filter(
+        (page) => !expired || (page as { topicId?: string | null }).topicId !== fromTopicId,
+      );
+
+    if (step.isFinished) {
+      endAdaptiveRun(isRouterMode ? [] : pagesTo(null));
+      return;
+    }
+    if (step.nextQuestion) {
+      showAdaptiveQuestion(adaptiveState.attemptId, step.nextQuestion);
+      const topicId = step.nextQuestion.topicId ?? null;
+      if (!isRouterMode && topicId !== fromTopicId) playAdaptivePages(pagesTo(topicId), { kind: "question" });
+      return;
+    }
+    if (isRouterMode && fromTopicId !== null) {
+      setAdaptiveState((prev) => (prev ? { ...prev, currentQuestion: null, answer: null, lastResult: null } : null));
+      playAdaptivePages(
+        contentPagesFor(flowStructure.contentPages, fromTopicId, "after_topic") as RenderableContentPage[],
+        { kind: "hub" },
       );
     }
-  };
+  }
 
   // Ask the server to force the topic transition, retrying with backoff while
   // the network is down (per the resilience requirement). Idempotent server-side,
@@ -2794,18 +3023,31 @@ export default function TakeTestPage() {
 
   // Adaptive topic timer expired: freeze input, advance via the server (retrying
   // through network loss), then render the next topic / finished state.
-  const handleAdaptiveTopicExpire = async (topicId: string) => {
+  const handleAdaptiveTopicExpire = async (topicId: string, reason: SectionStopReason = "time") => {
     const attemptId = adaptiveState?.attemptId;
-    if (!attemptId) return;
-    toast({
-      tone: "error",
-      title: "Время темы истекло",
-      description: "Переходим к следующей теме",
-    });
+    if (!attemptId || adaptiveOver.current) return;
+    if (reason === "test-closed") {
+      noticeTestClosed();
+      void finishAdaptive(false);
+      return;
+    }
+    if (reason === "closed") {
+      noticeSectionClosed(adaptiveTopics.find((topic) => topic.topicId === topicId)?.topicName);
+    } else {
+      const last = adaptiveTopics[adaptiveTopics.length - 1]?.topicId === topicId;
+      toast({
+        tone: "error",
+        title: "Время темы истекло",
+        description: isRouterMode
+          ? "Продолжаем с выбора раздела"
+          : last ? "Завершаем тест" : "Переходим к следующей теме",
+      });
+    }
     setIsAnswering(true); // freeze the current question while we transition
+    const stepId = ++adaptiveStepId.current;
     const data = await postExpireTopicWithRetry(attemptId, topicId);
     setIsAnswering(false);
-    if (data) applyAdaptiveExpireResult(data);
+    if (data && stepId === adaptiveStepId.current) applyAdaptiveStep(data, topicId, true);
   };
   // Keep the hook's expiry callback pointed at the latest closure each render.
   adaptiveExpireRef.current = handleAdaptiveTopicExpire;
@@ -2815,134 +3057,32 @@ export default function TakeTestPage() {
     setAdaptiveState({ ...adaptiveState, answer });
   };
 
-  // Подтвердить ответ (показать фидбек) - для режима showCorrectAnswers
-  const handleAdaptiveConfirm = async () => {
-    if (!adaptiveState || !adaptiveState.currentQuestion || adaptiveState.answer === null) {
-      toast({
-        tone: "error",
-        title: "Требуется ответ",
-        description: "Пожалуйста, ответьте на вопрос",
-      });
+  /**
+   * Goes on from an answered question: through the level-change screen when the test shows
+   * levels, otherwise at once. A topic that ended is not a level change: the package has no
+   * such screen between topics either.
+   */
+  const continueAdaptive = (step: AdaptiveStep, fromTopicId: string | null) => {
+    if (!adaptiveState?.showDifficultyLevel || !step.levelTransition) {
+      applyAdaptiveStep(step, fromTopicId);
       return;
     }
-
-    setIsAnswering(true);
-    try {
-      const res = await fetch(`/api/attempts/${adaptiveState.attemptId}/answer-adaptive`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        credentials: "include",
-        body: JSON.stringify({
-          questionId: adaptiveState.currentQuestion.id,
-          answer: adaptiveState.answer,
-          // PRD-66 FR-37a: адаптив отдаёт задание по одному, и ответ — его последняя точка.
-          latencyMs: questionTime.totals(),
-        }),
-      });
-
-      if (res.status === 404) { setAttemptGone(true); return; }
-      if (!res.ok) throw new Error("Failed to submit answer");
-      const data = await res.json();
-
-      // Сохраняем результат для показа и данные для перехода
-      setLastAnswerResult({
-        isCorrect: data.isCorrect,
-        correctAnswer: data.correctAnswer,
-        feedback: data.feedback,
-      });
-      setFeedbackShown(true);
-
-      // Сохраняем данные для перехода к следующему вопросу
-      setAdaptiveState({
-        ...adaptiveState,
-        lastResult: {
-          isCorrect: data.isCorrect,
-          correctAnswer: data.correctAnswer,
-          feedback: data.feedback,
-          levelTransition: data.levelTransition,
-          topicTransition: data.topicTransition,
-        },
-        questionsAnswered: adaptiveState.questionsAnswered + 1,
-      });
-      (window as any).__adaptiveNextData = data;
-
-    } catch (err) {
-      toast({
-        tone: "error",
-        title: "Ошибка",
-        description: "Не удалось отправить ответ",
-      });
-    } finally {
-      setIsAnswering(false);
-    }
-  };
-
-  // Перейти к следующему вопросу (после просмотра фидбека)
-  const handleAdaptiveContinue = () => {
-    const data = (window as any).__adaptiveNextData;
-    if (!data || !adaptiveState) return;
-
+    const stepId = adaptiveStepId.current;
     setFeedbackShown(false);
-    setLastAnswerResult(null);
-
-    // Показываем переход если включено
-    if (data.nextQuestion) {
-      setShuffleMappings(prev => ({
-        ...prev,
-        [data.nextQuestion.question.id]: createAdaptiveShuffleMapping(data.nextQuestion.question),
-      }));
-    }
-    if (adaptiveState.showDifficultyLevel && (data.levelTransition || data.topicTransition)) {
-      setShowTransition(true);
-
-      setTimeout(() => {
-        setShowTransition(false);
-        if (data.isFinished) {
-          setAdaptiveState(prev => prev ? {
-            ...prev,
-            isFinished: true,
-            result: data.result,
-            currentQuestion: null,
-            lastResult: null,
-          } : null);
-        } else {
-          setAdaptiveState(prev => prev ? {
-            ...prev,
-            currentQuestion: data.nextQuestion,
-            currentTopicIndex: data.topicTransition
-              ? prev.currentTopicIndex + 1
-              : prev.currentTopicIndex,
-            answer: null,
-            lastResult: null,
-          } : null);
-        }
-      }, 2500);
-    } else if (data.isFinished) {
-      setAdaptiveState(prev => prev ? {
-        ...prev,
-        isFinished: true,
-        result: data.result,
-        currentQuestion: null,
-        lastResult: null,
-      } : null);
-    } else {
-      setAdaptiveState(prev => prev ? {
-        ...prev,
-        currentQuestion: data.nextQuestion,
-        currentTopicIndex: data.topicTransition
-          ? prev.currentTopicIndex + 1
-          : prev.currentTopicIndex,
-        answer: null,
-        lastResult: null,
-      } : null);
-    }
-
-    (window as any).__adaptiveNextData = null;
+    setShowTransition(true);
+    setTimeout(() => {
+      // The topic or the test may have run out of time meanwhile: that step has won.
+      if (mountedRef.current && stepId === adaptiveStepId.current) applyAdaptiveStep(step, fromTopicId);
+    }, TRANSITION_MS);
   };
 
-  // Отправить ответ без показа фидбека (когда showCorrectAnswers выключен)
-  const handleAdaptiveSubmit = async () => {
-    if (!adaptiveState || !adaptiveState.currentQuestion || adaptiveState.answer === null) {
+  /**
+   * Sends the answer. With `showVerdict` («Принять» of a test that shows correctness) the run
+   * waits on the verdict until «Далее»; otherwise it goes on at once.
+   */
+  const sendAdaptiveAnswer = async (showVerdict: boolean) => {
+    const question = adaptiveState?.currentQuestion;
+    if (!adaptiveState || !question || !hasAnswer(question.question, adaptiveState.answer)) {
       toast({
         tone: "error",
         title: "Требуется ответ",
@@ -2950,87 +3090,45 @@ export default function TakeTestPage() {
       });
       return;
     }
+    if (adaptiveBusy.current) return;
+    adaptiveBusy.current = true;
 
     setIsAnswering(true);
+    const stepId = ++adaptiveStepId.current;
     try {
       const res = await fetch(`/api/attempts/${adaptiveState.attemptId}/answer-adaptive`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         credentials: "include",
         body: JSON.stringify({
-          questionId: adaptiveState.currentQuestion.id,
+          questionId: question.id,
           answer: adaptiveState.answer,
           // PRD-66 FR-37a: адаптив отдаёт задание по одному, и ответ — его последняя точка.
           latencyMs: questionTime.totals(),
         }),
       });
 
+      if (adaptiveOver.current || stepId !== adaptiveStepId.current) return;
       if (res.status === 404) { setAttemptGone(true); return; }
-      if (!res.ok) throw new Error("Failed to submit answer");
       const data = await res.json();
+      if (data.code === "attempt_finished") { endAdaptiveRun([]); return; }
+      if (!res.ok) throw new Error("Failed to submit answer");
 
-      // Show transition if level changed AND showDifficultyLevel is enabled
-      if (data.nextQuestion) {
-        setShuffleMappings(prev => ({
-          ...prev,
-          [data.nextQuestion.question.id]: createAdaptiveShuffleMapping(data.nextQuestion.question),
-        }));
-      }
-      if (adaptiveState.showDifficultyLevel && (data.levelTransition || data.topicTransition)) {
-        setShowTransition(true);
-        setAdaptiveState({
-          ...adaptiveState,
-          lastResult: {
-            isCorrect: data.isCorrect,
-            correctAnswer: data.correctAnswer,
-            feedback: data.feedback,
-            levelTransition: data.levelTransition,
-            topicTransition: data.topicTransition,
-          },
-          questionsAnswered: adaptiveState.questionsAnswered + 1,
-        });
-
-        // Auto-continue after delay
-        setTimeout(() => {
-          setShowTransition(false);
-          if (data.isFinished) {
-            setAdaptiveState(prev => prev ? {
+      const verdict = { isCorrect: data.isCorrect, correctAnswer: data.correctAnswer, feedback: data.feedback };
+      setAdaptiveState((prev) =>
+        prev
+          ? {
               ...prev,
-              isFinished: true,
-              result: data.result,
-              currentQuestion: null,
-            } : null);
-          } else {
-            setAdaptiveState(prev => prev ? {
-              ...prev,
-              currentQuestion: data.nextQuestion,
-              currentTopicIndex: data.topicTransition
-                ? prev.currentTopicIndex + 1
-                : prev.currentTopicIndex,
-              answer: null,
-              lastResult: null,
-            } : null);
-          }
-        }, 2500);
+              lastResult: { ...verdict, levelTransition: data.levelTransition, topicTransition: data.topicTransition },
+            }
+          : null,
+      );
+      if (showVerdict) {
+        adaptiveHeldStep.current = data;
+        setLastAnswerResult(verdict);
+        setFeedbackShown(true);
       } else {
-        // No transition, just move to next question
-        if (data.isFinished) {
-          setAdaptiveState({
-            ...adaptiveState,
-            isFinished: true,
-            result: data.result,
-            currentQuestion: null,
-            questionsAnswered: adaptiveState.questionsAnswered + 1,
-          });
-        } else {
-          setAdaptiveState({
-            ...adaptiveState,
-            currentQuestion: data.nextQuestion,
-            answer: null,
-            lastResult: null,
-            questionsAnswered: adaptiveState.questionsAnswered + 1,
-          });
-        }
+        continueAdaptive(data, question.topicId ?? null);
       }
     } catch (err) {
       toast({
@@ -3039,19 +3137,18 @@ export default function TakeTestPage() {
         description: "Не удалось отправить ответ",
       });
     } finally {
+      adaptiveBusy.current = false;
       setIsAnswering(false);
     }
   };
 
-  // PRD-12 parity: an adaptive session ends where a standard one does — on the
-  // result page, which renders the итоги from the shared `results.adaptive` layout.
-  // The run used to end on a React card of its own instead, so the same attempt
-  // looked one way right after finishing and another way from «История».
-  useEffect(() => {
-    if (testMode !== "adaptive") return;
-    if (!adaptiveState?.isFinished || !adaptiveState.attemptId) return;
-    navigate(`/learner/result/${adaptiveState.attemptId}`);
-  }, [testMode, adaptiveState?.isFinished, adaptiveState?.attemptId]);
+  /** «Далее» after the verdict. */
+  const handleAdaptiveContinue = () => {
+    const step = adaptiveHeldStep.current;
+    if (!step) return;
+    adaptiveHeldStep.current = null;
+    continueAdaptive(step, adaptiveState?.currentQuestion?.topicId ?? null);
+  };
 
   // Loading state
   // PRD-15 FR-14: the attempt was annulled by an emergency re-publish (404 on
@@ -3193,14 +3290,14 @@ export default function TakeTestPage() {
     // «Введение раздела» binds `sectionIntro.*`, built by the SHARED builder from
     // the section it introduces — the same context the SCORM runtime feeds it.
     const introTopicId = (page as { topicId?: string | null }).topicId ?? null;
+    const introTopic = runTopics.find((topic) => topic.topicId === introTopicId);
     const introContext =
       page.kind === "intro" && introTopicId
         ? buildSectionIntroContext({
-            topicName: flatQuestions.find((q) => q.topicId === introTopicId)?.topicName || "",
+            topicName: introTopic?.topicName ?? "",
             description: "",
-            questionCount: flatQuestions.filter((q) => q.topicId === introTopicId).length,
-            timeLimitMinutes:
-              flatQuestions.find((q) => q.topicId === introTopicId)?.sectionTimeLimitMinutes ?? null,
+            questionCount: introTopic?.questionCount,
+            timeLimitMinutes: introTopic?.timeLimitMinutes ?? null,
             sectionNumber: Math.max(1, sections.findIndex((s) => s.topicId === introTopicId) + 1),
             sectionsTotal: sections.length,
             courseTitle: testInfo?.title || attempt?.testTitle || "",
@@ -3226,7 +3323,10 @@ export default function TakeTestPage() {
         onBack={
           // «Назад» from a section's intro returns to the hub WITHOUT completing
           // the section — it reverts to «Не начата», mirroring the SCORM runtime.
-          isRouterMode && currentRouterTopic
+          testMode === "adaptive"
+            ? // The topic starts with its first question, so leaving its pages undoes nothing.
+              adaptiveNext?.kind === "select" ? () => leaveAdaptivePages(true) : undefined
+            : isRouterMode && currentRouterTopic
             ? () => {
                 const topicId = currentRouterTopic;
                 setRouterTopicStates((prev) => {
@@ -3243,6 +3343,10 @@ export default function TakeTestPage() {
         }
         onNext={() => {
           const rest = pageQueue.slice(1);
+          if (adaptiveNext && rest.length === 0) {
+            runAdaptiveNext(adaptiveNext);
+            return;
+          }
           setPageQueue(rest);
           if (rest.length > 0) return;
           // Страницы «После теста» доиграны — прохождение закончено (зеркало пакета:
@@ -3321,14 +3425,13 @@ export default function TakeTestPage() {
       },
       maxAttempts: testMetadata.maxAttempts,
       completedAttempts: testMetadata.completedAttempts,
-      // Adaptive has no resume: `handleResumeTest` cannot restore an adaptive
-      // attempt and always starts a new one, and the variant carries no drawn
-      // question list, so the offer would read «вопрос 1 из 0» and then not do
-      // what it says. Offer a start instead.
-      resume:
-        testMetadata.hasInProgress && !exhausted && testMode !== "adaptive"
-          ? { index: testMetadata.resumeIndex ?? 0, total: testMetadata.resumeTotal ?? 0 }
-          : null,
+      // How many questions an adaptive run will ask is not known, so its offer to continue
+      // names no position.
+      resume: !testMetadata.hasInProgress || exhausted
+        ? null
+        : testMode === "adaptive"
+          ? {}
+          : { index: testMetadata.resumeIndex ?? 0, total: testMetadata.resumeTotal ?? 0 },
       // «Мой результат» must only appear when there is an attempt to open — a
       // completed-attempt count with no id would render a dead button.
       hasCompletedResults: testMetadata.lastCompletedAttemptId !== null,
@@ -3403,8 +3506,8 @@ export default function TakeTestPage() {
 
   // Adaptive mode — finished. The итоги render from the SHARED `results.adaptive`
   // layout, and that screen is the result page — the same one the standard flow
-  // navigates to on submit (and the same one «История» opens). The redirect runs in
-  // the effect above; this is the one frame before it lands.
+  // navigates to on submit (and the same one «История» opens). `finishRun` leads there;
+  // this is the one frame before it lands.
   if (testMode === "adaptive" && adaptiveState?.isFinished) {
     return <LoadingState message={t.result.loading} />;
   }
@@ -3468,7 +3571,7 @@ export default function TakeTestPage() {
         committed: feedbackShown,
         canPrev: false,
         // Once the feedback is on screen the answer is fixed — «Далее» always works.
-        answerReady: feedbackShown || (!isAnswering && adaptiveState.answer !== null),
+        answerReady: feedbackShown || (!isAnswering && hasAnswer(currentQ, adaptiveState.answer)),
         hasNext: true,
         showAccept: adaptiveState.showCorrectAnswers && !feedbackShown,
         showReview: false,
@@ -3476,11 +3579,11 @@ export default function TakeTestPage() {
       /** Wires the shared row's actions to the adaptive handlers. */
       const onAdaptiveNavAction = (action: string) => {
         // «Принять» — fix the answer and show the feedback (showCorrectAnswers only).
-        if (action === QUESTION_NAV_ACTIONS.submit) return void handleAdaptiveConfirm();
+        if (action === QUESTION_NAV_ACTIONS.submit) return void sendAdaptiveAnswer(true);
         // «Далее» — continue past the shown feedback, or submit and advance.
         if (action === QUESTION_NAV_ACTIONS.next) {
           if (adaptiveState.showCorrectAnswers && feedbackShown) return handleAdaptiveContinue();
-          return void handleAdaptiveSubmit();
+          return void sendAdaptiveAnswer(false);
         }
       };
       return (

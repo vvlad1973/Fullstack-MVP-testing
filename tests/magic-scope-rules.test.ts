@@ -25,6 +25,17 @@ describe("matchMagicScopeRule", () => {
     expect(m?.params.attemptId).toBe("a1");
   });
 
+  // Every request the web run makes about its attempt: a route missing here works for a
+  // signed-in learner and fails only for the one who came by a link.
+  it.each([
+    "save-progress", "section-timer", "timer-start", "section-result", "finish", "sim-trace",
+    "select-topic-adaptive", "answer-adaptive", "expire-topic-adaptive", "finish-adaptive",
+  ])("lets a link session POST %s of its own attempt", (action) => {
+    const m = matchMagicScopeRule("POST", `/api/attempts/a1/${action}`);
+    expect(m?.rule.bind).toBe("attempt");
+    expect(m?.params.attemptId).toBe("a1");
+  });
+
   it("captures both segments of the screen-template path", () => {
     const m = matchMagicScopeRule("GET", "/api/tests/t1/screen-template/question");
     expect(m?.rule.bind).toBe("test");

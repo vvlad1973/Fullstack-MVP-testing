@@ -73,8 +73,18 @@ import type { QuestionType } from "@shared/scales/engine";
 import { resolveAnswerCommitScope } from "@shared/flow/answer-commit-scope";
 import { resolveFlowPolicy } from "@shared/flow/flow-policy";
 import { buildAfterZone, type FlowContentPage } from "@shared/flow/page-sequence";
+import {
+  NO_TOPIC,
+  adaptiveHubSections,
+  adaptiveHubView,
+  adaptiveRouterPolicy,
+  canFinishFromHub,
+  isHubRun,
+  topicOpening,
+  type AdaptiveHubVariant,
+} from "../services/adaptive-hub";
 import { isReturnTermExpired, isReturnTermValid } from "@shared/attempt/return-term";
-import { isDeliverable, isMeasurementOnly, isSimulation } from "@shared/questions/question-type";
+import { hasBlanks, isDeliverable, isMeasurementOnly, isOpenText, isSimulation, isTextEntry } from "@shared/questions/question-type";
 import type { BakedOptimum } from "@shared/sim/grade";
 import { gradedSimAnswer } from "../services/sim/graded-answer";
 import { optimumForQuestion } from "../services/sim/optimum-cache";
@@ -144,6 +154,13 @@ async function refuseClosedAttempt(res: Response, attemptId: string): Promise<Re
     ? res.status(400).json(ATTEMPT_FINISHED)
     : res.status(404).json({ error: "Attempt not found" });
 }
+
+/** Why a topic of an adaptive run cannot be opened, as the learner host receives it. */
+const TOPIC_REFUSED = {
+  busy: { error: "Another topic is in progress", code: "topic_busy" },
+  closed: { error: "Topic already completed", code: "topic_closed" },
+  locked: { error: "Topic is not available yet", code: "topic_locked" },
+} as const;
 
 /** The answer an adaptive run that is already over gives to a late topic expiry. */
 function finishedAdaptiveState(attempt: Pick<Attempt, "resultJson">) {
@@ -320,11 +337,26 @@ async function leavePolicyForAttempt(snapshotId: string | null, testId: string):
 }
 
 /**
+ * What a typed-answer question needs from its key to be DRAWN: the kind of the answer (it
+ * chooses the keyboard and the numeric field) and the unit printed beside the field. The
+ * rules themselves are the secret and never go with them. `undefined` for every other type.
+ */
+function displayPartOfKey(question: Question): unknown {
+  const key = (question.correctJson ?? {}) as { answerKind?: unknown; unit?: unknown; blanks?: unknown };
+  if (hasBlanks(question.type)) {
+    const blanks = Array.isArray(key.blanks) ? key.blanks : [];
+    return { blanks: blanks.map((blank) => ({ id: blank?.id, answerKind: blank?.answerKind })) };
+  }
+  if (!isTextEntry(question.type) || isOpenText(question.type)) return undefined;
+  return { answerKind: key.answerKind, unit: key.unit };
+}
+
+/**
  * The questions of a standard run as the web learner host receives them.
  *
  * The answer key ships ONLY for a test that shows correctness («показывать
  * правильность ответа»); otherwise `correctJson` is stripped and the run carries
- * no key at all.
+ * no key at all, only {@link displayPartOfKey}.
  *
  * PRD-10 (FR-12): the EFFECTIVE graded config rides on exactly the same gate. The
  * instant per-answer verdict is computed in the browser (no round trip, like the
@@ -359,7 +391,7 @@ async function questionsForClient(
   // она печатается для сценария всегда (иначе пропал бы уровень теста).
   const hasSimulation = questions.some((q) => isSimulation(q.type));
   if (!test.showCorrectAnswers && !hasSimulation) {
-    return questions.map((q) => ({ ...withLimit(q), correctJson: undefined })) as Question[];
+    return questions.map((q) => ({ ...withLimit(q), correctJson: displayPartOfKey(q) })) as Question[];
   }
   const scoring = await loadTestScoringContext(test.id, src);
   return questions.map((q) => {
@@ -370,7 +402,7 @@ async function questionsForClient(
       // Шаг П4 (П4-8): оптимум сценария считает сервер — плеер по нему оценивает путь в конце прогона.
       return { ...sim, scoring: effective.scoring, simOptimum: optimumForQuestion(q) };
     }
-    if (!test.showCorrectAnswers) return { ...base, correctJson: undefined } as Question;
+    if (!test.showCorrectAnswers) return { ...base, correctJson: displayPartOfKey(q) } as Question;
     return effective.source.scoring === "system" ? base : { ...base, scoring: effective.scoring };
   });
 }
@@ -425,6 +457,27 @@ async function flowPayload(src: TestDataSource, test: Test) {
       // отбрасывает такие страницы, но только если признак до него доехал.
       hidden: p.hidden === true,
     })),
+  };
+}
+
+/**
+ * The structure of an adaptive run for the web host: the runtime settings, the author's
+ * pages and the topics in delivery order — the adaptive counterpart of what the standard
+ * start and resume send.
+ *
+ * The order comes from the ATTEMPT, not from the test: a run started topic after topic is
+ * finished that way even if the author has switched the menu on since. Everything that is
+ * not a menu run is delivered topic after topic, whatever the stored mode is called.
+ */
+async function adaptiveStructure(src: TestDataSource, test: Test, variant: AdaptiveHubVariant) {
+  const { routerPolicy: _authored, ...flow } = await flowPayload(src, test);
+  const hub = isHubRun(variant);
+  return {
+    ...prd19RuntimeSettings(test),
+    ...flow,
+    flowMode: hub ? "router_by_topics" : "linear_by_topics",
+    ...(hub ? { routerPolicy: adaptiveRouterPolicy(variant, test.flowPolicyJson) } : {}),
+    topics: adaptiveHubSections(variant, await src.getTestSections(test.id)),
   };
 }
 
@@ -1396,10 +1449,19 @@ router.post("/tests/:testId/attempts/start-adaptive", requirePermission("attempt
       logger.warn("PRD-55: счётчики выдач не прочитаны — " + (error as Error).message);
     }
 
+    // The topics go in the author's order: the settings rows come from the database in none.
+    const sectionPosition = new Map(adaptiveSections.map((s, index) => [s.topicId, index]));
+    const positionOf = (topicId: string) => sectionPosition.get(topicId) ?? adaptiveSections.length;
+    const orderedSettings = [...adaptiveSettings].sort((a, b) => positionOf(a.topicId) - positionOf(b.topicId));
+
+    // PRD-4 §4.7: with a sections menu the learner chooses the topic, so none is started here.
+    const flowMode = resolveFlowPolicy(test.flowPolicyJson).mode;
+    const hub = isHubRun({ flowMode });
+
     // Build adaptive variant
     const adaptiveTopics: any[] = [];
 
-    for (const topicSettings of adaptiveSettings) {
+    for (const topicSettings of orderedSettings) {
       const topicLevels = adaptiveLevels
         .filter((l) => l.topicId === topicSettings.topicId)
         .sort((a, b) => a.levelIndex - b.levelIndex);
@@ -1465,7 +1527,7 @@ router.post("/tests/:testId/attempts/start-adaptive", requirePermission("attempt
         currentLevelIndex: startLevelIndex,
         levelsState,
         finalLevelIndex: null,
-        status: "in_progress",
+        status: hub ? "pending" : "in_progress",
         // Per-topic time budget (null = no limit); read by the topic timer.
         timeLimitMinutes: sectionLimitMap.get(topicSettings.topicId) ?? null,
       });
@@ -1475,17 +1537,14 @@ router.post("/tests/:testId/attempts/start-adaptive", requirePermission("attempt
       return res.status(400).json({ error: "No valid adaptive topics configured" });
     }
 
-    const firstTopic = adaptiveTopics[0];
-    const firstLevel = firstTopic.levelsState[firstTopic.currentLevelIndex];
-    firstLevel.status = "in_progress";
-    const firstQuestionId = firstLevel.questionIds[0] || null;
-
     const variant = {
       mode: "adaptive",
+      flowMode,
       topics: adaptiveTopics,
-      currentTopicIndex: 0,
-      currentQuestionId: firstQuestionId,
+      currentTopicIndex: NO_TOPIC,
+      currentQuestionId: null as string | null,
     };
+    if (!hub) beginAdaptiveTopic(variant, 0);
 
     // An abandoned adaptive run is superseded by this one; leaving it behind would
     // pile up orphan rows and give the resume lookup an arbitrary one to return.
@@ -1507,12 +1566,7 @@ router.post("/tests/:testId/attempts/start-adaptive", requirePermission("attempt
       finishedAt: null,
     });
 
-    let firstQuestion = null;
-    if (firstQuestionId) {
-      const questions = await src.getQuestionsByIds([firstQuestionId]);
-      firstQuestion = questions[0] || null;
-      await recordAdaptiveDelivery(firstQuestionId, test.id);
-    }
+    if (variant.currentQuestionId) await recordAdaptiveDelivery(variant.currentQuestionId, test.id);
 
     res.status(201).json({
       attemptId: attempt.id,
@@ -1520,24 +1574,66 @@ router.post("/tests/:testId/attempts/start-adaptive", requirePermission("attempt
       showDifficultyLevel: test.showDifficultyLevel,
       showCorrectAnswers: test.showCorrectAnswers,
       timeLimitMinutes: test.timeLimitMinutes || null,
-      currentQuestion: firstQuestion
-        ? {
-            id: firstQuestion.id,
-            question: firstQuestion,
-            topicName: firstTopic.topicName,
-            topicId: firstTopic.topicId,
-            sectionTimeLimitMinutes: firstTopic.timeLimitMinutes ?? null,
-            levelName: firstLevel.levelName,
-            questionNumber: 1,
-            totalInLevel: firstLevel.questionIds.length,
-          }
-        : null,
+      currentQuestion: await currentAdaptiveQuestion(variant, src, test),
       totalTopics: adaptiveTopics.length,
-      currentTopicIndex: 0,
+      currentTopicIndex: variant.currentTopicIndex,
+      ...(await adaptiveStructure(src, test, variant)),
+      hub: adaptiveHubView(variant),
     });
   } catch (error) {
     logger.error("Start adaptive attempt error: " + (error as Error).message);
     res.status(500).json({ error: "Failed to start adaptive attempt" });
+  }
+});
+
+// POST /api/attempts/:attemptId/select-topic-adaptive — PRD-4 §4.7: the learner starts a
+// topic of an adaptive test with a sections menu. The topic begins HERE, with its first
+// question, so reading the pages before it neither starts the topic nor spends its time.
+// Idempotent for the topic already running: a repeated request gets its current question.
+router.post("/attempts/:attemptId/select-topic-adaptive", requirePermission("attempts.take"), async (req, res) => {
+  try {
+    const attempt = await storage.getAttempt(req.params.attemptId);
+    if (!attempt) return res.status(404).json({ error: "Attempt not found" });
+    if (attempt.userId !== req.session.userId) return res.status(403).json({ error: "Forbidden" });
+    if (attempt.finishedAt) return res.status(400).json(ATTEMPT_FINISHED);
+
+    const variant = attempt.variantJson as any;
+    if (variant?.mode !== "adaptive" || !isHubRun(variant)) {
+      return res.status(400).json({ error: "This attempt has no sections menu" });
+    }
+
+    // PRD-15 block B: the opening rules are those of the version the attempt plays.
+    const src = await dataSourceForAttempt(attempt.snapshotId);
+    const test = await src.getTest(attempt.testId);
+    if (!test) return res.status(404).json({ error: "Test not found" });
+
+    const topicId = req.body?.topicId;
+    const opening = topicOpening(variant, topicId, test.flowPolicyJson);
+    if (opening === "unknown") return res.status(404).json({ error: "Topic not found in attempt" });
+    if (opening === "busy" || opening === "closed" || opening === "locked") {
+      return res.status(409).json({ ...TOPIC_REFUSED[opening], hub: adaptiveHubView(variant) });
+    }
+
+    if (opening === "open") {
+      beginAdaptiveTopic(variant, variant.topics.findIndex((t: any) => t.topicId === topicId));
+      // A level left without questions gives nothing to ask: the topic closes at once
+      // instead of holding the learner on an empty screen.
+      if (!variant.currentQuestionId) closeAdaptiveTopic(variant);
+      const saved = await storage.updateOpenAttempt(attempt.id, {
+        variantJson: variant,
+        lastActivityAt: new Date(),
+      });
+      if (!saved) return refuseClosedAttempt(res, attempt.id);
+      if (variant.currentQuestionId) await recordAdaptiveDelivery(variant.currentQuestionId, test.id);
+    }
+
+    res.json({
+      currentQuestion: await currentAdaptiveQuestion(variant, src, test),
+      hub: adaptiveHubView(variant),
+    });
+  } catch (error) {
+    logger.error("Select adaptive topic error: " + (error as Error).message);
+    res.status(500).json({ error: "Failed to open topic" });
   }
 });
 
@@ -1571,12 +1667,13 @@ router.post("/attempts/:attemptId/answer-adaptive", requirePermission("attempts.
       return res.status(404).json({ error: "Test not found" });
     }
 
+    // Between the topics of a menu run there is no current topic, so an answer is as
+    // unexpected as one to another question.
     const currentTopic = variant.topics[variant.currentTopicIndex];
-    const currentLevel = currentTopic.levelsState[currentTopic.currentLevelIndex];
-
-    if (variant.currentQuestionId !== questionId) {
+    if (!currentTopic || variant.currentQuestionId !== questionId) {
       return res.status(400).json({ error: "Unexpected question ID" });
     }
+    const currentLevel = currentTopic.levelsState[currentTopic.currentLevelIndex];
 
     // PRD-67 FR-10: a topic whose time ran out or that was closed by a leave takes no
     // more answers. The client moves on via `expire-topic-adaptive`; this refuses a
@@ -1606,7 +1703,8 @@ router.post("/attempts/:attemptId/answer-adaptive", requirePermission("attempts.
     variant.psychoHashes = { ...(variant.psychoHashes || {}), [questionId]: resolvePsychoHash(question) };
     // PRD-66 FR-37a: время на задании приходит той же точкой — другой у адаптива нет.
     const adaptiveLatency = sanitizeLatency(req.body?.latencyMs);
-    if (adaptiveLatency) variant.latencyMs = adaptiveLatency;
+    // A resumed page measures from zero, so its map is laid over the stored one.
+    if (adaptiveLatency) variant.latencyMs = { ...(variant.latencyMs ?? {}), ...adaptiveLatency };
 
     currentLevel.answeredQuestionIds.push(questionId);
     if (isCorrect) {
@@ -1652,13 +1750,14 @@ router.post("/attempts/:attemptId/answer-adaptive", requirePermission("attempts.
           currentTopic.currentLevelIndex = nextLevelIndex;
           nextLevel.status = "in_progress";
           variant.currentQuestionId = nextLevel.questionIds[0];
-          nextQuestionData = await getNextQuestionData(nextLevel, currentTopic, 0, src);
+          nextQuestionData = await getNextQuestionData(nextLevel, currentTopic, 0, src, test);
         } else {
           ({ topicTransition, nextQuestionData, isFinished } = await moveToNextTopicOrFinish(
             variant,
             currentTopic,
             currentLevel,
-            src
+            src,
+            test,
           ));
         }
       } else {
@@ -1666,7 +1765,8 @@ router.post("/attempts/:attemptId/answer-adaptive", requirePermission("attempts.
           variant,
           currentTopic,
           currentLevel,
-          src
+          src,
+          test,
         ));
       }
     } else if (alreadyFailed || (allAnswered && correctCount < requiredCorrect)) {
@@ -1677,7 +1777,8 @@ router.post("/attempts/:attemptId/answer-adaptive", requirePermission("attempts.
           variant,
           currentTopic,
           currentLevel,
-          src
+          src,
+          test,
         ));
       } else {
         const prevLevelIndex = currentTopic.currentLevelIndex - 1;
@@ -1693,14 +1794,15 @@ router.post("/attempts/:attemptId/answer-adaptive", requirePermission("attempts.
             currentTopic.currentLevelIndex = prevLevelIndex;
             prevLevel.status = "in_progress";
             variant.currentQuestionId = prevLevel.questionIds[0];
-            nextQuestionData = await getNextQuestionData(prevLevel, currentTopic, 0, src);
+            nextQuestionData = await getNextQuestionData(prevLevel, currentTopic, 0, src, test);
           } else {
             currentTopic.finalLevelIndex = null;
             ({ topicTransition, nextQuestionData, isFinished } = await moveToNextTopicOrFinish(
               variant,
               currentTopic,
               currentLevel,
-              src
+              src,
+              test,
             ));
           }
         } else {
@@ -1709,7 +1811,8 @@ router.post("/attempts/:attemptId/answer-adaptive", requirePermission("attempts.
             variant,
             currentTopic,
             currentLevel,
-            src
+            src,
+            test,
           ));
         }
       }
@@ -1717,7 +1820,7 @@ router.post("/attempts/:attemptId/answer-adaptive", requirePermission("attempts.
       const currentQuestionIndex = currentLevel.questionIds.indexOf(questionId);
       const nextQuestionId = currentLevel.questionIds[currentQuestionIndex + 1];
       variant.currentQuestionId = nextQuestionId;
-      nextQuestionData = await getNextQuestionData(currentLevel, currentTopic, currentQuestionIndex + 1, src);
+      nextQuestionData = await getNextQuestionData(currentLevel, currentTopic, currentQuestionIndex + 1, src, test);
     }
 
     let result: any = null;
@@ -1730,6 +1833,8 @@ router.post("/attempts/:attemptId/answer-adaptive", requirePermission("attempts.
       answersJson: updatedAnswers,
       resultJson: isFinished ? result : null,
       finishedAt: isFinished ? new Date() : null,
+      // PRD-74: the return term counts from the learner's last step.
+      lastActivityAt: new Date(),
     });
     if (!saved) return refuseClosedAttempt(res, attempt.id);
 
@@ -1742,6 +1847,7 @@ router.post("/attempts/:attemptId/answer-adaptive", requirePermission("attempts.
       topicTransition,
       isFinished,
       result,
+      hub: adaptiveHubView(variant),
     };
 
     if (test.showCorrectAnswers) {
@@ -1797,19 +1903,20 @@ router.post("/attempts/:attemptId/expire-topic-adaptive", requirePermission("att
     // Idempotent: the expired topic was already advanced past. Re-send the
     // current question so a lost-response retry re-syncs without double-advancing.
     if (!currentTopic || currentTopic.topicId !== topicId) {
-      const cur = await currentAdaptiveQuestion(variant, src);
+      const cur = await currentAdaptiveQuestion(variant, src, test);
       return res.json({
         nextQuestion: cur,
         levelTransition: null,
         topicTransition: null,
         isFinished: false,
         result: null,
+        hub: adaptiveHubView(variant),
       });
     }
 
     const currentLevel = currentTopic.levelsState[currentTopic.currentLevelIndex];
     const { levelTransition, topicTransition, nextQuestionData, isFinished } =
-      await moveToNextTopicOrFinish(variant, currentTopic, currentLevel, src);
+      await moveToNextTopicOrFinish(variant, currentTopic, currentLevel, src, test);
 
     let result: any = null;
     if (isFinished) {
@@ -1827,6 +1934,8 @@ router.post("/attempts/:attemptId/expire-topic-adaptive", requirePermission("att
       variantJson: variant,
       resultJson: isFinished ? result : null,
       finishedAt: isFinished ? new Date() : null,
+      // PRD-74: the return term counts from the learner's last step.
+      lastActivityAt: new Date(),
     });
     if (!saved) {
       const current = await storage.getAttempt(attempt.id);
@@ -1834,12 +1943,15 @@ router.post("/attempts/:attemptId/expire-topic-adaptive", requirePermission("att
       return res.json(finishedAdaptiveState(current));
     }
 
+    if (nextQuestionData?.id) await recordAdaptiveDelivery(nextQuestionData.id, test.id);
+
     res.json({
       nextQuestion: nextQuestionData,
       levelTransition,
       topicTransition,
       isFinished,
       result,
+      hub: adaptiveHubView(variant),
     });
   } catch (error) {
     logger.error("Expire adaptive topic error: " + (error as Error).message);
@@ -1858,6 +1970,10 @@ router.post("/attempts/:attemptId/expire-topic-adaptive", requirePermission("att
 // whatever topics and levels were not reached simply stay unplayed, and the result is
 // computed from the answers already stored (nothing new can arrive after the buzzer).
 // Idempotent: a duplicate/retried request on a finished attempt returns the stored result.
+//
+// `fromHub: true` marks the learner's own «Завершить» in the sections menu (PRD-4 §4.7):
+// that one is refused until the author's condition is met. Without the mark the run is
+// being ended by its clock, and no condition applies.
 router.post("/attempts/:attemptId/finish-adaptive", requirePermission("attempts.take"), async (req, res) => {
   try {
     const attempt = await storage.getAttempt(req.params.attemptId);
@@ -1883,6 +1999,17 @@ router.post("/attempts/:attemptId/finish-adaptive", requirePermission("attempts.
     const test = await src.getTest(attempt.testId);
     if (!test) {
       return res.status(404).json({ error: "Test not found" });
+    }
+
+    if (
+      req.body?.fromHub === true &&
+      !canFinishFromHub(variant, await src.getTestSections(test.id), test.flowPolicyJson)
+    ) {
+      return res.status(409).json({
+        error: "The test cannot be finished yet",
+        code: "not_ready_to_finish",
+        hub: adaptiveHubView(variant),
+      });
     }
 
     const result = await buildAdaptiveResult(
@@ -2082,6 +2209,8 @@ router.get("/tests/:testId/resume", requirePermission("attempts.take"), async (r
         attempt: {
           id: inProgressAttempt.id,
           testId: test.id,
+          // An adaptive attempt is handed in through its own route.
+          mode: isAdaptiveVariant(inProgressAttempt.variantJson) ? "adaptive" : "standard",
           // Whether the results screen is hidden decides where the learner goes next.
           contentPages: (await flowPayload(src, pinnedTest)).contentPages,
         },
@@ -2092,6 +2221,26 @@ router.get("/tests/:testId/resume", requirePermission("attempts.take"), async (r
     if (!stillOpen) return res.json({ hasInProgress: false });
 
     const variant = inProgressAttempt.variantJson as any;
+    if (isAdaptiveVariant(variant)) {
+      // The variant itself stays on the server: it lists the questions of every level.
+      const { variantJson: _variant, answersJson: _answers, sectionTimerJson: _timer, ...row } = inProgressAttempt;
+      return res.json({
+        hasInProgress: true,
+        attempt: {
+          ...row,
+          mode: "adaptive",
+          testTitle: pinnedTest.title,
+          showDifficultyLevel: pinnedTest.showDifficultyLevel,
+          showCorrectAnswers: pinnedTest.showCorrectAnswers || false,
+          timeLimitMinutes: pinnedTest.timeLimitMinutes || null,
+          totalTopics: variant.topics.length,
+          ...(await adaptiveStructure(src, pinnedTest, variant)),
+        },
+        serverNow: new Date().toISOString(),
+        currentQuestion: await currentAdaptiveQuestion(variant, src, pinnedTest),
+        hub: adaptiveHubView(variant),
+      });
+    }
     const allQuestionIds = variant.sections.flatMap((s: any) => s.questionIds);
     const allQuestions = await src.getQuestionsByIds(allQuestionIds);
 
@@ -2629,9 +2778,9 @@ router.get("/attempts/:attemptId/result", requirePermission("attempts.self.read"
       // block). «Скачать отчёт» is on now that the web host produces the report from
       // the SHARED generator (shared/report/*) — the same PDF the package hands out,
       // unless the author switched the report off for this test (`report.enabled`).
-      // Страницы «После теста» за «Итогами теста»: экран итогов ведёт к ним «Далее».
-      // Только у обычного итога — адаптивный экран пакета их тоже не предлагает.
-      if (resultJson.mode !== "adaptive") postResultsPages = await postResultsPagesForAttempt(attempt);
+      // Страницы «После теста» за «Итогами теста»: экран итогов ведёт к ним «Далее» — в обоих
+      // режимах теста.
+      postResultsPages = await postResultsPagesForAttempt(attempt);
       if (render?.context && typeof render.context === "object") {
         const ctx = render.context as { result?: Record<string, unknown> };
         if (ctx.result) {
@@ -2894,16 +3043,44 @@ async function recordAdaptiveDelivery(questionId: string, testId: string): Promi
   }
 }
 
-async function getNextQuestionData(level: any, topic: any, questionIndex: number, storage: any) {
+/** Is this the stored variant of an adaptive attempt? */
+function isAdaptiveVariant(variant: unknown): boolean {
+  return (variant as { mode?: unknown } | null)?.mode === "adaptive";
+}
+
+/** Start the topic at `index`: its start level opens and its first question becomes current. */
+function beginAdaptiveTopic(variant: any, index: number): void {
+  const topic = variant.topics[index];
+  const level = topic.levelsState[topic.currentLevelIndex];
+  topic.status = "in_progress";
+  level.status = "in_progress";
+  variant.currentTopicIndex = index;
+  variant.currentQuestionId = level.questionIds[0] ?? null;
+}
+
+/** Close the running topic of a menu run and leave the learner between topics. */
+function closeAdaptiveTopic(variant: any): void {
+  variant.topics[variant.currentTopicIndex].status = "completed";
+  variant.currentTopicIndex = NO_TOPIC;
+  variant.currentQuestionId = null;
+}
+
+/**
+ * One question of the run as the web host receives it. It goes through the same
+ * {@link questionsForClient} as a standard run: the key leaves the server only when the
+ * test shows correct answers.
+ */
+async function getNextQuestionData(level: any, topic: any, questionIndex: number, storage: TestDataSource, test: Test) {
   const questionId = level.questionIds[questionIndex];
   if (!questionId) return null;
 
   const questions = await storage.getQuestionsByIds([questionId]);
   if (!questions[0]) return null;
+  const [question] = await questionsForClient(storage, test, [questions[0]]);
 
   return {
     id: questionId,
-    question: questions[0],
+    question,
     topicName: topic.topicName,
     topicId: topic.topicId,
     // PRD-4 v1.1 §3.2: carry the topic's time budget so the runtime can run a
@@ -2920,15 +3097,25 @@ async function getNextQuestionData(level: any, topic: any, questionIndex: number
  * `currentQuestionId` within the current topic/level). Used by the idempotent
  * branch of expire-topic-adaptive to re-sync a client after a lost response.
  */
-async function currentAdaptiveQuestion(variant: any, storage: any) {
+async function currentAdaptiveQuestion(variant: any, storage: TestDataSource, test: Test) {
   const topic = variant.topics?.[variant.currentTopicIndex];
-  if (!topic) return null;
+  if (!topic || !variant.currentQuestionId) return null;
   const level = topic.levelsState[topic.currentLevelIndex];
   const idx = level.questionIds.indexOf(variant.currentQuestionId);
-  return getNextQuestionData(level, topic, idx >= 0 ? idx : 0, storage);
+  return getNextQuestionData(level, topic, idx >= 0 ? idx : 0, storage, test);
 }
 
-async function moveToNextTopicOrFinish(variant: any, currentTopic: any, currentLevel: any, storage: any) {
+/**
+ * The current topic is over: go on to the next one or end the run.
+ *
+ * With a sections menu there is no next topic to go to: the learner returns to the menu and
+ * finishes the test from there. The level screen is not shown then, as in the package.
+ */
+async function moveToNextTopicOrFinish(variant: any, currentTopic: any, currentLevel: any, storage: TestDataSource, test: Test) {
+  if (isHubRun(variant)) {
+    closeAdaptiveTopic(variant);
+    return { levelTransition: null, topicTransition: null, nextQuestionData: null, isFinished: false };
+  }
   currentTopic.status = "completed";
 
   const levelTransition = {
@@ -2948,13 +3135,8 @@ async function moveToNextTopicOrFinish(variant: any, currentTopic: any, currentL
       toTopic: variant.topics[nextTopicIndex].topicName,
     };
 
-    variant.currentTopicIndex = nextTopicIndex;
-    const nextTopic = variant.topics[nextTopicIndex];
-    const startLevel = nextTopic.levelsState[nextTopic.currentLevelIndex];
-    startLevel.status = "in_progress";
-
-    variant.currentQuestionId = startLevel.questionIds[0];
-    const nextQuestionData = await getNextQuestionData(startLevel, nextTopic, 0, storage);
+    beginAdaptiveTopic(variant, nextTopicIndex);
+    const nextQuestionData = await currentAdaptiveQuestion(variant, storage, test);
 
     return { levelTransition, topicTransition, nextQuestionData, isFinished: false };
   }

@@ -159,7 +159,23 @@
     if (typeof AdaptiveSession !== "undefined" && AdaptiveSession.interrupt) AdaptiveSession.interrupt();
     state.fromReview = false; // left the section — clear the «К обзору» review flag.
     var i = state.currentPageIndex || 0;
+    // PRD-4 §4.7: an adaptive topic taken from the sections menu ends in the menu. Its last
+    // pages are still shown, and the end of its chunk is not the end of the test.
+    var fromHub = TEST_DATA.mode === "adaptive" && !!state.currentRouterTopic &&
+      typeof RouterFlow !== "undefined" && RouterFlow.isRouterMode();
+    if (fromHub) {
+      if (typeof stopSectionTimer === "function") stopSectionTimer();
+      RouterFlow.closeAdaptiveTopic(topicId);
+      state.navStack = [];
+      while (i < state.pageSequence.length && state.pageSequence[i].kind !== "adaptive-session") i++;
+      i++;
+      if (i >= state.pageSequence.length) {
+        RouterFlow.returnFromTopic();
+        return;
+      }
+    }
     while (
+      !fromHub &&
       i < state.pageSequence.length &&
       topicIdForItem(state.pageSequence[i]) === topicId
     ) {
@@ -198,6 +214,9 @@
         if (!state.sectionResults) state.sectionResults = {};
         state.sectionResults[topicId] = topicResult;
       }
+      // The section time is the time for its questions: the pages after them are not timed.
+      if (typeof stopSectionTimer === "function") stopSectionTimer();
+      if (typeof RouterFlow !== "undefined") RouterFlow.closeAdaptiveTopic(topicId);
       // Advance past the adaptive-session marker into the next page
       // (typically the topic's first after_topic content page, then the
       // next topic's before_topic content / adaptive-session, etc).
@@ -211,6 +230,7 @@
           topicId +
           " failed to start; advancing past marker.",
       );
+      if (typeof RouterFlow !== "undefined") RouterFlow.closeAdaptiveTopic(topicId);
       advancePageSequence();
     }
   }
@@ -395,6 +415,11 @@
       RouterFlow.isRouterMode() &&
       state.currentRouterTopic
     ) {
+      // An adaptive topic has nothing to review and no section results screen of its own.
+      if (TEST_DATA.mode === "adaptive") {
+        RouterFlow.returnFromTopic();
+        return;
+      }
       // PRD-19 D5 (FR-05b): in flexible mode, stage the section обзор («Завершить
       // раздел») before returning to the router hub. finishSection → section-results
       // → advanceAfterSection() calls returnFromTopic. Strict mode returns directly.

@@ -2130,6 +2130,9 @@ export type LoginData = z.infer<typeof loginSchema>;
 // Adaptive variant - stores state of adaptive test attempt
 export const adaptiveVariantSchema = z.object({
   mode: z.literal("adaptive"),
+  // The delivery order the attempt was started with (PRD-4 §4.7). Absent in attempts made
+  // before the web had a sections menu: those go topic after topic.
+  flowMode: z.enum(["linear_flat", "linear_by_topics", "router_by_topics"]).optional(),
   topics: z.array(z.object({
     topicId: z.string(),
     topicName: z.string(),
@@ -2148,9 +2151,9 @@ export const adaptiveVariantSchema = z.object({
       status: z.enum(["pending", "in_progress", "passed", "failed"]),
     })),
     finalLevelIndex: z.number().nullable(), // The level user achieved (or null if failed all)
-    status: z.enum(["in_progress", "completed"]),
+    status: z.enum(["pending", "in_progress", "completed"]), // pending = a menu topic not opened yet
   })),
-  currentTopicIndex: z.number(),
+  currentTopicIndex: z.number(), // -1 = between the topics of a menu run
   currentQuestionId: z.string().nullable(),
 });
 

@@ -10,12 +10,14 @@
  * `cmi` за `API_1484_11`, перезагрузка — новое окно с тем же `cmi`.
  */
 import { describe, it, expect, beforeAll, afterAll, afterEach } from "vitest";
-import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import JSZip from "jszip";
-import { JSDOM } from "jsdom";
 import { generateScormPackage } from "../server/scorm-exporter";
+import {
+  A, B, FLOWS, click, fixture, openSco as openPackage, page, settle, sharedRuntimeBundle,
+  type FixtureOptions,
+} from "./helpers/adaptive-package";
 
 // The manifest builder records a code per test id in this tracked file — leave no trace.
 const IDENT = path.resolve(process.cwd(), "uploads", "scorm", "identifiers.json");
@@ -33,90 +35,6 @@ afterAll(() => {
   }
 });
 
-type FlowMode = "linear_by_topics" | "router_by_topics";
-const FLOWS: FlowMode[] = ["linear_by_topics", "router_by_topics"];
-const TEST_ID = "adaptive-sections-run";
-const A = "topic-a";
-const B = "topic-b";
-const NAMES: Record<string, string> = { [A]: "Тема А", [B]: "Тема Б" };
-
-function question(id: string, topicId: string, difficulty: number) {
-  return {
-    id, topicId, type: "single", prompt: `Вопрос ${id}`,
-    dataJson: { options: ["верно", "неверно"] }, correctJson: { correctIndex: 0 },
-    points: 1, difficulty, mediaUrl: null, mediaType: null, shuffleAnswers: false,
-    feedback: null, feedbackMode: "general", feedbackCorrect: null,
-    feedbackIncorrect: null, createdAt: new Date(), updatedAt: new Date(),
-  };
-}
-
-function level(topicId: string, index: number, name: string, min: number, max: number) {
-  return {
-    id: `lvl-${topicId}-${index}`, topicId, levelIndex: index, levelName: name,
-    minDifficulty: min, maxDifficulty: max, questionsCount: 2,
-    passThreshold: 100, passThresholdType: "percent", feedback: null, links: [],
-  };
-}
-
-function page(id: string, position: string, kind: string, topicId: string | null, title: string, sortOrder = 0) {
-  return {
-    id, testId: TEST_ID, topicId, position, mode: "template", type: "info", kind,
-    templateKey: kind === "router" ? "router.menu" : "info.text", sortOrder,
-    valuesJson: { values: { title }, placeholderStyles: {} },
-    autoAdvance: false, autoAdvanceDelayMs: null, createdAt: new Date(), updatedAt: new Date(),
-  } as Record<string, unknown>;
-}
-
-interface FixtureOptions {
-  flow: FlowMode;
-  topics?: string[];
-  test?: Record<string, unknown>;
-  pages?: Array<Record<string, unknown>>;
-}
-
-/** Three levels of two questions per topic; the engine starts from the middle one. */
-function fixture({ flow, topics = [A, B], test = {}, pages = [] }: FixtureOptions) {
-  return {
-    test: {
-      id: TEST_ID, title: "Адаптивный по разделам", description: "", mode: "adaptive",
-      showDifficultyLevel: false, overallPassRuleJson: { type: "percent", value: 80 }, webhookUrl: null,
-      feedback: null, timeLimitMinutes: null, maxAttempts: null, showCorrectAnswers: false,
-      startPageContent: null, published: true, status: "published", folderId: null,
-      designSettingsJson: { templateId: "default", params: {} }, flowPolicyJson: { mode: flow },
-      createdAt: new Date(), updatedAt: new Date(), ...test,
-    },
-    sections: topics.map((id, i) => ({
-      id: `s-${id}`, testId: TEST_ID, topicId: id, drawCount: 6, sortOrder: i, required: true,
-      topicPassRuleJson: null, timeLimitMinutes: null, feedbackJson: null,
-      topic: { id, name: NAMES[id], description: "", feedback: null, createdAt: new Date(), updatedAt: new Date() },
-      questions: [10, 20, 40, 50, 80, 90].map((d) => question(`${id}-${d}`, id, d)), courses: [], events: [],
-    })),
-    adaptiveSettings: {
-      topicSettings: topics.map((id) => ({ topicId: id, enabled: true, failureFeedback: null, failureLinks: [] })),
-      levels: topics.flatMap((id) => [
-        level(id, 0, "Базовый", 0, 33), level(id, 1, "Средний", 34, 66), level(id, 2, "Продвинутый", 67, 100),
-      ]),
-    },
-    contentPages: [...(flow === "router_by_topics" ? [page("cp-router", "before", "router", null, "Разделы")] : []), ...pages],
-    designSettings: { templateId: "default", params: {} },
-    telemetry: null,
-  };
-}
-
-/**
- * The shared `TBTemplate` bundle. Under vitest `getSharedRuntimeBundle` returns `""` (esbuild fails
- * in the jsdom environment), so the SAME builder runs in a child process.
- */
-function sharedRuntimeBundle(): string {
-  const cli = path.resolve(process.cwd(), "node_modules/tsx/dist/cli.mjs");
-  return execFileSync(
-    process.execPath,
-    [cli, "-e", "import('./server/scorm/builders/shared-runtime.ts').then(async (m) => process.stdout.write(await m.buildSharedRuntimeBundle()))"],
-    { encoding: "utf8", maxBuffer: 64 << 20, env: { ...process.env, VITEST: "", NODE_ENV: "development" } },
-  );
-}
-
-const settle = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const build = async (o: FixtureOptions) => JSZip.loadAsync(await generateScormPackage(fixture(o) as never));
 
 let errors: string[] = [];
@@ -130,49 +48,7 @@ afterEach(() => {
 });
 
 /** Opens one SCO session over `cmi`; a second call with the same `cmi` is a reload. */
-async function openSco(zip: JSZip, cmi: Record<string, string>) {
-  const html = await zip.file("index.html")!.async("string");
-  const scripts = [...html.matchAll(/<script[^>]*src="([^"]+)"/g)].map((m) => m[1]);
-  const dom = new JSDOM(html.replace(/<script[^>]*src="[^"]+"[^>]*><\/script>/g, ""), {
-    runScripts: "dangerously", url: "http://localhost/index.html", pretendToBeVisual: true,
-  });
-  const w = dom.window as any;
-  windows.push(w);
-  w.API_1484_11 = {
-    Initialize: () => "true", Terminate: () => "true", Commit: () => "true",
-    GetValue: (k: string) => cmi[k] ?? "",
-    SetValue: (k: string, v: string) => { cmi[k] = String(v); return "true"; },
-    GetLastError: () => "0", GetErrorString: () => "", GetDiagnostic: () => "",
-  };
-  w.fetch = async (u: string) => {
-    const f = zip.file(String(u).replace("http://localhost/", "").replace(/^\.\//, ""));
-    if (!f) return { ok: false, status: 404, text: async () => "", json: async () => ({}) };
-    const t = await f.async("string");
-    return { ok: true, status: 200, text: async () => t, json: async () => JSON.parse(t) };
-  };
-  w.console.log = () => undefined;
-  w.addEventListener("error", (e: any) => errors.push(String(e.message)));
-  for (const src of scripts) {
-    if (src.startsWith("vendor/")) continue; // PDF export libraries
-    const el = w.document.createElement("script");
-    // In the real package the shared bundle is the FIRST part of app.js.
-    el.textContent = (src === "app.js" ? bundle + "\n;\n" : "") + (await zip.file(src)!.async("string"));
-    w.document.body.appendChild(el);
-  }
-  w.document.dispatchEvent(new w.Event("DOMContentLoaded"));
-  w.dispatchEvent(new w.Event("load"));
-  for (let i = 0; i < 60 && !w.document.querySelector("#app [data-action]"); i++) await settle(50);
-  await settle(50);
-  return w;
-}
-
-async function click(w: any, selector: string): Promise<boolean> {
-  const el = [...w.document.querySelectorAll(selector)].find((x: any) => !x.disabled) as HTMLElement | undefined;
-  if (!el) return false;
-  el.click();
-  await settle(20);
-  return true;
-}
+const openSco = (zip: JSZip, cmi: Record<string, string>) => openPackage(zip, cmi, { bundle, windows, errors });
 
 const hub = (w: any) => w.document.querySelector(".router-hub");
 const results = (w: any) => w.document.querySelector(".tb-adaptive-hero");
@@ -393,6 +269,106 @@ describe.each(FLOWS)("адаптивный пакет до конца, %s", (flo
     expect(results(w)).toBeNull();
     expect(text(w)).toContain("Спасибо за участие");
     expect(cmi["cmi.score.raw"]).toBe("100");
+  }, 60000);
+});
+
+describe("меню разделов: страницы автора вокруг темы", () => {
+  const FLOW = { flow: "router_by_topics" as const };
+  const PAGES = [
+    page("cp-intro", "before_topic", "intro", A, "Введение А"),
+    page("cp-after", "after_topic", "info", A, "Памятка А"),
+    page("cp-end", "after", "info", null, "Перед итогами", 0),
+    page("cp-sum", "after", "results", null, "Итоги", 1),
+  ];
+  const next = (w: any) => click(w, "[data-action=section-intro-continue], [data-nav=next]");
+  const start = async (o: Partial<FixtureOptions> = {}, cmi: Record<string, string> = {}, zip?: JSZip) => {
+    const built = zip ?? (await build({ ...FLOW, pages: PAGES, ...o }));
+    const w = await openSco(built, cmi);
+    await click(w, "[data-action=start-test]");
+    return w;
+  };
+  const pick = (w: any, topic: string) => click(w, `[data-action="router-select:${topic}"]`);
+
+  it("введение, вопросы, памятка, меню, страница до итогов, итоги", async () => {
+    const w = await start();
+    expect(text(w)).not.toMatch(/\d+ вопрос/); // cards name no question count
+    await pick(w, A);
+    expect(onQuestion(w)).toBe(false);
+    expect(text(w)).toContain("Тема А");
+    expect(text(w)).not.toMatch(/\d+ вопрос/);
+    await next(w);
+    expect(onQuestion(w)).toBe(true);
+    await playTopic(w, true);
+    expect(text(w)).toContain("Памятка А");
+    expect(w.state.routerTopicStates[A]).toBe("completed");
+    await next(w);
+    expect(hub(w)).not.toBeNull();
+    await playNext(w, B, true);
+    expect(hub(w)).not.toBeNull();
+    await next(w);
+    expect(text(w)).toContain("Перед итогами");
+    await next(w);
+    expect(results(w)).not.toBeNull();
+    expect(w.state.adaptiveState.result.topicResults.map((t: any) => t.achievedLevelName)).toEqual(["Продвинутый", "Продвинутый"]);
+  }, 60000);
+
+  it("«Назад» с введения возвращает в меню, тема не начата", async () => {
+    const w = await start();
+    await pick(w, A);
+    w.navigateBackOrPrevPage(); // what a layout's «Назад» calls; the default one draws no such button
+    await settle(20);
+    expect(hub(w)).not.toBeNull();
+    expect(w.state.routerTopicStates[A] ?? "notStarted").toBe("notStarted");
+    await pick(w, A);
+    await next(w);
+    expect(topicNow(w)).toBe(A);
+  }, 60000);
+
+  it("время темы идёт на вопросах; вышло — памятка, затем меню", async () => {
+    const zip = await JSZip.loadAsync(await generateScormPackage((() => {
+      const data = fixture({ ...FLOW, pages: PAGES }) as any;
+      data.sections[0].timeLimitMinutes = 5;
+      return data;
+    })() as never));
+    const w = await start({}, {}, zip);
+    await pick(w, A);
+    expect(w.state.sectionTimer?.topicId ?? null).toBeNull();
+    await next(w);
+    expect(w.state.sectionTimer.topicId).toBe(A);
+    await answer(w, true);
+    await answer(w, true);
+    w.skipSectionFromCurrent(A); // what the section timer calls at zero
+    await settle(20);
+    expect(text(w)).toContain("Памятка А");
+    expect(w.state.sectionTimer?.topicId ?? null).toBeNull();
+    await next(w);
+    expect(hub(w)).not.toBeNull();
+    expect(w.state.sectionResults[A].achievedLevelName).toBe("Средний");
+  }, 60000);
+
+  it("тема без страниц после неё по истечении времени ведёт в меню, а не завершает тест", async () => {
+    const w = await start({ pages: [] });
+    await pick(w, A);
+    await answer(w, true);
+    w.skipSectionFromCurrent(A);
+    await settle(20);
+    expect(hub(w)).not.toBeNull();
+    expect(w.state.submitted).not.toBe(true);
+  }, 60000);
+
+  it("перезагрузка на странице после темы: тема остаётся закрытой", async () => {
+    const zip = await build({ ...FLOW, pages: PAGES });
+    const cmi: Record<string, string> = {};
+    const w = await start({}, cmi, zip);
+    await pick(w, A);
+    await next(w);
+    await playTopic(w, true);
+    expect(text(w)).toContain("Памятка А");
+    w.dispatchEvent(new w.Event("pagehide"));
+    const w2 = await openSco(zip, cmi);
+    expect(hub(w2)).not.toBeNull();
+    expect(w2.state.routerTopicStates[A]).toBe("completed");
+    expect(await pick(w2, A)).toBe(false);
   }, 60000);
 });
 

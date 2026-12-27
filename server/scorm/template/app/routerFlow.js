@@ -15,7 +15,8 @@
  *      switches to the post-router sequence (test-after + results).
  *
  * Phase 4c-ii/iii contract. Phase 4c-iv adds completion policy + unlock
- * rules. Phase 4d wires adaptive sessions inside topic chunks.
+ * rules. In an adaptive test the questions of a chunk are one session marker
+ * (contentFlow.js launches the session on it).
  */
 (function (root) {
   "use strict";
@@ -59,6 +60,9 @@
    * the section start.
    */
   function buildTopicChunk(topicId) {
+    if (TEST_DATA.mode === "adaptive") {
+      return TBTemplate.buildAdaptiveTopicChunk(TEST_DATA.contentPages, topicId);
+    }
     return TBTemplate.buildTopicChunk(
       TEST_DATA.contentPages,
       topicId,
@@ -171,6 +175,7 @@
     hub.className = "router-hub";
     // A card states how many questions the learner WILL answer — this run's delivery, not the
     // configured draw (owner's decision 2026-10-08, host parity Г1; `deliveredQuestionCount`).
+    // An adaptive topic has no such number, and its card names none.
     var hubSections = (TEST_DATA.sections || []).map(function (s) {
       var copy = {};
       for (var k in s) copy[k] = s[k];
@@ -265,13 +270,8 @@
   // markup that used them — no local copies to drift.
 
   /**
-   * Marks the topic as in-progress and starts the topic's runtime. In
-   * standard mode this is a linear chunk (before_topic content → questions
-   * → after_topic content). In adaptive mode (PRD-4 v1.1 §4.7), a
-   * single-topic adaptive session takes over — content pages around the
-   * adaptive session are NOT rendered in this slice (Phase 4d-iii adds
-   * that for the (adaptive, linear_by_topics) combo; router adaptive
-   * fires the engine directly and returns to router on completion).
+   * Marks the topic as in-progress and enters its chunk: before_topic content → questions
+   * (in an adaptive test, the session marker) → after_topic content.
    * Picking a completed topic is a no-op (button also disabled).
    */
   function selectRouterTopic(topicId) {
@@ -298,78 +298,27 @@
     // hooks (e.g. transition animations).
     emitRouterEvent("router:sectionSelected", { topicId: topicId });
 
-    // PRD-4 v1.1 §3.2 (Phase 4e): таймер раздела СТАНДАРТНОГО режима здесь НЕ
-    // запускается. Выбор темы в хабе ведёт на её первую страницу — заставку раздела,
-    // условия, инструкцию, — а отсчёт лимита начинается там, где начинаются вопросы:
-    // его заводит `maybeUpdateSectionTimer` на первом вопросе чанка (contentFlow.js).
-    // Пуск отсюда списывал с лимита чтение заставки, которая сама же этот лимит и
-    // объявляет.
-    //
-    // Адаптивная ветка ниже — исключение по устройству: она не идёт через
-    // `pageSequence`, движок забирает отрисовку себе, и запустить отсчёт больше
-    // негде. Сессия и ЕСТЬ блок вопросов темы, так что момент пуска тот же.
-    var section = (TEST_DATA.sections || []).find(function (s) {
-      return s.topicId === topicId;
-    });
-    var startSectionCountdown = function () {
-      if (!section || !section.timeLimitMinutes || typeof startSectionTimer !== "function") return;
-      startSectionTimer(topicId, section.timeLimitMinutes, function () {
-        // On expiry mark the topic completed (with whatever was answered)
-        // and return to the router. The completion still feeds the
-        // sectionResults snapshot via Phase 4b on the next render — for
-        // adaptive sessions the AdaptiveSession callback has already
-        // populated it.
-        returnFromTopic();
-      });
-    };
-
-    // PRD-4 v1.1 §4.7: adaptive + router_by_topics — launch a single-topic
-    // adaptive session via the AdaptiveSession wrapper. On completion
-    // (engine's «all topics done» branch fires the callback), freeze the
-    // topic's achievedLevel in sectionResults and return to router.
-    if (
-      TEST_DATA.mode === "adaptive" &&
-      typeof AdaptiveSession !== "undefined" &&
-      AdaptiveSession.runAdaptiveSession
-    ) {
-      startSectionCountdown();
-      var ok = AdaptiveSession.runAdaptiveSession(topicId, function (topicResult) {
-        // topicResult is the adaptive engine's per-topic entry:
-        // { topicId, topicName, finalLevelIndex, finalLevelName,
-        //   answeredQuestions, achievedLevel, passed, ... }
-        // Mirror onto sectionResults for templates that bind
-        // data-path="section.current.result.*" (consistent with Phase 4b).
-        if (topicResult) {
-          if (!state.sectionResults) state.sectionResults = {};
-          state.sectionResults[topicId] = topicResult;
-        }
-        returnFromTopic();
-      });
-      if (!ok) {
-        // Сессия не поднялась — отсчёт, заведённый под неё, снимается: дальше идёт
-        // обычный чанк, и таймер там заведёт первый вопрос, как в стандартном режиме.
-        if (typeof stopSectionTimer === "function") stopSectionTimer();
-        // Defensive: strict gating (Phase 1 L2/L3) should prevent this,
-        // but if a malformed package reaches the runtime, fall back to a
-        // standard topic chunk so the learner can still navigate.
-        console.warn(
-          "[PRD-4] Adaptive session for topic " +
-            topicId +
-            " failed to start (no levels?). Falling back to standard topic chunk.",
-        );
-        state.pageSequence = buildTopicChunk(topicId);
-        state.currentPageIndex = 0;
-        if (typeof syncPhaseToCurrentPage === "function") syncPhaseToCurrentPage();
-        if (typeof render === "function") render();
-      }
-      return;
-    }
-
-    // Standard mode (mode='standard', router_by_topics): linear topic chunk.
+    // PRD-4 v1.1 §3.2 (Phase 4e): таймер раздела здесь НЕ запускается. Выбор темы в хабе
+    // ведёт на её первую страницу — заставку раздела, условия, инструкцию, — а отсчёт лимита
+    // начинается там, где начинаются вопросы: его заводит `maybeUpdateSectionTimer` на первом
+    // вопросе чанка или на маркере адаптивной сессии (contentFlow.js). Пуск отсюда списывал с
+    // лимита чтение заставки, которая сама же этот лимит и объявляет.
     state.pageSequence = buildTopicChunk(topicId);
     state.currentPageIndex = 0;
     if (typeof syncPhaseToCurrentPage === "function") syncPhaseToCurrentPage();
     if (typeof render === "function") render();
+  }
+
+  /**
+   * An adaptive topic has asked its last question, or its time ran out: it is closed for good
+   * BEFORE the pages after it are read. A reload on such a page must find the topic done, or
+   * the learner would walk its levels a second time.
+   */
+  function closeAdaptiveTopic(topicId) {
+    if (!isRouterMode() || !topicId) return;
+    state.routerTopicStates[topicId] = "completed";
+    freezeSectionPass(topicId);
+    if (typeof saveCurrentSession === "function") saveCurrentSession();
   }
 
   /**
@@ -508,6 +457,7 @@
     renderRouterPage: renderRouterPage,
     selectRouterTopic: selectRouterTopic,
     resumeRouterTopic: resumeRouterTopic,
+    closeAdaptiveTopic: closeAdaptiveTopic,
     returnFromTopic: returnFromTopic,
     returnToHub: returnToHub,
     finishRouter: finishRouter,

@@ -254,6 +254,7 @@ export {
   buildBeforeZone,
   buildAfterZone,
   buildTopicChunk,
+  buildAdaptiveTopicChunk,
   contentPagesFor,
   questionIndicesByTopic,
   isFlowContentPage,

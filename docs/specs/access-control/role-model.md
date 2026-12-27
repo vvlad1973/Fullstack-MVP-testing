@@ -655,7 +655,8 @@ mayManageCredentials(actor, target):                    // пароль, адр�
 | `GET /access/:token` | токен | — |
 | `GET /api/learner/tests`, `/api/learner/attempts`, `/api/learner/assigned-tests` | `attempts.self.read` | свои |
 | `POST /api/tests/:id/attempts/start`, `start-adaptive` | `attempts.take` | по назначению |
-| `POST /api/attempts/:id/answer-adaptive`, `save-progress`, `finish` | `attempts.take` | своя попытка |
+| `POST /api/attempts/:id/select-topic-adaptive`, `answer-adaptive`, `expire-topic-adaptive`, `finish-adaptive` | `attempts.take` | своя попытка |
+| `POST /api/attempts/:id/save-progress`, `section-timer`, `timer-start`, `section-result`, `finish` | `attempts.take` | своя попытка |
 | `GET /api/tests/:id/resume`, `GET /api/attempts/:id/result` | `attempts.take` | своя попытка |
 | `GET /api/topics`, `GET /api/questions` | `topics.read` / `questions.read` | видимая область (6.5); строка темы несёт `rights` (6.6) |
 | `GET /api/folders`, `GET /api/test-folders` | `folders.manage` | — |

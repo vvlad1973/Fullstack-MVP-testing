@@ -146,7 +146,8 @@ function buildScormStartContext() {
       // builder reads that as 'plain', which is those packages' current behaviour.
       descriptionFormat: TEST_DATA.descriptionFormat,
       // «Сценарий в ИС»: у теста «Сценарий» задание одно — число вопросов не показывается, как на вебе.
-      questionCount: TEST_DATA.mode === 'scenario' ? undefined : TEST_DATA.totalQuestions,
+      // У адаптивного теста это число заранее не известно: оно зависит от ответов.
+      questionCount: TEST_DATA.mode === 'scenario' || TEST_DATA.mode === 'adaptive' ? undefined : TEST_DATA.totalQuestions,
       passPercent: TEST_DATA.passPercent,
       // Absent in every package built before the flag existed, and in every package
       // of a test that does grade — `!== false` is what keeps both showing it.

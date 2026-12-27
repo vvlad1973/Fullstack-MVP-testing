@@ -81,8 +81,11 @@ export interface StartStateInput {
   info: StartInfo;
   maxAttempts: number | null;
   completedAttempts: number;
-  /** Position of the resumable in-progress session, or null when none is offered. */
-  resume?: { index: number; total: number } | null;
+  /**
+   * The resumable in-progress session, or null when none is offered. Its position is named
+   * only when the number of questions is known: an adaptive run passes neither field.
+   */
+  resume?: { index?: number; total?: number } | null;
   /** Whether the learner has a completed attempt to review ("Мой результат"). */
   hasCompletedResults: boolean;
   /** Whether a fresh attempt may be started (attempts remain). */
@@ -171,10 +174,11 @@ export function buildStartState(input: StartStateInput): StartRenderContext {
   } else if (noAttempts && hasCompleted) {
     state.canViewResults = true;
   } else if (canResume) {
-    const r = input.resume as { index: number; total: number };
+    const r = input.resume ?? {};
     state.canResume = true;
     state.resumeLabel = "Продолжить с места остановки";
-    state.resumeNote = "Незавершённый тест — вопрос " + (r.index + 1) + " из " + r.total;
+    state.resumeNote =
+      "Незавершённый тест" + (r.total == null ? "" : " — вопрос " + ((r.index ?? 0) + 1) + " из " + r.total);
     state.canRestart = true;
     state.canViewResults = hasCompleted;
   } else if (input.canStartNew && hasCompleted) {

@@ -155,15 +155,15 @@ function timeLimitText(minutes) {
  * How many questions of `section` THIS run delivers — what the learner will actually answer. The
  * hub card and the section intro state this number (owner's decision 2026-10-08, host parity Г1):
  * the configured `drawCount` overstates it when the topic's bank is smaller than the draw, and a
- * variant set may deliver another size. The web counts its delivery the same way. Adaptive topics
- * keep the configured number: their questions are drawn as the run goes, not up front.
+ * variant set may deliver another size. The web counts its delivery the same way. An adaptive topic
+ * has no such number: how many questions it asks depends on the answers.
  * @param {object} section A section of TEST_DATA.sections
- * @returns {number}
+ * @returns {number|undefined} undefined when the number is not known beforehand
  */
 function deliveredQuestionCount(section) {
   if (!section) return 0;
-  if ((typeof TEST_DATA !== "undefined" && TEST_DATA.mode === "adaptive") ||
-      typeof state === "undefined" || !state || !state.flatQuestions || state.flatQuestions.length === 0) {
+  if (typeof TEST_DATA !== "undefined" && TEST_DATA.mode === "adaptive") return undefined;
+  if (typeof state === "undefined" || !state || !state.flatQuestions || state.flatQuestions.length === 0) {
     return section.drawCount;
   }
   var n = 0;
@@ -195,7 +195,7 @@ function buildSectionIntroFallback(inp) {
     description: desc,
     hasDescription: desc.length > 0,
     questionCount: count,
-    questionCountLabel: count + " " + pluralQuestions(count),
+    questionCountLabel: inp.questionCount == null ? "" : count + " " + pluralQuestions(count),
     hasTimeLimit: hasTime,
     timeLimitLabel: hasTime ? timeLimitText(inp.timeLimitMinutes) : "",
     hasInstruction: instrText.length > 0,
@@ -292,8 +292,9 @@ function renderSectionIntro(page) {
     illustration: illustrationUrl,
     continueLabel: "Далее",
     // The threshold of this topic, stated before the learner answers: the SAME rule the
-    // grader applies (computeSectionResult), by the variant actually delivered.
-    passRule: sectionIntroPassRule(section),
+    // grader applies (computeSectionResult), by the variant actually delivered. An adaptive
+    // topic is judged by its levels, so it states none.
+    passRule: TEST_DATA.mode === "adaptive" ? null : sectionIntroPassRule(section),
     possiblePoints: sectionIntroPossiblePoints(section.topicId),
     required: section.required,
     passDecisionPolicy: (typeof TEST_DATA !== "undefined" ? TEST_DATA.passDecisionPolicy : null) || null,

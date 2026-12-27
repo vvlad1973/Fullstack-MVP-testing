@@ -64,10 +64,14 @@ export const MAGIC_SCOPE_RULES: MagicScopeRule[] = [
   { method: "GET", pattern: "/api/tests/:testId/resume", bind: "test" },
   { method: "POST", pattern: "/api/attempts/:attemptId/save-progress", bind: "attempt" },
   { method: "POST", pattern: "/api/attempts/:attemptId/section-timer", bind: "attempt" },
+  // The start of the test-wide countdown. Refused, it left a learner who came by a link with
+  // a clock that started anew on every reload.
+  { method: "POST", pattern: "/api/attempts/:attemptId/timer-start", bind: "attempt" },
   { method: "POST", pattern: "/api/attempts/:attemptId/section-result", bind: "attempt" },
   { method: "POST", pattern: "/api/attempts/:attemptId/finish", bind: "attempt" },
   // Steps П2 and П5: the web player sends the full trace of a scenario run of the same attempt.
   { method: "POST", pattern: "/api/attempts/:attemptId/sim-trace", bind: "attempt" },
+  { method: "POST", pattern: "/api/attempts/:attemptId/select-topic-adaptive", bind: "attempt" },
   { method: "POST", pattern: "/api/attempts/:attemptId/answer-adaptive", bind: "attempt" },
   { method: "POST", pattern: "/api/attempts/:attemptId/expire-topic-adaptive", bind: "attempt" },
   { method: "POST", pattern: "/api/attempts/:attemptId/finish-adaptive", bind: "attempt" },
