@@ -11,9 +11,14 @@
  * показывает прогон — исход, маршрут с эффективностью и потерянностью, время, промахи, подсказки, отвлечения, признак
  * «След» и «Воспроизвести прогон» (новая вкладка браузера). Прохождение из выгрузки LMS без протокола — только исход и
  * «След — Не пишется», без кнопки. Остальное окно не меняется.
+ *
+ * Над вкладками — пометка, когда версия прохождения или баллы за ответы не сохранились
+ * (`shared/analytics/restored-notes`, эскиз `attempt-restored-notice`).
  */
+import { Fragment } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
+  Banner,
   Box,
   Button,
   Card,
@@ -42,11 +47,13 @@ import {
   Layers,
   FileDown,
   Play,
+  TriangleAlert,
 } from "lucide-react";
 import type { QuestionType } from "@shared/questions/question-type";
 import { LoadingState } from "@/components/loading-state";
 import { QuestionTypeIcon } from "@/features/tests/editor/sections/question-type-icon";
 import { FoldAllButtons, useSectionFold } from "@/features/tests/editor/sections/section-fold";
+import { restoredNotes, type RestoredMarks } from "@shared/analytics/restored-notes";
 import { formatPointsOf, formatPointsPair, formatPercent } from "@shared/text/points";
 import type { RegistryRow } from "../registry/passage-registry";
 import { num } from "../test/psychometrics-format";
@@ -240,7 +247,7 @@ interface AchievedLevel {
   levelName: string | null;
 }
 
-interface AttemptDetail {
+interface AttemptDetail extends RestoredMarks {
   attemptId: string;
   userId?: string;
   username?: string;
@@ -534,6 +541,8 @@ export function AttemptDetailsDialog({
       </Stack>
     </Box>
   );
+
+  const notes = details ? restoredNotes(details) : [];
 
   const overviewContent = details && (
     <Stack gap={4}>
@@ -856,16 +865,26 @@ export function AttemptDetailsDialog({
       {isLoading ? (
         <Box pad={6}><LoadingState message="Загрузка деталей..." /></Box>
       ) : details ? (
-        <Tabs
-          defaultValue="overview"
-          variant="segment"
-          align="stretch"
-          items={[
-            { id: "overview", label: "Обзор", content: overviewContent },
-            { id: "answers", label: `Ответы (${details.answers?.length || 0})`, content: answersContent },
-            { id: "topics", label: "Темы", content: topicsContent },
-          ]}
-        />
+        <Stack gap={4}>
+          {notes.length > 0 && (
+            <Banner
+              tone="warning"
+              variant="subtle"
+              icon={<TriangleAlert size={16} />}
+              description={notes.map((note, i) => <Fragment key={note}>{i > 0 && <br />}{note}</Fragment>)}
+            />
+          )}
+          <Tabs
+            defaultValue="overview"
+            variant="segment"
+            align="stretch"
+            items={[
+              { id: "overview", label: "Обзор", content: overviewContent },
+              { id: "answers", label: `Ответы (${details.answers?.length || 0})`, content: answersContent },
+              { id: "topics", label: "Темы", content: topicsContent },
+            ]}
+          />
+        </Stack>
       ) : (
         <Box pad={6}><Text align="center" tone="muted">Не удалось загрузить детали</Text></Box>
       )}

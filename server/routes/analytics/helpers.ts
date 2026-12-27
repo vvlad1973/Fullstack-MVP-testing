@@ -12,6 +12,7 @@ import {
   findOutcome,
 } from "@shared/scales/interpretation";
 import type { AttemptResult } from "@shared/schema";
+import type { TestDataSource } from "../../services/test-snapshot";
 import { indicatorValuesOf, matchOutcome } from "../../services/analytics/indicator-values";
 import { OUTCOME_LABEL, readSimRun } from "../../services/analytics/simulation-stats";
 // Разбор строки прохождения переехал в слой наблюдений (PRD-56 FR-33): сервис не может
@@ -89,11 +90,17 @@ export const EMPTY_MEASURE_CATALOGUE: MeasureCatalogue = { scales: [], indicator
  *
  * The label is optional by design (`insertScaleSchema`), so an empty one falls back
  * to the key: a nameless column is worse than a technical name.
+ *
+ * @param testId The test.
+ * @param source Where to read from: the version of one attempt, or the live test by default.
  */
-export async function loadMeasureCatalogue(testId: string): Promise<MeasureCatalogue> {
+export async function loadMeasureCatalogue(
+  testId: string,
+  source: Pick<TestDataSource, "getScales" | "getResultVariables"> = storage,
+): Promise<MeasureCatalogue> {
   const [scaleRows, rvRows] = await Promise.all([
-    storage.getScales(testId),
-    storage.getResultVariables(testId),
+    source.getScales(testId),
+    source.getResultVariables(testId),
   ]);
   const bySortOrder = <T extends { sortOrder?: number | null }>(a: T, b: T) =>
     (a.sortOrder ?? 0) - (b.sortOrder ?? 0);

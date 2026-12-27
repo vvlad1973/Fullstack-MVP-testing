@@ -36,6 +36,7 @@ const HAND_PAGES = {
   'sim-scenario-analytics.html': 'analytics-screens.md',
   'tests-topics-lists.html': '../2026-12-26-tests-topics-lists-screens.md',
   'assignment-mail-status.html': '../2026-12-27-assignment-mail-status-screens.md',
+  'attempt-restored-notice.html': '../2026-12-27-attempt-restored-notice-screens.md',
 };
 
 /** Content types of the files the sketch loads. */

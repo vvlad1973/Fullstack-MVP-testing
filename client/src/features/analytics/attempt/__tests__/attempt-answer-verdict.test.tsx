@@ -23,11 +23,11 @@ const answer = (id: string, over: Record<string, unknown>) => ({
 });
 
 /** Opens the dialog on the «Ответы» tab with the given answers. */
-async function openAnswers(answers: unknown[]) {
+async function openAnswers(answers: unknown[], over: Record<string, unknown> = {}) {
   vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({
     attemptId: "a1", testId: "t1", testTitle: "Тест", testMode: "standard", startedAt: attempt.startedAt,
     finishedAt: attempt.finishedAt, duration: 300, answers, topicResults: [], earnedPoints: 2.5, possiblePoints: 5,
-    overallPercent: 50, passed: false, finished: true, scored: true, verdictPronounced: true,
+    overallPercent: 50, passed: false, finished: true, scored: true, verdictPronounced: true, ...over,
   }), { status: 200, headers: { "Content-Type": "application/json" } })));
   render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
@@ -54,6 +54,28 @@ describe("answerVerdict", () => {
     [false, null, "incorrect"],
   ])("isCorrect %s with %s points is %s", (isCorrect, earnedPoints, verdict) => {
     expect(answerVerdict({ isCorrect, earnedPoints: earnedPoints as number })).toBe(verdict);
+  });
+});
+
+describe("what of the details was restored", () => {
+  const LOST = "Версия теста не сохранилась. Вопросы и варианты показаны такими, какие они сейчас.";
+  const RECOMPUTED = "Баллы за ответы рассчитаны сейчас: при прохождении они не сохранялись.";
+
+  it.each([
+    ["the version is lost", { contentSource: "current", answersRecomputed: false }, [LOST]],
+    ["the points are worked out now", { contentSource: "version", answersRecomputed: true }, [RECOMPUTED]],
+    ["both, in one notice", { contentSource: "current", answersRecomputed: true }, [LOST, RECOMPUTED]],
+    ["nothing was restored", { contentSource: "version", answersRecomputed: false }, []],
+    ["an LMS passage has no such marks", {}, []],
+  ])("%s", async (_name, marks, lines) => {
+    await openAnswers([answer("a", {})], marks);
+    // On «Ответы» as well as on the tab the dialog opens with.
+    for (const tab of [/Ответы/, /Обзор/]) {
+      await userEvent.click(screen.getByRole("tab", { name: tab }));
+      const notices = [...document.querySelectorAll(".ou-banner")];
+      expect(notices.map((notice) => notice.textContent)).toEqual(lines.length > 0 ? [lines.join("")] : []);
+      expect(document.querySelectorAll(".ou-banner br")).toHaveLength(Math.max(0, lines.length - 1));
+    }
   });
 });
 

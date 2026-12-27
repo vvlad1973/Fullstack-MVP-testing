@@ -17,6 +17,7 @@ import {
   formatQuestionType,
   formatUserAnswerText,
 } from "../../routes/analytics/helpers";
+import { restoredNotes } from "@shared/analytics/restored-notes";
 import { formatPercent, formatPointsPair } from "@shared/text/points";
 import { addAoaSheet, ExcelJS, workbookToBuffer } from "../../utils/excel";
 
@@ -138,7 +139,8 @@ export function answerRows(answers: readonly DetailAnswer[], source: ProtocolSou
  *
  * Итог печатается по тем же правилам, что в окне: процента нет, где оценивать было нечего, а
  * «Сдан / Не сдан» — только там, где вердикт вынесен (PRD-29 §6.7). Адаптивную попытку судят
- * уровни, а не баллы, — у неё вместо результата лист уровней.
+ * уровни, а не баллы, — у неё вместо результата лист уровней. Если версия или баллы за ответы не
+ * сохранились, под номером попытки стоят те же оговорки, что в окне.
  */
 export function summaryRows(detail: Record<string, any>, source: ProtocolSource): unknown[][] {
   const rows: unknown[][] = [
@@ -152,6 +154,7 @@ export function summaryRows(detail: Record<string, any>, source: ProtocolSource)
   ];
   if (typeof detail.snapshotVersion === "number") rows.push(["Версия публикации", detail.snapshotVersion]);
   rows.push(["Попытка", detail.attemptId ?? ""]);
+  for (const note of restoredNotes(detail)) rows.push(["Примечание", note]);
 
   if (detail.testMode === "adaptive") {
     rows.push(["Режим", "Адаптивный"]);

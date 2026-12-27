@@ -7,6 +7,7 @@ import { canReadTestAnalytics } from "../../services/test-access";
 import { outcomeFor } from "../../services/analytics/answer-outcome";
 import { loadTestScoringContext } from "../../services/effective-scoring";
 import { loadScoringConfig } from "../../services/scoring-config";
+import { liveDataSource, snapshotDataSource, type TestSnapshotContent } from "../../services/test-snapshot";
 import { computeAttemptResult, type AttemptResultBase } from "../../services/result-compute";
 import { computeAnswerContributions, type Answer, type QuestionType } from "@shared/scales/engine";
 import { isSingleIndexChoice, distributesBudget } from "@shared/questions/question-type";
@@ -67,6 +68,11 @@ export type AttemptDetailOutcome =
  * Вынесен из обработчика, потому что тот же разбор выгружается протоколом (`attempt-protocol`):
  * второй сбор разошёлся бы с окном, и в файле стояло бы не то, что автор видел на экране.
  *
+ * Содержимое теста — вопросы, темы, оценка, шкалы, показатели, порог и режим — читается из ВЕРСИИ,
+ * которую проходил участник: ответ хранится номером варианта, и по живому вопросу после правки ему
+ * приписали бы другой вариант. Живыми остаются название теста, права и имя участника. Попытка без
+ * версии открывается по текущему тесту, и `contentSource` об этом говорит.
+ *
  * @param req запрос: роли и пользователь решают, доступна ли попытка (область видимости теста)
  * @param attemptId попытка
  */
@@ -93,8 +99,13 @@ export async function loadWebAttemptDetail(req: Request, attemptId: string): Pro
       return { status: 403, error: "Forbidden" };
     }
 
+    // The rights are settled above, by the live test; the content comes from the attempt's version.
+    const snapshot = attempt.snapshotId ? await storage.getSnapshot(attempt.snapshotId) : undefined;
+    const source = snapshot ? snapshotDataSource(snapshot.contentJson as TestSnapshotContent) : liveDataSource();
+    const taken = (snapshot && await source.getTest(test.id)) || test;
+
     const user = await storage.getUser(attempt.userId);
-    const topics = await storage.getTopics();
+    const topics = await source.getTopics();
     const topicMap = new Map(topics.map(t => [t.id, t.name]));
 
     const result = attempt.resultJson as any;
@@ -116,25 +127,27 @@ export async function loadWebAttemptDetail(req: Request, attemptId: string): Pro
     }
 
     const uniqueQuestionIds = Array.from(new Set(questionIds));
-    const questions = await storage.getQuestionsByIds(uniqueQuestionIds);
+    const questions = await source.getQuestionsByIds(uniqueQuestionIds);
     const questionMap = new Map(questions.map(q => [q.id, q]));
 
     // PRD-15 block D (FR-32): the recompute mirrors delivery — price, graded
     // config and difficulty come from the test-effective chain.
-    const scoring = await loadTestScoringContext(test.id, storage);
+    const scoring = await loadTestScoringContext(test.id, source);
     // Scale/indicator config (PRD-5/PRD-2) for the per-answer contributions and the
-    // attempt-level scale/indicator summary in the export. Recomputed from the test's
-    // CURRENT config (like the points recompute above); may drift if the test changed
-    // after the attempt — persisting-at-attempt-time would be a separate follow-up.
-    const scoringConfig = await loadScoringConfig(test.id, storage);
+    // attempt-level scale/indicator summary in the export.
+    const scoringConfig = await loadScoringConfig(test.id, source);
     // PRD-5/PRD-2 vocabulary + the PRD-29 §6.7 inputs, exactly as in the list route.
-    const measures = await loadMeasureCatalogue(test.id);
-    const thresholdDeclared = declaresPassThreshold(test);
+    const measures = await loadMeasureCatalogue(test.id, source);
+    const thresholdDeclared = declaresPassThreshold(taken);
     // The indicator ROWS themselves (not just their names): resolving what a value
     // MEANS needs each variable's interpretation config, which the catalogue drops.
-    const rvRows = await storage.getResultVariables(test.id);
+    const rvRows = await source.getResultVariables(test.id);
 
     const detailedAnswers: any[] = [];
+    let answersRecomputed = false;
+    // An adaptive attempt never stores points per answer, an unfinished one has not been graded yet:
+    // worked out from their own version, those points are not a replacement for lost ones.
+    const pointsWereStored = !!result && taken.mode !== "adaptive";
     // Raw (runtime-encoded) answers + question types, for the scale engine.
     const rawAnswers: Record<string, Answer> = {};
     const questionTypes: Record<string, QuestionType> = {};
@@ -151,6 +164,8 @@ export async function loadWebAttemptDetail(req: Request, attemptId: string): Pro
       const outcome = outcomeFor(attempt.resultJson, qId, question, userAnswer, effective);
       const ratio = outcome === null || outcome.possible <= 0 ? 0 : outcome.earned / outcome.possible;
       const isCorrect = outcome?.result === "correct";
+      // A neutral answer carries no points, so there was nothing to work out for it.
+      if (outcome?.computed && outcome.result !== "neutral" && (pointsWereStored || !snapshot)) answersRecomputed = true;
 
       rawAnswers[qId] = userAnswer as Answer;
       questionTypes[qId] = question.type as QuestionType;
@@ -233,8 +248,8 @@ export async function loadWebAttemptDetail(req: Request, attemptId: string): Pro
         // Шаг П4б: и сценарий, который этот тест не оценивает (`graded: false`), и прогон без суда цели.
         measurementOnly: isMeasurementOnly({ ...question, scoring: effective.scoring ?? null })
           || (question.type === "simulation" && isGradedRun(userAnswer) && !isJudgedResult(userAnswer as never)),
-        earnedPoints: ratio * effective.points,
-        possiblePoints: effective.points,
+        earnedPoints: outcome?.earned ?? 0,
+        possiblePoints: outcome?.possible ?? 0,
         difficulty: scoring.difficultyOf(question),
         contribs,
         levelName,
@@ -285,7 +300,7 @@ export async function loadWebAttemptDetail(req: Request, attemptId: string): Pro
     let trajectory: any[] | undefined;
     let achievedLevels: any[] | undefined;
 
-    if (test.mode === "adaptive" && variant?.topics) {
+    if (taken.mode === "adaptive" && variant?.topics) {
       achievedLevels = variant.topics.map((t: any) => ({
         topicId: t.topicId,
         topicName: t.topicName,
@@ -318,11 +333,6 @@ export async function loadWebAttemptDetail(req: Request, attemptId: string): Pro
       ? (new Date(attempt.finishedAt).getTime() - new Date(attempt.startedAt).getTime()) / 1000
       : null;
 
-    // PRD-15 T-20: the publication edition this attempt was delivered from.
-    const snapshotVersion = attempt.snapshotId
-      ? (await storage.getSnapshot(attempt.snapshotId))?.version ?? null
-      : null;
-
     return { detail: {
       attemptId: attempt.id,
       userId: attempt.userId,
@@ -330,8 +340,13 @@ export async function loadWebAttemptDetail(req: Request, attemptId: string): Pro
       username: user?.name || user?.email || "Unknown",
       testId: test.id,
       testTitle: test.title,
-      testMode: test.mode,
-      snapshotVersion,
+      testMode: taken.mode,
+      // PRD-15 T-20: the publication edition this attempt was delivered from.
+      snapshotVersion: snapshot?.version ?? null,
+      // Where the questions above come from, and whether some points had to be worked out now:
+      // a reader who settles a dispute by this protocol must know what it rests on.
+      contentSource: snapshot ? "version" : "current",
+      answersRecomputed,
       startedAt: attempt.startedAt?.toISOString() || null,
       finishedAt: attempt.finishedAt?.toISOString() || null,
       // The registry's rule: a computed result means the run took place even without the finish mark.
@@ -341,7 +356,7 @@ export async function loadWebAttemptDetail(req: Request, attemptId: string): Pro
       earnedPoints: result?.totalEarnedPoints || 0,
       possiblePoints: result?.totalPossiblePoints || 0,
       // `null` — an adaptive run has no verdict, its outcome is the levels below.
-      passed: modePronouncesVerdict(result?.mode ?? test.mode) ? result?.overallPassed || false : null,
+      passed: modePronouncesVerdict(result?.mode ?? taken.mode) ? result?.overallPassed || false : null,
       // PRD-29 §6.7 — see the list route above. Without them the detail window
       // headlined a green «Пройден» over «0/0 баллов» for a questionnaire.
       hasPassThreshold: thresholdDeclared,

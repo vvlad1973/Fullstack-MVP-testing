@@ -219,3 +219,22 @@ describe("протокол попытки — итог и состав книг�
     expect(rows["Статус"]).toBe("Сдан");
   });
 });
+
+describe("примечания о восстановленном протоколе", () => {
+  const LOST = "Версия теста не сохранилась. Вопросы и варианты показаны такими, какие они сейчас.";
+  const RECOMPUTED = "Баллы за ответы рассчитаны сейчас: при прохождении они не сохранялись.";
+
+  it.each([
+    ["версии нет", { contentSource: "current", answersRecomputed: false }, [LOST]],
+    ["баллы посчитаны сейчас", { contentSource: "version", answersRecomputed: true }, [RECOMPUTED]],
+    ["обе причины", { contentSource: "current", answersRecomputed: true }, [LOST, RECOMPUTED]],
+    ["у адаптивной попытки там же", { contentSource: "current", answersRecomputed: true, testMode: "adaptive" }, [LOST, RECOMPUTED]],
+    ["ничего не восстановлено", { contentSource: "version", answersRecomputed: false }, []],
+    ["прохождение из LMS без признаков", {}, []],
+  ])("%s", (_name, marks, lines) => {
+    const rows = summaryRows(webDetail(marks), "web");
+    const attempt = rows.findIndex(([label]) => label === "Попытка");
+    expect(rows.slice(attempt + 1, attempt + 1 + lines.length)).toEqual(lines.map((line) => ["Примечание", line]));
+    expect(rows.filter(([label]) => label === "Примечание")).toHaveLength(lines.length);
+  });
+});

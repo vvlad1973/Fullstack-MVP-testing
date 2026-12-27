@@ -469,14 +469,24 @@ describe("Analytics — attempts routes", () => {
     storageMock.getUser
       .mockResolvedValueOnce(authorUser)
       .mockResolvedValue({ id: "u1", name: "User", email: "u@test.com" });
-    storageMock.getTopics.mockResolvedValue([{ id: "t1", name: "JS" }]);
-    storageMock.getQuestionsByIds.mockResolvedValue([{
-      id: "q1", topicId: "t1", type: "single", prompt: "S?",
-      dataJson: { options: ["A", "B"] }, correctJson: { correctIndex: 0 },
-      points: 1, difficulty: 50, scoringJson: null, contentHash: "h1",
-    }]);
-    storageMock.getTestSections.mockResolvedValue([]);
-    storageMock.getSnapshot.mockResolvedValue({ id: "snap1", version: 3 });
+    // The drilldown is read from the version the attempt is pinned to.
+    storageMock.getSnapshot.mockResolvedValue({
+      id: "snap1",
+      version: 3,
+      contentJson: {
+        test: { id: "test1", title: "Test 1", mode: "adaptive" },
+        sections: [],
+        topics: [{ id: "t1", name: "JS" }],
+        questionsByTopic: {
+          t1: [{
+            id: "q1", topicId: "t1", type: "single", prompt: "S?",
+            dataJson: { options: ["A", "B"] }, correctJson: { correctIndex: 0 },
+            difficulty: 50, contentHash: "h1",
+          }],
+        },
+        scales: [], measurements: [], resultVariables: [], questionScoring: [],
+      },
+    });
 
     const res = await asAuthor(request(app).get("/api/analytics/attempts/atmp1"));
     expect(res.status).toBe(200);
