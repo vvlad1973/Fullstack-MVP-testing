@@ -110,6 +110,21 @@ describe("<BreakdownFeedbackCard />", () => {
     expect(screen.getByTestId("breakdown-feedback-no-topics")).toBeInTheDocument();
   });
 
+  it("переживает добавление первой темы и удаление последней, пока карточка открыта", () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    client.setQueryData(["/api/questions"], QUESTIONS);
+    const card = (model: TestEditorModel) => (
+      <QueryClientProvider client={client}>
+        <BreakdownFeedbackCard model={model} updateModel={() => {}} />
+      </QueryClientProvider>
+    );
+    const view = rtlRender(card(baseModel()));
+    view.rerender(card(baseModel([section("law", "Право")])));
+    expect(screen.getByText("1. Право")).toBeInTheDocument();
+    view.rerender(card(baseModel()));
+    expect(screen.getByTestId("breakdown-feedback-no-topics")).toBeInTheDocument();
+  });
+
   it("сохранённый текст подтемы уходит в черновик раздела", () => {
     const updateModel = vi.fn();
     const model = baseModel([section("law", "Право")]);

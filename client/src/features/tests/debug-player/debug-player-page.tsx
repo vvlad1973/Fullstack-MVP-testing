@@ -171,6 +171,13 @@ export default function DebugPlayerPage() {
     return () => window.removeEventListener("resize", align);
   }, [collapsed, tab, state.status]);
 
+  // Место комментария — вопрос текущего экрана прогона (PRD-52 FR-18).
+  const screenAnchor = useScreenAnchor(iframeRef, snap);
+  const screenTitle = useScreenTitle(iframeRef, snap, screenAnchor);
+  // PRD-52: бейджи «Согласовано» на карте вопросов в кадре пакета - круг рецензентов (автор видит всех).
+  useReviewApprovalMarks(iframeRef, testId, snap);
+
+  // Every hook stays above this return: a 403 arrives after the first render, and a changed hook count crashes the page.
   if (state.status === "forbidden") {
     return (
       <div className="dbg__center">
@@ -194,11 +201,6 @@ export default function DebugPlayerPage() {
   // Полная выдача едет тем же хешем; оба флага уживаются в одной строке.
   const drawHash = fullDraw ? (pinHash ? pinHash + "&tbfa=1" : "#tbfa=1") : pinHash;
   // Выдача фиксируется на первом вопросе — дальше режим не переключить.
-  // Место комментария — вопрос текущего экрана прогона (PRD-52 FR-18).
-  const screenAnchor = useScreenAnchor(iframeRef, snap);
-  const screenTitle = useScreenTitle(iframeRef, snap, screenAnchor);
-  // PRD-52: бейджи «Согласовано» на карте вопросов в кадре пакета - круг рецензентов (автор видит всех).
-  useReviewApprovalMarks(iframeRef, testId, snap);
   const drawStarted = Boolean(snap.draw?.started);
   const stageSrc = state.playUrl ? state.playUrl + drawHash : undefined;
 

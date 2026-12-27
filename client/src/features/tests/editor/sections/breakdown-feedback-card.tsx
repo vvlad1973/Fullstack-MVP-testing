@@ -75,6 +75,8 @@ export function BreakdownFeedbackCard({
   const sections = model.sections.filter(
     (section) => (tagsByTopic.get(section.topicId)?.tags.length ?? 0) > 0,
   );
+  // Above the empty-state returns: topics come and go while the card is mounted, the hook count must not change.
+  const fold = useSectionFold(sections.map((s) => s.topicId));
 
   if (model.sections.length === 0) {
     return (
@@ -84,8 +86,6 @@ export function BreakdownFeedbackCard({
       </EmptyCard>
     );
   }
-
-  const fold = useSectionFold(sections.map((s) => s.topicId));
 
   if (sections.length === 0) {
     return (

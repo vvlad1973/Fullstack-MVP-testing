@@ -132,6 +132,17 @@ describe("DebugPlayerPage — states", () => {
     expect(screen.getByText(/Нет доступа к отладке/)).toBeInTheDocument();
   });
 
+  it("switches from the build overlay to «нет доступа» when the session answers 403", () => {
+    // The page always mounts in `loading`; the refusal arrives on a later render.
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const page = () => <QueryClientProvider client={client}><DebugPlayerPage /></QueryClientProvider>;
+    sessionState.current = { status: "loading" };
+    const view = rtlRender(page());
+    sessionState.current = { status: "forbidden" };
+    view.rerender(page());
+    expect(screen.getByText(/Нет доступа к отладке/)).toBeInTheDocument();
+  });
+
   it("shows the build-error screen", () => {
     sessionState.current = { status: "error", error: "Шаблон не поддерживается" };
     render(<DebugPlayerPage />);
