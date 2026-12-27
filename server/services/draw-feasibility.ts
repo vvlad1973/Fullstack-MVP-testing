@@ -31,8 +31,8 @@ import {
 import { tagKey } from "@shared/tags";
 import { storage, type TestUsageRef } from "../storage";
 import { availableOf, excludedFromDelivery } from "./delivery-pool";
-import { scenarioPool } from "./test-snapshot";
-import type { Question, TestSection } from "@shared/schema";
+import { scenarioPool, type TestSnapshotContent } from "./test-snapshot";
+import type { Question, Test, TestQuestionScoring, TestSection } from "@shared/schema";
 import { resolveFlowPolicy } from "@shared/flow/flow-policy";
 
 /** Describes the proposed change for the formula-loss pass (E-6). */
@@ -238,22 +238,10 @@ async function buildRequirements(
       topicPageCount: pagesByTest.get(ref.id) ?? 0,
       // PRD-15 block D (FR-34): adaptive level matching in the core uses the
       // EFFECTIVE difficulty — per-test overrides win over the base value.
-      difficultyOverrides: adaptive.length > 0 ? await difficultyOverridesOf(ref.id) : null,
+      difficultyOverrides: adaptive.length > 0 ? difficultyOverridesIn(await storage.getTestQuestionScoring(ref.id)) : null,
     });
   }
   return requirements;
-}
-
-/**
- * PRD-56 FR-17a: задания, исключённые из выдачи ЭТОГО теста.
- *
- * Пул темы для проверки выполнимости обязан их терять: иначе публикация разрешит тест,
- * который выдать нельзя («выдать 5 из 5», где пятое задание автор снял), и ошибка вскроется
- * не здесь, а у участника на старте попытки. Правило — общее с профилем экспозиции и списком
- * «Качество вопросов» (`delivery-pool`): третьего определения пула не заводится.
- */
-async function excludedFromDeliveryOf(testId: string): Promise<Set<string>> {
-  return excludedFromDelivery(await storage.getTestQuestionScoring(testId));
 }
 
 /**
@@ -261,8 +249,7 @@ async function excludedFromDeliveryOf(testId: string): Promise<Set<string>> {
  * difficulty for this test. Null when the test overrides nothing — the core
  * then reads the questions' base difficulty.
  */
-async function difficultyOverridesOf(testId: string): Promise<Record<string, number> | null> {
-  const rows = await storage.getTestQuestionScoring(testId);
+function difficultyOverridesIn(rows: readonly TestQuestionScoring[]): Record<string, number> | null {
   const map: Record<string, number> = {};
   for (const row of rows) {
     if (typeof row.difficulty === "number") map[row.questionId] = row.difficulty;
@@ -359,42 +346,51 @@ export interface PublishCheckFinding {
   issues: TestFeasibility["issues"];
 }
 
+/** What the publish-time check reads: the parts of a version that decide whether it can be delivered. */
+export type PublishSubject = Pick<
+  TestSnapshotContent,
+  "test" | "sections" | "topics" | "questionsByTopic" | "questionScoring" | "adaptiveLevels" | "scenarios"
+>;
+
+/** «Сценарий в ИС»: пункты выдаются тестом «Сценарий» и меню разделов, в линейном потоке их нет. */
+function deliversScenarios(test: Pick<Test, "mode" | "flowPolicyJson">): boolean {
+  return test.mode === "scenario" || resolveFlowPolicy(test.flowPolicyJson).mode === "router_by_topics";
+}
+
 /**
- * Publish-time validation (E-12, FR-06): the flip side of the mutation checks.
- * Before a test goes `published`, every section is verified against the
- * CURRENT pools of its topics — draw count, blueprint quotas and adaptive
- * levels must be satisfiable right now. Advisory issues are filtered out:
- * only hard shortfalls should stop a publication.
+ * Publish-time validation (E-12, FR-06): the flip side of the mutation checks. Every section is
+ * verified against the pools of the GIVEN content — draw count, blueprint quotas and adaptive levels
+ * must be satisfiable by it. Reads nothing: the publication checks the very version it is about to
+ * write. Advisory issues are filtered out: only hard shortfalls should stop a publication.
+ *
+ * @param content the version, or the same parts of the test as it is now
+ * @param alsoExcludedQuestionIds PRD-56 FR-17b: задания, которые ЕЩЁ не исключены, но будут — окно
+ *   подтверждения и сама ручка исключения спрашивают о БУДУЩЕМ состоянии. Передать их сюда честнее,
+ *   чем записать признак в базу и откатить: между записью и откатом чужая попытка стартует с пулом,
+ *   которого автор не утверждал.
+ * @returns findings per topic; empty — the content can be delivered
  */
-export async function assessTestPublish(
-  testId: string,
-  /**
-   * PRD-56 FR-17b: задания, которые ЕЩЁ не исключены, но будут — окно подтверждения и сама
-   * ручка исключения спрашивают о БУДУЩЕМ состоянии. Передать их сюда честнее, чем записать
-   * признак в базу и откатить: между записью и откатом чужая попытка стартует с пулом,
-   * которого автор не утверждал.
-   */
+export function checkPublishContent(
+  content: PublishSubject,
   alsoExcludedQuestionIds: readonly string[] = [],
-): Promise<PublishCheckFinding[]> {
-  const test = await storage.getTest(testId);
-  if (!test) return [];
-  const sections = await storage.getTestSections(testId);
+): PublishCheckFinding[] {
+  const { test, sections, topics, questionsByTopic } = content;
+  const scoring = content.questionScoring ?? [];
+  const adaptive = test.mode === "adaptive";
   // PRD-15 block D (FR-34): publish-time adaptive checks must see the same
   // effective difficulty the delivery will use.
-  const difficultyOverrides =
-    test.mode === "adaptive" ? await difficultyOverridesOf(testId) : null;
-  const excluded = await excludedFromDeliveryOf(testId);
+  const difficultyOverrides = adaptive ? difficultyOverridesIn(scoring) : null;
+  const excluded = excludedFromDelivery(scoring);
   for (const questionId of alsoExcludedQuestionIds) excluded.add(questionId);
+  const nameOf = (topicId: string) => topics.find((topic) => topic.id === topicId)?.name;
+  // Доступный банк раздела — тот же, из которого отбирает старт попытки (`delivery-pool`);
+  // варианты и уровни ядро проверяет поверх него само.
+  const poolOf = (topicId: string) => availableOf(questionsByTopic[topicId] ?? [], excluded);
+
   const findings: PublishCheckFinding[] = [];
   for (const section of sections) {
-    // Доступный банк раздела — тот же, из которого отбирает старт попытки (`delivery-pool`);
-    // варианты и уровни ядро проверяет поверх него само.
-    const pool = availableOf(await storage.getQuestionsByTopic(section.topicId), excluded)
-      .map(toPoolQuestion);
-    const adaptive =
-      test.mode === "adaptive" ? await storage.getAdaptiveLevels(testId, section.topicId) : [];
     const results = checkDrawFeasibility({
-      pool,
+      pool: poolOf(section.topicId).map(toPoolQuestion),
       tests: [
         {
           testId: test.id,
@@ -409,13 +405,15 @@ export async function assessTestPublish(
           // PRD-17 (FR-10): a published variant whose questions left the bank
           // blocks the publication (the variant can't be delivered whole).
           variantQuestionIds: variantQuestionIdsOf(section),
-          adaptiveLevels: adaptive.map((level) => ({
-            levelIndex: level.levelIndex,
-            levelName: level.levelName,
-            minDifficulty: level.minDifficulty,
-            maxDifficulty: level.maxDifficulty,
-            questionsCount: level.questionsCount,
-          })),
+          adaptiveLevels: (adaptive ? content.adaptiveLevels : [])
+            .filter((level) => level.topicId === section.topicId)
+            .map((level) => ({
+              levelIndex: level.levelIndex,
+              levelName: level.levelName,
+              minDifficulty: level.minDifficulty,
+              maxDifficulty: level.maxDifficulty,
+              questionsCount: level.questionsCount,
+            })),
           difficultyOverrides,
         },
       ],
@@ -424,29 +422,57 @@ export async function assessTestPublish(
       .flatMap((r) => r.issues)
       .filter((issue) => !("advisory" in issue && issue.advisory));
     if (hardIssues.length > 0) {
-      const topic = await storage.getTopic(section.topicId);
-      findings.push({
-        topicId: section.topicId,
-        topicName: topic?.name ?? "Unknown",
-        issues: hardIssues,
-      });
+      findings.push({ topicId: section.topicId, topicName: nameOf(section.topicId) ?? "Unknown", issues: hardIssues });
     }
   }
   // «Сценарий в ИС»: пункт, которому выдать нечего, — тест «Сценарий» или пункт роутера. Пул тот
   // же, что берёт старт попытки: сценарии темы-банка (или фиксированный) без снятых с выдачи.
-  const scenarioRelevant = test.mode === "scenario" || resolveFlowPolicy(test.flowPolicyJson).mode === "router_by_topics";
-  const items = scenarioRelevant ? await storage.getTestScenarios(testId) : [];
+  const items = deliversScenarios(test) ? content.scenarios ?? [] : [];
   for (const item of test.mode === "scenario" ? items.slice(0, 1) : items) {
-    const pool = scenarioPool(item, availableOf(await storage.getQuestionsByTopic(item.topicId), excluded));
-    if (pool.length > 0) continue;
-    const topic = await storage.getTopic(item.topicId);
+    if (scenarioPool(item, poolOf(item.topicId)).length > 0) continue;
+    const topicName = nameOf(item.topicId);
     findings.push({
       topicId: item.topicId,
-      topicName: topic?.name ?? "Unknown",
-      issues: [{ kind: "scenario_item_empty", itemTitle: item.title?.trim() || topic?.name || "Сценарий" }],
+      topicName: topicName ?? "Unknown",
+      issues: [{ kind: "scenario_item_empty", itemTitle: item.title?.trim() || topicName || "Сценарий" }],
     });
   }
   return findings;
+}
+
+/**
+ * {@link checkPublishContent} for the test as it is right now: what the editor shows before a
+ * publication, and what would become of the test without the given questions.
+ *
+ * @param testId the test
+ * @param alsoExcludedQuestionIds see {@link checkPublishContent}
+ */
+export async function assessTestPublish(
+  testId: string,
+  alsoExcludedQuestionIds: readonly string[] = [],
+): Promise<PublishCheckFinding[]> {
+  const test = await storage.getTest(testId);
+  if (!test) return [];
+  const [sections, questionScoring, scenarios] = await Promise.all([
+    storage.getTestSections(testId),
+    storage.getTestQuestionScoring(testId),
+    deliversScenarios(test) ? storage.getTestScenarios(testId) : [],
+  ]);
+  const topicIds = [...new Set([...sections, ...scenarios].map((row) => row.topicId))];
+  const [topics, pools, levels] = await Promise.all([
+    Promise.all(topicIds.map((topicId) => storage.getTopic(topicId))),
+    Promise.all(topicIds.map((topicId) => storage.getQuestionsByTopic(topicId))),
+    test.mode === "adaptive" ? Promise.all(topicIds.map((topicId) => storage.getAdaptiveLevels(testId, topicId))) : [],
+  ]);
+  return checkPublishContent({
+    test,
+    sections,
+    topics: topics.filter((topic) => topic !== undefined),
+    questionsByTopic: Object.fromEntries(topicIds.map((topicId, i) => [topicId, pools[i]])),
+    questionScoring,
+    adaptiveLevels: levels.flat(),
+    scenarios,
+  }, alsoExcludedQuestionIds);
 }
 
 /**

@@ -11,13 +11,13 @@
  * Archived tests are outside the decision and keep their previous behaviour (live bake, no
  * publication) until the archive workflow is designed.
  *
- * Publishing is one write. Everything that may fail — the checks, assembling the version, building
+ * Publishing is one write. Everything that may fail — assembling the version, checking it, building
  * the SCORM package — happens before it, and the version, the status, the annulled attempts and the
  * record of the package are then stored together or not at all.
  */
 import { storage } from "../storage";
 import { logger } from "../logger";
-import { assessTestPublish, type PublishCheckFinding } from "./draw-feasibility";
+import { checkPublishContent, type PublishCheckFinding } from "./draw-feasibility";
 import { assessBreakdownPublish } from "./breakdown-warnings";
 import { assessScoringPublish, type ScoringWarning } from "./scoring-warnings";
 import { assessRequiredFields, type RequiredFieldsViolation } from "./required-fields-validator";
@@ -88,7 +88,7 @@ export interface PublishOptions {
 const PUBLISH_ATTEMPTS = 3;
 
 /**
- * Publish a test: check it can be delivered, assemble the next version and write it.
+ * Publish a test: assemble the next version, check that very version and write it.
  *
  * @param testId test
  * @param publishedBy user recorded on the version
@@ -102,29 +102,28 @@ export async function publishTest(
 ): Promise<PublishOutcome | null> {
   const { expectedVersion, fromArchive, annulInProgress, build, attempts = PUBLISH_ATTEMPTS } = options;
   for (let attempt = 0; attempt < attempts; attempt += 1) {
-    const test = await storage.getTest(testId);
-    if (!test) return null;
-    if (expectedVersion !== undefined && test.version !== expectedVersion) {
-      return { ok: false, reason: "conflict", currentVersion: test.version };
+    // PRD-15 FR-10: publishing freezes the test. Delivery reads the version from now on; edits to
+    // the bank do not reach it until the next publication. Everything below looks at the assembled
+    // version and never at the test again: what is checked is what the learner gets.
+    const release = await prepareRelease(testId);
+    if (!release) return null;
+    if (expectedVersion !== undefined && release.testVersion !== expectedVersion) {
+      return { ok: false, reason: "conflict", currentVersion: release.testVersion };
     }
-    if (test.status === "archived" && !fromArchive) return { ok: false, reason: "changed" };
+    if (release.status === "archived" && !fromArchive) return { ok: false, reason: "changed" };
 
     // PRD-15 FR-06 (E-12): a test must not be published with an infeasible draw — pools,
-    // blueprint quotas and adaptive levels are checked against the current bank state.
-    const findings = await assessTestPublish(testId);
+    // blueprint quotas and adaptive levels.
+    const findings = checkPublishContent(release.content);
     if (findings.length > 0) return { ok: false, reason: "infeasible", findings };
 
     // A test that is already published is republished as it is: people are taking it, and a
     // refusal would keep every other fix away from them.
-    if (test.status !== "published") {
-      const violations = await assessRequiredFields(testId);
+    if (release.status !== "published") {
+      const violations = await assessRequiredFields(release.content);
       if (violations.length > 0) return { ok: false, reason: "required_fields", violations };
     }
 
-    // PRD-15 FR-10: publishing freezes the test. Delivery reads the version from now on; edits to
-    // the bank do not reach it until the next publication.
-    const release = await prepareRelease(testId);
-    if (!release) return null;
     const scormPackage = build ? await build(release) : null;
     const committed = await storage.commitRelease({ ...release, publishedBy, annulInProgress, scormPackage });
     if (!committed.ok) {

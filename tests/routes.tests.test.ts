@@ -400,7 +400,7 @@ describe("GET /api/tests/:id/feasibility", () => {
       { id: "s1", testId: "test1", topicId: "tp1", drawCount: 0, drawAll: false, drawBlueprintJson: null },
     ]);
     storageMock.getAdaptiveLevels.mockResolvedValue([
-      { levelIndex: 0, levelName: "Базовый", minDifficulty: 0, maxDifficulty: 40, questionsCount: 3 },
+      { topicId: "tp1", levelIndex: 0, levelName: "Базовый", minDifficulty: 0, maxDifficulty: 40, questionsCount: 3 },
     ]);
     storageMock.getQuestionsByTopic.mockResolvedValue([
       { id: "q1", topicId: "tp1", tags: [], difficulty: 80 },
@@ -420,7 +420,7 @@ describe("GET /api/tests/:id/feasibility", () => {
       { id: "s1", testId: "test1", topicId: "tp1", drawCount: 0, drawAll: false, drawBlueprintJson: null },
     ]);
     storageMock.getAdaptiveLevels.mockResolvedValue([
-      { levelIndex: 0, levelName: "Базовый", minDifficulty: 0, maxDifficulty: 40, questionsCount: 1 },
+      { topicId: "tp1", levelIndex: 0, levelName: "Базовый", minDifficulty: 0, maxDifficulty: 40, questionsCount: 1 },
     ]);
     storageMock.getQuestionsByTopic.mockResolvedValue([
       { id: "q1", topicId: "tp1", tags: [], difficulty: 20 },

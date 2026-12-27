@@ -94,6 +94,14 @@ describe("buildSnapshotContent — captures the deliverable", () => {
     expect(content?.questionScoring).toEqual([row]);
   });
 
+  it("leaves out the excluded questions by the very overrides it freezes", async () => {
+    const row = { id: "ov1", testId: "t1", questionId: "q1", excludedFromDelivery: true };
+    storageMock.getTestQuestionScoring.mockResolvedValueOnce([row]);
+    const content = await buildSnapshotContent("t1");
+    expect(content?.questionScoring).toEqual([row]);
+    expect(content?.questionsByTopic.tp1.map((x) => x.id)).toEqual(["q2"]);
+  });
+
   it("a pre-block-D snapshot (no questionScoring) serves an empty override set", async () => {
     const frozen = await buildSnapshotContent("t1");
     delete (frozen as any).questionScoring; // emulate an old snapshot blob
@@ -106,13 +114,13 @@ describe("buildSnapshotContent — captures the deliverable", () => {
 describe("prepareRelease — the next version, not published yet (FR-10)", () => {
   it("takes the number after the latest version and remembers what it was assembled from", async () => {
     storageMock.getSnapshotVersions.mockResolvedValue([{ id: "old", version: 4 }, { id: "older", version: 3 }]);
-    expect(await prepareRelease("t1")).toMatchObject({ testId: "t1", testVersion: 3, version: 5, archived: false });
+    expect(await prepareRelease("t1")).toMatchObject({ testId: "t1", testVersion: 3, version: 5, status: "published" });
   });
 
   it("the content already says the test is published, whatever it is now", async () => {
     storageMock.getTest.mockResolvedValue({ id: "t1", title: "T", mode: "standard", version: 1, status: "archived", published: false });
     const release = await prepareRelease("t1");
-    expect(release).toMatchObject({ version: 1, archived: true });
+    expect(release).toMatchObject({ version: 1, status: "archived" });
     expect(release?.content.test).toMatchObject({ status: "published", published: true });
   });
 

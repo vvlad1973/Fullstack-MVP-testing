@@ -16,8 +16,8 @@ import { inArray } from "drizzle-orm";
 import { templates } from "@shared/schema";
 import { DEFAULT_TEMPLATE_ID, extractTemplateId } from "@shared/content-pages/lifecycle";
 import { db } from "../db";
-import { storage } from "../storage";
 import { contentPageTitle } from "./content-page-title";
+import type { TestSnapshotContent } from "./test-snapshot";
 
 /** A page variant of the template, reduced to what the check reads. */
 interface VariantShape {
@@ -85,12 +85,13 @@ export function requiredFieldViolations(
  * The template is the one chosen in the design of the test, the built-in one when it is gone —
  * the same fallback the delivery uses. Without any template there is nothing to require.
  *
- * @param testId The test.
+ * @param content The version being published: its pages and the test with its design settings.
  * @returns The pages with empty required fields; empty — nothing stops the publication.
  */
-export async function assessRequiredFields(testId: string): Promise<RequiredFieldsViolation[]> {
-  const [test, pages] = await Promise.all([storage.getTest(testId), storage.getContentPages(testId)]);
-  if (!test || pages.length === 0) return [];
+export async function assessRequiredFields(
+  { test, contentPages: pages }: Pick<TestSnapshotContent, "test" | "contentPages">,
+): Promise<RequiredFieldsViolation[]> {
+  if (pages.length === 0) return [];
 
   const templateId = extractTemplateId(test.designSettingsJson);
   const rows = await db

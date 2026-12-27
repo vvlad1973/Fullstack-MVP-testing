@@ -294,7 +294,7 @@ export async function buildSnapshotContent(
    * подтверждения (FR-17b).
    */
   const excludedFromDelivery = new Set(
-    (await storage.getTestQuestionScoring(testId))
+    questionScoring
       .filter(row => row.excludedFromDelivery)
       .map(row => row.questionId),
   );
@@ -343,8 +343,8 @@ export interface PreparedRelease {
   testId: string;
   /** `tests.version` the content was read at: an edit made since then means the content is stale. */
   testVersion: number;
-  /** Whether the test was in the archive when the content was read. */
-  archived: boolean;
+  /** The status of the test when the content was read; the content itself already says `published`. */
+  status: Test["status"];
   /** The publication version this release becomes: the latest one plus one. */
   version: number;
   /** What the learner gets; its test row already says `published`. */
@@ -376,7 +376,7 @@ export async function prepareRelease(testId: string): Promise<PreparedRelease | 
   return {
     testId,
     testVersion: content.test.version,
-    archived: content.test.status === "archived",
+    status: content.test.status,
     version: (latest?.version ?? 0) + 1,
     content: published,
     digest: digestOf(published),

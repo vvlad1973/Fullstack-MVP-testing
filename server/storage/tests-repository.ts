@@ -242,8 +242,8 @@ export class TestsRepository {
    * an edit cannot slip in between the check and the write.
    *
    * @param release What `prepareRelease` assembled, who publishes it and what goes with it.
-   * @returns `changed` when the release went stale: the test was edited, moved in or out of the
-   *   archive, or published by somebody else since it was assembled; `missing` when the test is
+   * @returns `changed` when the release went stale: the test was edited, its status
+   *   changed, or it was published by somebody else since it was assembled; `missing` when the test is
    *   gone. Nothing is written in either case.
    */
   async commitRelease(release: ReleaseCommit): Promise<ReleaseCommitResult> {
@@ -264,7 +264,7 @@ export class TestsRepository {
         .limit(1);
       if (
         current.version !== release.testVersion
-        || (current.status === "archived") !== release.archived
+        || current.status !== release.status
         || (latest?.version ?? 0) + 1 !== release.version
       ) {
         return { ok: false, reason: "changed" };

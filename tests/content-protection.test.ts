@@ -181,7 +181,7 @@ beforeEach(() => {
   storageMock.getLatestSnapshot.mockResolvedValue(undefined);
   storageMock.getSnapshotVersions.mockResolvedValue([]);
   storageMock.replaceMediaUsages.mockResolvedValue(undefined);
-  storageMock.getTopics.mockResolvedValue([{ id: "tp1", name: "Финансы" }]);
+  storageMock.getTopics.mockResolvedValue([topic]);
   storageMock.deleteTopic.mockResolvedValue({ deleted: true, questionIds: [], contentPageIds: [], testIds: [] });
   storageMock.deleteQuestion.mockResolvedValue(true);
   storageMock.deleteQuestionsBulk.mockResolvedValue(1);

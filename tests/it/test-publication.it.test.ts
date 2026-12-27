@@ -7,6 +7,7 @@
  * a creation or an imported book never publishes a test, takes it off or returns it from the archive.
  *
  * Publishing: a page the template requires a text on must have it before the test reaches anybody.
+ * What is checked is the very content that is written, not the test as it was a moment before.
  * The version, the status, the annulled attempts and the record of the SCORM package are one
  * write: a failure anywhere leaves the test as it was. Versions are never deleted — a package
  * built from one of them lives in somebody's LMS for years.
@@ -21,7 +22,8 @@ import request from "supertest";
 import { describe, it, expect, vi, beforeAll, afterAll, afterEach, beforeEach } from "vitest";
 import { createHarness, type Harness } from "./db-harness";
 import {
-  attempts, contentPages, questions, scormPackages, templates, testSections, testSnapshots, tests, topics, users,
+  adaptiveLevels, attempts, contentPages, questions, scormPackages, templates, testScenarios, testSections, testSnapshots,
+  tests, topics, users,
 } from "@shared/schema";
 
 const h = vi.hoisted(() => ({
@@ -58,7 +60,9 @@ import { TestSettingsService, VersionConflictError } from "../../server/services
 // eslint-disable-next-line import/first
 import { publishTest } from "../../server/services/test-publish";
 // eslint-disable-next-line import/first
-import { prepareRelease } from "../../server/services/test-snapshot";
+import { buildSnapshotContent, prepareRelease } from "../../server/services/test-snapshot";
+// eslint-disable-next-line import/first
+import { assessTestPublish, checkPublishContent } from "../../server/services/draw-feasibility";
 // eslint-disable-next-line import/first
 import { config } from "../../server/config";
 // eslint-disable-next-line import/first
@@ -405,6 +409,177 @@ describe("публикация — одна операция", () => {
     const both = await Promise.all([publishTest(testId, userId), publishTest(testId, userId)]);
     expect(both.map((outcome) => outcome?.ok)).toEqual([true, true]);
     expect(await versions(testId)).toEqual([1, 2]);
+  });
+});
+
+describe("публикуется то, что проверено", () => {
+  const addQuestions = async (count: number, over: (i: number) => Record<string, unknown> = () => ({})) => {
+    const rows = Array.from({ length: count }, (_, i) => ({
+      id: randomUUID(), topicId: topicA, type: "single", prompt: `Вопрос ${i + 1}`,
+      dataJson: { options: ["да", "нет"] }, correctJson: { correctIndex: 0 }, ...over(i),
+    }));
+    await h.current!.db.insert(questions).values(rows as never);
+    return rows.map((row) => row.id);
+  };
+  const addSection = (testId: string, over: Record<string, unknown> = {}) =>
+    h.current!.db.insert(testSections).values({ id: randomUUID(), testId, topicId: topicA, drawCount: 5, ...over } as never);
+
+  /** `edit` lands at the last moment: the version is being assembled, its pages and pools are not read yet. */
+  async function publishWhile(testId: string, edit: () => Promise<unknown>, build?: () => Promise<null>) {
+    const getScales = sharedStorage.getScales.bind(sharedStorage);
+    const spy = vi.spyOn(sharedStorage, "getScales").mockImplementationOnce(async (id) => {
+      await edit();
+      return getScales(id);
+    });
+    try {
+      return await publishTest(testId, userId, { annulInProgress: true, build });
+    } finally {
+      spy.mockRestore();
+    }
+  }
+
+  it("обязательное поле очистили при сборке — отказ, и ничего не записано", async () => {
+    await addTemplate();
+    const testId = await addTest();
+    const pageId = await addPage(testId, { title: "Введение" });
+    const open = await addAttempt(testId);
+    const build = vi.fn(async () => null);
+
+    const outcome = await publishWhile(
+      testId, () => storage.updateContentPage(pageId, { valuesJson: { values: { title: "" } } } as never), build,
+    );
+
+    expect(outcome).toMatchObject({ ok: false, reason: "required_fields", violations: [{ pageId }] });
+    expect(await testRow(testId)).toMatchObject({ status: "draft", version: 1 });
+    expect(await versions(testId)).toEqual([]);
+    expect(await attemptIds(testId)).toEqual([open]);
+    expect(build).not.toHaveBeenCalled();
+  });
+
+  it("вопрос удалили при сборке, а выдать надо все пять — отказ, и ничего не записано", async () => {
+    const testId = await addTest();
+    const [first] = await addQuestions(5);
+    await addSection(testId);
+    const open = await addAttempt(testId);
+    const build = vi.fn(async () => null);
+
+    const outcome = await publishWhile(testId, () => storage.deleteQuestion(first), build);
+
+    expect(outcome).toMatchObject({ ok: false, reason: "infeasible", findings: [{ topicId: topicA, topicName: "Охрана труда" }] });
+    expect(await testRow(testId)).toMatchObject({ status: "draft" });
+    expect(await versions(testId)).toEqual([]);
+    expect(await attemptIds(testId)).toEqual([open]);
+    expect(build).not.toHaveBeenCalled();
+  });
+
+  it("страницу изменили во время сборки пакета — в версии проверенный текст", async () => {
+    await addTemplate();
+    const testId = await addTest();
+    const pageId = await addPage(testId, { title: "Введение" });
+
+    const outcome = await publishTest(testId, userId, {
+      build: async () => {
+        await storage.updateContentPage(pageId, { valuesJson: { values: { title: "" } } } as never);
+        return null;
+      },
+    });
+
+    expect(outcome).toMatchObject({ ok: true });
+    const frozen = (await storage.getLatestSnapshot(testId))!.contentJson as { contentPages: Array<{ valuesJson: unknown }> };
+    expect(frozen.contentPages.map((p) => p.valuesJson)).toEqual([{ values: { title: "Введение" } }]);
+  });
+
+  it("опубликованный тест сняли с публикации между сборкой и записью — выпуск собирается заново и проверяется как черновик", async () => {
+    await addTemplate();
+    const testId = await addTest({ status: "published", published: true });
+    await addPage(testId, {});
+    const commit = sharedStorage.commitRelease.bind(sharedStorage);
+    const spy = vi.spyOn(sharedStorage, "commitRelease").mockImplementationOnce(async (input) => {
+      await storage.patchTestStatus(testId, "draft");
+      return commit(input);
+    });
+    try {
+      expect(await publishTest(testId, userId)).toMatchObject({ ok: false, reason: "required_fields" });
+    } finally {
+      spy.mockRestore();
+    }
+    expect(await testRow(testId)).toMatchObject({ status: "draft", published: false });
+    expect(await versions(testId)).toEqual([]);
+  });
+
+  describe("проверка собранного состава говорит то же, что проверка теста", () => {
+    const router = { mode: "router_by_topics", router: { completionPolicy: "all_required_completed", sectionUnlockRules: {} } };
+    const levels = (testId: string, questionsCount: number) => h.current!.db.insert(adaptiveLevels).values(
+      [[0, 49], [50, 100]].map(([minDifficulty, maxDifficulty], levelIndex) => ({
+        id: randomUUID(), testId, topicId: topicA, levelIndex, levelName: `Уровень ${levelIndex + 1}`,
+        minDifficulty, maxDifficulty, questionsCount, passThreshold: 50,
+      })) as never,
+    );
+    /** Each case prepares the test and says whether it can be delivered. */
+    const CASES: Array<[string, boolean, () => Promise<string>]> = [
+      ["обычный, вопросов хватает", true, async () => {
+        const testId = await addTest();
+        await addQuestions(5);
+        await addSection(testId);
+        return testId;
+      }],
+      ["обычный, один вопрос снят с выдачи", false, async () => {
+        const testId = await addTest();
+        const [first] = await addQuestions(5);
+        await addSection(testId);
+        await storage.setQuestionDelivery(testId, first, true);
+        return testId;
+      }],
+      ["адаптивный, уровни набираются", true, async () => {
+        const testId = await addTest({ mode: "adaptive" });
+        await addQuestions(4, (i) => ({ difficulty: i < 2 ? 10 : 90 }));
+        await addSection(testId, { drawAll: true });
+        await levels(testId, 2);
+        return testId;
+      }],
+      ["адаптивный, сложность изменена в тесте, и уровень не набирается", false, async () => {
+        const testId = await addTest({ mode: "adaptive" });
+        const ids = await addQuestions(4, (i) => ({ difficulty: i < 2 ? 10 : 90 }));
+        await addSection(testId, { drawAll: true });
+        await levels(testId, 2);
+        await storage.upsertTestQuestionScoring(testId, ids[0], { difficulty: 80 } as never);
+        return testId;
+      }],
+      ["варианты, вопрос одного из них удалён", false, async () => {
+        const testId = await addTest();
+        const ids = await addQuestions(4);
+        await addSection(testId, {
+          formSetJson: { forms: [{ id: "v1", label: "1", questionIds: ids.slice(0, 2) }, { id: "v2", label: "2", questionIds: ids.slice(2) }] },
+        });
+        await h.current!.db.delete(questions).where(eq(questions.id, ids[3]));
+        return testId;
+      }],
+      ["квоты по подтемам, одна не набирается", false, async () => {
+        const testId = await addTest();
+        await addQuestions(5, (i) => ({ tags: [i < 4 ? "охрана" : "пожар"] }));
+        await addSection(testId, { drawCount: 4, drawBlueprintJson: { strata: [{ tag: "охрана", count: 2 }, { tag: "пожар", count: 2 }] } });
+        return testId;
+      }],
+      ["пункт-сценарий без опубликованного сценария", false, async () => {
+        const testId = await addTest({ flowPolicyJson: router });
+        await addQuestions(1, () => ({ type: "simulation", dataJson: {}, correctJson: {} }));
+        await h.current!.db.insert(testScenarios).values({ id: randomUUID(), testId, topicId: topicA } as never);
+        return testId;
+      }],
+      ["пункт-сценарий в тесте без меню разделов не выдаётся", true, async () => {
+        const testId = await addTest();
+        await h.current!.db.insert(testScenarios).values({ id: randomUUID(), testId, topicId: topicA } as never);
+        return testId;
+      }],
+    ];
+
+    it.each(CASES)("%s", async (_name, feasible, prepare) => {
+      const testId = await prepare();
+      const byTest = await assessTestPublish(testId);
+      expect(byTest.length === 0).toBe(feasible);
+      expect(checkPublishContent((await buildSnapshotContent(testId))!)).toEqual(byTest);
+      expect(checkPublishContent((await prepareRelease(testId))!.content)).toEqual(byTest);
+    });
   });
 });
 
