@@ -12,6 +12,7 @@
  * unit choices) plus question type/prompt.
  */
 
+import { mutate } from "./save-request";
 import { parseAuthorNumber } from "./numeric-input";
 import type { QuestionMeasurementModel, ScaleBandModel, ScaleModel } from "./test-editor.types";
 import type { LevelTone } from "@shared/scales/interpretation";
@@ -140,26 +141,6 @@ function sameScale(a: ScaleModel, b: ScaleModel): boolean {
     // there, so a separate per-field list would drift the moment a field is added.
     JSON.stringify(toConfigJson(a)) === JSON.stringify(toConfigJson(b))
   );
-}
-
-async function mutate(method: string, url: string, body?: unknown): Promise<unknown> {
-  const res = await fetch(url, {
-    method,
-    headers: body !== undefined ? { "Content-Type": "application/json" } : undefined,
-    credentials: "include",
-    body: body !== undefined ? JSON.stringify(body) : undefined,
-  });
-  if (!res.ok) {
-    let detail = "";
-    try {
-      const json = (await res.json()) as { error?: string };
-      detail = json?.error ? `: ${json.error}` : "";
-    } catch {
-      /* ignore non-JSON bodies */
-    }
-    throw new Error(`${method} ${url} → ${res.status}${detail}`);
-  }
-  return res.status === 204 ? null : res.json();
 }
 
 /**

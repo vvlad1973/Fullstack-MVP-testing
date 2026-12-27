@@ -8,8 +8,8 @@
  * минуты. Поэтому число считается в фоне и хранится готовым; ручки отдают его мгновенно вместе
  * со временем расчёта, и экран говорит, когда оно посчитано.
  *
- * Пересчитываются только тесты, у которых с прошлого раза появились прохождения (меняется время
- * последнего) или которые правили (версия, время изменения): у остальных всё то же. Тесты
+ * Пересчитываются только тесты, у которых с прошлого раза появились или исчезли прохождения (меняется
+ * время последнего или их число: удалённое раннее прохождение времени последнего не меняет) или которые правили (версия, время изменения): у остальных всё то же. Тесты
  * считаются ПО ОДНОМУ — параллельный расчёт десятков тестов выбирал бы пул соединений базы,
  * которым живут запросы людей.
  *
@@ -112,15 +112,17 @@ export async function refreshSuspicious(
     }
     for (const [testId, lastAttemptAt] of lastByTest) {
       const fingerprint = fingerprints.get(testId) ?? "";
+      const passages = passagesByTest.get(testId) ?? 0;
       const known = entries.get(testId);
-      if (known?.lastAttemptAt === lastAttemptAt && known.fingerprint === fingerprint) continue;
+      if (known?.lastAttemptAt === lastAttemptAt && known.passages === passages
+        && known.fingerprint === fingerprint) continue;
       try {
         const quality = await compute(testId);
         if (quality === null) continue;
         entries.set(testId, {
           count: quality.suspicious,
           items: quality.itemCount,
-          passages: passagesByTest.get(testId) ?? 0,
+          passages,
           computedAt: new Date().toISOString(),
           lastAttemptAt,
           fingerprint,

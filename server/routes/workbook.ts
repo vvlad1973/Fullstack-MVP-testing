@@ -37,6 +37,7 @@ import {
   workbookToBuffer,
 } from "../utils/excel";
 import { detectUsersList, isZipUpload } from "../utils/users-list";
+import { runInTransaction } from "../db";
 import { storage } from "../storage";
 import { requireAnyPermission, requirePermission } from "../middleware/auth";
 import { canReadTestAnalytics } from "../services/test-access";
@@ -321,20 +322,22 @@ router.post(
       // req.currentUser.id (same as the import actor); requirePermission("tests.create")
       // guarantees it is non-null here.
       const importerId = req.currentUser?.id ?? req.session.userId ?? null;
-      const test = await testSettingsService.create({
-        test: { title, mode: "standard", ownerId: importerId },
-        sections: [],
-      });
-      // Redundant safety net — the INSERT above already owns the row; kept idempotent.
-      await storage.setTestOwner(test.id, importerId);
+      // FIX-028: the test and everything the book brings are ONE transaction — a failure leaves no half-filled test.
+      const { test, result } = await runInTransaction(async () => {
+        const created = await testSettingsService.create({
+          test: { title, mode: "standard", ownerId: importerId },
+          sections: [],
+        });
+        // Redundant safety net — the INSERT above already owns the row; kept idempotent.
+        await storage.setTestOwner(created.id, importerId);
 
-      // PRD-48 §4.1: `keepTitle` — the title comes from the FORM the author has just
-      // filled in; the book's «Название» is ignored here (silently, per the spec).
-      // Without it the response said one name and the database held another.
-      const result = await importWorkbook(test.id, workbook, {
-        dryRun: false,
-        actor,
-        keepTitle: true,
+        // PRD-48 §4.1: `keepTitle` — the title comes from the FORM the author has just
+        // filled in; the book's «Название» is ignored here (silently, per the spec).
+        // Without it the response said one name and the database held another.
+        return {
+          test: created,
+          result: await importWorkbook(created.id, workbook, { dryRun: false, actor, keepTitle: true }),
+        };
       });
       res.status(201).json({ ...result, test: { id: test.id, title: test.title } });
     } catch (error) {

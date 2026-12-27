@@ -19,6 +19,8 @@
 ::   --reset-db  test/mirror only: drop the database and re-create it
 ::   --anonymize test only: anonymise the existing database in place (a freshly
 ::               cloned one is anonymised without asking)
+::   --bind <ip> address of the server the port is opened on (127.0.0.1 - only for nginx
+::               on the same server). Kept by later deploys. A mirror gets 127.0.0.1 by itself
 ::   --no-build  reuse the existing dist/ and image (skip npm run build + docker build)
 ::
 :: What it does:
@@ -59,12 +61,14 @@ set "MIRROR_DOMAIN="
 set "MIRROR_ADMIN="
 set "MIRROR_ADMIN_PW_B64="
 set "MIRROR_CERT_EMAIL="
+set "BIND_IP="
 shift & shift
 :parse_args
 if "%~1"=="" goto :args_done
 if /i "%~1"=="--reset-db" ( set "RESET_DB=--reset-db" & shift & goto :parse_args )
 if /i "%~1"=="--anonymize" ( set "ANONYMIZE=--anonymize" & shift & goto :parse_args )
 if /i "%~1"=="--no-build" ( set "SKIP_BUILD=1"        & shift & goto :parse_args )
+if /i "%~1"=="--bind"     ( set "BIND_IP=%~2"            & shift & shift & goto :parse_args )
 if /i "%~1"=="--name"     ( set "MIRROR_LABEL=%~2"       & shift & shift & goto :parse_args )
 if /i "%~1"=="--port"     ( set "MIRROR_PORT=%~2"        & shift & shift & goto :parse_args )
 if /i "%~1"=="--domain"   ( set "MIRROR_DOMAIN=%~2"      & shift & shift & goto :parse_args )
@@ -190,6 +194,8 @@ if not "%ANONYMIZE%"=="" if /i not "%INSTANCE%"=="test" (
     exit /b 1
 )
 
+if not "%BIND_IP%"=="" set "EXTRA_ARGS=%EXTRA_ARGS% --bind %BIND_IP%"
+
 set "IMAGE_NAME=%PROJECT%"
 set "IMAGE_FILE=%PROJECT%.tar"
 set "PACKAGE_FILE=deploy-%PROJECT%.tar"
@@ -213,6 +219,7 @@ if /i "%INSTANCE%"=="test"   echo  DB source: %PROJECT_NAME% (cloned when missin
 if /i "%INSTANCE%"=="mirror" echo  Domain:    %MIRROR_DOMAIN%
 if /i "%INSTANCE%"=="mirror" echo  DB:        empty, created when missing
 if /i "%INSTANCE%"=="mirror" echo  Admin:     %MIRROR_ADMIN%
+if not "%BIND_IP%"==""   echo  Listens:   %BIND_IP%
 if not "%RESET_DB%"==""  echo  Reset DB:  yes
 if not "%ANONYMIZE%"=="" echo  Anonymise: yes, the existing database
 if not "%SKIP_BUILD%"==""  echo  Build:     skipped (--no-build)
@@ -252,7 +259,7 @@ echo.
 
 :: ---------------------------------------------------------------------------
 :: Step 2: build and save the image (.env, config/ and uploads/ are excluded via
-:: docker\.dockerignore - they are host-side volumes)
+:: docker\Dockerfile.dockerignore - they are host-side volumes)
 :: ---------------------------------------------------------------------------
 if "%SKIP_BUILD%"=="1" (
     if not exist "%IMAGE_FILE%" ( echo ERROR: --no-build given but %IMAGE_FILE% is missing & goto :fail )

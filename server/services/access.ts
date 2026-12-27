@@ -19,6 +19,7 @@ import { storage } from "../storage";
 import { isSuperadminEmailHash, superadminEmails } from "../superadmin";
 import { hashEmail } from "../utils/crypto";
 import { logger } from "../logger";
+import { maskEmail } from "../utils/mask-email";
 import {
   effectiveRoles,
   getPermissions,
@@ -177,7 +178,7 @@ export async function provisionSuperadmins(): Promise<void> {
     try {
       const existing = await storage.getUserByEmail(email);
       if (existing) {
-        logger.info(`Superadmin account present: ${email}`, "access");
+        logger.info(`Superadmin account present: ${maskEmail(email)}`, "access");
         continue;
       }
       await storage.createUser({
@@ -193,12 +194,12 @@ export async function provisionSuperadmins(): Promise<void> {
         mustChangePassword: true,
       });
       logger.info(
-        `Superadmin account provisioned (no stored roles): ${email}. Use password reset to set a password.`,
+        `Superadmin account provisioned (no stored roles): ${maskEmail(email)}. Use password reset to set a password.`,
         "access",
       );
     } catch (err) {
       logger.error(
-        `Failed to provision superadmin ${email}: ${err instanceof Error ? err.message : String(err)}`,
+        `Failed to provision superadmin ${maskEmail(email)}: ${err instanceof Error ? err.message : String(err)}`,
         "access",
       );
     }

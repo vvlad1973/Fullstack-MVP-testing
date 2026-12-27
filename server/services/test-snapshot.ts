@@ -31,6 +31,7 @@ import { resolveFlowPolicy } from "@shared/flow/flow-policy";
 import { storage } from "../storage";
 import { materializeScaleDomains } from "./scale-domain";
 import { syncEntityUsages } from "./media/usage-index";
+import { digestOf, publicationStates, type PublicationDigest, type PublicationStatus } from "./publication-digest";
 import { logger } from "../logger";
 import type {
   Test,
@@ -348,6 +349,8 @@ export interface PreparedRelease {
   version: number;
   /** What the learner gets; its test row already says `published`. */
   content: TestSnapshotContent;
+  /** What the version will be compared by afterwards (FIX-012). */
+  digest: PublicationDigest;
 }
 
 /**
@@ -366,15 +369,17 @@ export async function prepareRelease(testId: string): Promise<PreparedRelease | 
   const content = await buildSnapshotContent(testId);
   if (!content) return null;
   const [latest] = await storage.getSnapshotVersions(testId);
+  const published = JSON.parse(JSON.stringify({
+    ...content,
+    test: { ...content.test, status: "published", published: true },
+  })) as TestSnapshotContent;
   return {
     testId,
     testVersion: content.test.version,
     archived: content.test.status === "archived",
     version: (latest?.version ?? 0) + 1,
-    content: JSON.parse(JSON.stringify({
-      ...content,
-      test: { ...content.test, status: "published", published: true },
-    })) as TestSnapshotContent,
+    content: published,
+    digest: digestOf(published),
   };
 }
 
@@ -627,62 +632,14 @@ export async function exportSourceForTest(testId: string, version?: ExportVersio
   return { src: liveDataSource(), snapshot: null };
 }
 
-/** Publication state of a test for the author UI (PRD-15 FR-12). */
-export type PublicationState = "draft" | "published" | "published_with_changes" | "archived";
-
-export interface PublicationStatus {
-  state: PublicationState;
-  /** The test itself was edited after publish (version bumped past the snapshot). */
-  editedAfterPublish: boolean;
-  /** A topic the test draws from gained/lost/edited questions since publish. */
-  poolDrift: boolean;
-}
-
-/** A stable signature of a topic's pool: sorted `id:contentHash` pairs. */
-function poolSignature(questions: Array<{ id: string; contentHash?: string | null }>): string {
-  return questions
-    .map((q) => `${q.id}:${q.contentHash ?? ""}`)
-    .sort()
-    .join("|");
-}
-
 /**
- * Computes the publication state of a test (PRD-15 FR-12). A published test
- * shows "published_with_changes" when its working version diverged from the
- * active snapshot — either the test was edited (version bumped) or a topic it
- * draws from drifted (questions added/removed/edited, compared by contentHash).
- * Drafts/archived map straight through; a published test without a snapshot
- * (transitional) reports plain "published".
+ * The publication state of one test (PRD-15 FR-12); the rule itself is
+ * {@link module:server/services/publication-digest}. An unknown test reads as a draft.
+ *
+ * @param testId the test
  */
 export async function getPublicationState(testId: string): Promise<PublicationStatus> {
   const test = await storage.getTest(testId);
-  const none: PublicationStatus = { state: "draft", editedAfterPublish: false, poolDrift: false };
-  if (!test) return none;
-  if (test.status !== "published") {
-    return { state: test.status as PublicationState, editedAfterPublish: false, poolDrift: false };
-  }
-
-  const snap = await storage.getLatestSnapshot(testId);
-  if (!snap) {
-    // Transitional: published before snapshots existed (or build pending).
-    return { state: "published", editedAfterPublish: false, poolDrift: false };
-  }
-  const content = snap.contentJson as TestSnapshotContent;
-
-  const editedAfterPublish = (test.version ?? 1) > (content.test.version ?? 1);
-
-  let poolDrift = false;
-  const topicIds = new Set(content.sections.map((s) => s.topicId));
-  for (const topicId of topicIds) {
-    const live = await storage.getQuestionsByTopic(topicId);
-    const frozen = content.questionsByTopic[topicId] ?? [];
-    if (poolSignature(live) !== poolSignature(frozen)) {
-      poolDrift = true;
-      break;
-    }
-  }
-
-  const state: PublicationState =
-    editedAfterPublish || poolDrift ? "published_with_changes" : "published";
-  return { state, editedAfterPublish, poolDrift };
+  const state = test && (await publicationStates([test])).get(test.id);
+  return state ?? { state: "draft", editedAfterPublish: false, poolDrift: false };
 }

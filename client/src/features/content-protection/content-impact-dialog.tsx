@@ -27,7 +27,6 @@ import { AlertTriangle } from "lucide-react";
 import { Banner, Button, ModalDialog, Tag, type Tone, type ButtonVariant } from "@skillum/ui-kit";
 import type { TestFeasibility, PublishCheckFinding, MissingRequiredField } from "./types";
 import { describeIssue, groupMissingFields } from "./issue-text";
-import "./content-impact-dialog.css";
 
 export type ContentImpactMode = "block" | "warn" | "publish" | "fields" | "advisory";
 

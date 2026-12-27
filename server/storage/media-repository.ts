@@ -8,7 +8,7 @@
  * routes.
  */
 import { randomUUID } from "crypto";
-import { and, eq, isNull, notExists, sql } from "drizzle-orm";
+import { and, eq, inArray, isNull, notExists, sql } from "drizzle-orm";
 import { db } from "../db";
 import {
   mediaAssets, mediaUsages,
@@ -84,7 +84,11 @@ export class MediaRepository {
     return rows.length > 0;
   }
 
-  /** Replaces ALL usage rows of one entity in a single transaction. */
+  /**
+   * Replaces ALL usage rows of one entity in a single transaction. A reference to a file that is not in
+   * the registry (a broken link that came with a transferred test) is left out: written, it would fail
+   * the whole entity and its other files would stop counting as used.
+   */
   async replaceUsages(entityType: MediaEntityType, entityId: string, refs: MediaUsageRef[]): Promise<void> {
     await db.transaction(async (tx) => {
       await tx.delete(mediaUsages).where(and(
@@ -92,8 +96,12 @@ export class MediaRepository {
         eq(mediaUsages.entityId, entityId),
       ));
       if (refs.length === 0) return;
+      const known = new Set((await tx.select({ id: mediaAssets.id }).from(mediaAssets)
+        .where(inArray(mediaAssets.id, [...new Set(refs.map((r) => r.assetId))]))).map((row) => row.id));
+      const present = refs.filter((r) => known.has(r.assetId));
+      if (present.length === 0) return;
       await tx.insert(mediaUsages).values(
-        refs.map((r) => ({ assetId: r.assetId, entityType, entityId, field: r.field })),
+        present.map((r) => ({ assetId: r.assetId, entityType, entityId, field: r.field })),
       ).onConflictDoNothing();
     });
   }

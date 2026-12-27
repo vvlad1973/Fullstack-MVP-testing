@@ -37,6 +37,7 @@ const makeChain = (returnValue: any) => {
   chain.innerJoin = vi.fn().mockReturnValue(chain);
   chain.set = vi.fn().mockReturnValue(chain);
   chain.values = vi.fn().mockReturnValue(chain);
+  chain.onConflictDoNothing = vi.fn().mockReturnValue(chain);
   chain.returning = vi.fn().mockResolvedValue(returnValue);
   chain.orderBy = vi.fn().mockReturnValue(chain);
   return chain;
@@ -441,7 +442,7 @@ describe("DatabaseStorage — SCORM answers", () => {
   it("createScormAnswer — inserts answer", async () => {
     setupInsert(dbScormAnswer);
     const a = await storage.createScormAnswer({ ...dbScormAnswer });
-    expect(a.id).toBe("saa1");
+    expect(a?.id).toBe("saa1");
     expect(dbMock.insert).toHaveBeenCalled();
   });
 

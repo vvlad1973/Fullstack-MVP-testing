@@ -14,6 +14,7 @@ import { Router, Request, Response } from "express";
 import ExcelJS from "exceljs";
 import { logger } from "../logger";
 import { addAoaSheet, addJsonSheet, readWorkbookFromBuffer, workbookToBuffer } from "../utils/excel";
+import { runInTransaction } from "../db";
 import { storage } from "../storage";
 import { isSimulation } from "@shared/questions/question-type";
 import { requirePermission } from "../middleware/auth";
@@ -153,13 +154,15 @@ router.post(
 
       const dryRun = String(req.query.dryRun ?? "").toLowerCase() === "true";
       const workbook = await readWorkbookFromBuffer(req.file.buffer);
-      const result = await importWorkbook(testId, workbook, {
+      const execute = () => importWorkbook(testId, workbook, {
         dryRun,
         // FR-28: questions/topics created during import are owned by the importer.
         actor: req.currentUser
           ? { id: req.currentUser.id, roles: req.effectiveRoles ?? [] }
           : undefined,
       });
+      // FIX-028: all or nothing, so that a failed import can simply be repeated.
+      const result = dryRun ? await execute() : await runInTransaction(execute);
       res.json(result);
     } catch (error) {
       logger.error("Workbook import error: " + (error as Error).message, "tests-workbook");

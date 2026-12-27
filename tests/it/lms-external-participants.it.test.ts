@@ -217,7 +217,7 @@ describe("удаление группы (BR-54-45)", () => {
     await attempt(b, user.id, "2026-09-09");
     await attempt(b, user.id, "2026-09-10");
 
-    expect(await groupsRepo.getGroupImportSummary(groupId)).toEqual({ attempts: 2, batches: 1 });
+    expect((await groupsRepo.getGroupImportSummaries([groupId])).get(groupId)).toEqual({ attempts: 2, batches: 1 });
 
     await groupsRepo.deleteGroup(groupId);
 

@@ -122,6 +122,9 @@ function cropOf(p: Pixels, r: Rect): Pixels {
 const LIST = listOf(AREA.w, 1000, 11);
 const POS = [0, 150, 300, 450, 600, 750, 800];
 
+/** Limit of the tests over long series: coverage makes the pixel work several times slower than usual. */
+const SERIES_TIMEOUT_MS = 30_000;
+
 describe("analyseSeries", () => {
   it("finds the scrolled area by the shift of the rows, without the scroll bar, the header and the clock", () => {
     const a = analyseSeries(seriesOf(LIST, POS));
@@ -264,7 +267,7 @@ describe("analyseSeries", () => {
       expect(a.seams.slice(0, -1).map((s) => s.shift), `step ${step}`).toEqual(pos.slice(1, -1).map(() => step));
       expect(a.seams.some((s) => s.gap), `step ${step}`).toBe(false);
     }
-  });
+  }, SERIES_TIMEOUT_MS);
 
   it("takes in the blank top of the list the thumb of the scroll bar runs along, when every frame starts at a blank stretch (steps 120 to 480 of 72 px rows)", () => {
     // Each 72 px row is blank above its words. A step of 360 starts every frame at a row, the last frame at 48 px of a
@@ -313,7 +316,7 @@ describe("analyseSeries", () => {
       const st = stitchSeries(frames, a.area, a.axis, a.seams.map((s) => s.shift));
       expect(st.pixels.height, `step ${step}`).toBe(LH);
     }
-  });
+  }, SERIES_TIMEOUT_MS);
 
   it("finds a horizontal series by its axis", () => {
     const frames = seriesOf(LIST, POS).map(transposePixels);

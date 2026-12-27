@@ -27,6 +27,7 @@ import { loadImportPricing, type ImportedPoints, type ImportPricing } from "./lm
 import type { TestSnapshotContent } from "./test-snapshot";
 import { TOPIC_LEVEL_NOT_ACHIEVED, type LmsExportBook, type LmsExportRow } from "@shared/lms-export/parse";
 import type { IStorage } from "../storage";
+import { runInTransaction } from "../db";
 import type { ImportedAttemptKeyRow } from "../storage/scorm-repository";
 
 /**
@@ -992,4 +993,16 @@ export async function runImport(
     });
   }
   return result;
+}
+
+/**
+ * Import a file: everything it brings — the batch, the people, the passages — is one transaction, so a failure
+ * leaves nothing of it. A dry run writes nothing and needs none.
+ *
+ * Inside a transaction already open (the button creates the group in the same one) it becomes a part of it.
+ *
+ * @param args Arguments of {@link runImport}.
+ */
+export function importExport(...args: Parameters<typeof runImport>): Promise<ImportResult> {
+  return args[2].dryRun === true ? runImport(...args) : runInTransaction(() => runImport(...args));
 }

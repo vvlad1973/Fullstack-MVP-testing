@@ -7,6 +7,8 @@
  *  1. the requester owns the asset, or is an administrator/superadmin;
  *  2. the asset is `shared` and the requester holds an authoring role — access "to the
  *     library", for reuse;
+ *     — or the asset has no owner because its owner was deleted while the requester, who received the
+ *     content, already had the same file (FIX-029): their own copy is the ground;
  *  3. the asset is used in content the requester may reach. This is the ONLY ground that
  *     lets a learner receive a picture: they hold neither ownership nor an authoring role.
  *
@@ -121,6 +123,8 @@ export async function canDeliverAsset(
   if (asset.ownerId && asset.ownerId === userId) return true;
   if (isAdminOrSuper(roles)) return true;
   if (asset.visibility === "shared" && hasAuthoringRole(roles)) return true;
+
+  if (!asset.ownerId && await storage.findMediaAssetByOwnerChecksum(userId, asset.checksum)) return true;
 
   const key = `${asset.id}:${userId}`;
   const cached = cache.get(key);

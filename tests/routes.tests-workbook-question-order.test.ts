@@ -40,7 +40,7 @@ const { storageMock, testSettingsMock } = vi.hoisted(() => ({
 }));
 
 vi.mock("../server/storage", () => ({ storage: storageMock }));
-vi.mock("../server/db", () => ({ db: {} }));
+vi.mock("../server/db", () => ({ db: {}, runInTransaction: (work: () => Promise<unknown>) => work() }));
 vi.mock("../server/services/test-settings", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../server/services/test-settings")>();
   return { ...actual, testSettingsService: testSettingsMock };

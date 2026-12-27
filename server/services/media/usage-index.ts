@@ -9,11 +9,12 @@
  * refuse access on the strength of a file that does not exist.
  */
 import { storage } from "../../storage";
-import type { MediaEntityType } from "@shared/schema";
+import type { MediaEntityType, Test } from "@shared/schema";
 import type { MediaUsageRef } from "../../storage/media-repository";
 import { collectMediaRefs, rewriteMediaRefs } from "./media-refs";
 import { clearAssetAccessCache } from "./asset-access";
 import { logger } from "../../logger";
+import { inSavepoint } from "../../transaction-context";
 
 /** Resolves every reference inside `entity` to registry ids. */
 export async function resolveEntityUsages(entity: unknown): Promise<MediaUsageRef[]> {
@@ -30,14 +31,19 @@ export async function resolveEntityUsages(entity: unknown): Promise<MediaUsageRe
   return refs;
 }
 
-/** Replaces the index rows of ONE entity. Safe to call on every save. */
+/**
+ * Replaces the index rows of ONE entity. Safe to call on every save. Callers log a failure and go on, so inside a
+ * transaction the write has a savepoint of its own: a failed index must not cost the content it describes.
+ */
 export async function syncEntityUsages(
   entityType: MediaEntityType,
   entityId: string,
   entity: unknown,
 ): Promise<void> {
-  const refs = await resolveEntityUsages(entity);
-  await storage.replaceMediaUsages(entityType, entityId, refs);
+  await inSavepoint(async () => {
+    const refs = await resolveEntityUsages(entity);
+    await storage.replaceMediaUsages(entityType, entityId, refs);
+  });
   clearAssetAccessCache();
 }
 
@@ -153,6 +159,54 @@ export async function syncVariableFeedbackUsages(testId: string): Promise<void> 
   }
 }
 
+/**
+ * Indexes everything a test holds in its own row and its test-keyed sets. The design settings and the
+ * feedback are walked apart: one file used in both would otherwise be counted twice, and the two are
+ * edited through different routes. The test's own feedback and its SECTIONS' go in ONE call — see
+ * {@link testFeedbackUsageEntity}.
+ */
+async function syncTestOwnUsages(test: Test): Promise<void> {
+  await syncEntityUsages("test_design", test.id, test.designSettingsJson);
+  await syncEntityUsages(
+    "test_feedback",
+    test.id,
+    testFeedbackUsageEntity(test.feedbackJson, await storage.getTestSections(test.id)),
+  );
+  await syncEntityUsages("scale_feedback", test.id, await storage.getScales(test.id));
+  await syncEntityUsages("variable_feedback", test.id, await storage.getResultVariables(test.id));
+}
+
+/**
+ * Rebuilds the usage rows of one test: pages, design, feedback, scales, variables, and the given topics
+ * with their questions. For writers that store a whole test at once (a transfer, FIX-015): without it
+ * the files of the test read as unused and can be deleted from under it.
+ *
+ * Best effort like the other syncs: the content is already written, a failure is logged, and
+ * `POST /api/media/reindex` heals it.
+ *
+ * @param testId the test that has just been written
+ * @param topicIds the topics written with it
+ */
+export async function syncTestUsages(testId: string, topicIds: readonly string[]): Promise<void> {
+  try {
+    const test = await storage.getTest(testId);
+    if (test) await syncTestOwnUsages(test);
+    for (const page of await storage.getContentPages(testId)) {
+      await syncEntityUsages("content_page", page.id, page);
+    }
+    for (const topicId of topicIds) {
+      const topic = await storage.getTopic(topicId);
+      if (!topic) continue;
+      await syncEntityUsages("topic_feedback", topicId, topic.feedbackJson);
+      for (const question of await storage.getQuestionsByTopic(topicId)) {
+        await syncEntityUsages("question", question.id, question);
+      }
+    }
+  } catch (error) {
+    logger.error(`Media usage sync failed for test ${testId}: ${(error as Error).message}`, "media");
+  }
+}
+
 /** What a full rebuild processed. */
 export interface ReindexReport {
   entities: number;
@@ -214,18 +268,7 @@ export async function reindexAllUsages(): Promise<ReindexReport> {
     entities += 1;
   }
   for (const test of await storage.getTests()) {
-    await syncEntityUsages("test_design", test.id, test.designSettingsJson);
-    // The feedback block is indexed apart from the design settings: one file used in both would
-    // otherwise be counted twice, and the two are edited through different routes. The test's
-    // own block and its SECTIONS' blocks, on the other hand, go in ONE call — see
-    // `testFeedbackUsageEntity`: split into two, the rebuild would erase the sections' rows.
-    await syncEntityUsages(
-      "test_feedback",
-      test.id,
-      testFeedbackUsageEntity(test.feedbackJson, await storage.getTestSections(test.id)),
-    );
-    await syncEntityUsages("scale_feedback", test.id, await storage.getScales(test.id));
-    await syncEntityUsages("variable_feedback", test.id, await storage.getResultVariables(test.id));
+    await syncTestOwnUsages(test);
     entities += 1;
   }
   for (const topic of await storage.getTopics()) {

@@ -840,6 +840,22 @@ describe("POST .../section-timer — PRD-67 close on leave", () => {
     expect(res.body.closedTopics).toEqual([]);
     expect(res.body.remainingSeconds).toBeGreaterThan(590);
   });
+
+  // A version is as heavy as its test, and the page pings every ten seconds (FIX-010).
+  it("reads the version and the attempt once per ping", async () => {
+    storageMock.getSnapshot.mockClear();
+    storageMock.getAttempt.mockClear();
+    storageMock.getSnapshot.mockResolvedValue({
+      id: "snap1", contentJson: { ...snapshotContent({ ...dbTest, closeSectionOnLeave: true }), sections },
+    });
+    storageMock.getAttempt.mockResolvedValue({ ...dbAttempt, snapshotId: "snap1" });
+    storageMock.updateOpenAttempt.mockResolvedValue(dbAttempt);
+    const res = await asLearner(request(app).post("/api/attempts/atmp1/section-timer").send({ topicId: "t1", runId: "run-1" }));
+    expect(res.status).toBe(200);
+    expect(res.body.remainingSeconds).toBe(600);
+    expect(storageMock.getSnapshot).toHaveBeenCalledTimes(1);
+    expect(storageMock.getAttempt).toHaveBeenCalledTimes(1);
+  });
 });
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -1058,6 +1074,17 @@ describe("POST .../finish — branches", () => {
     const gated = await grade("overall_and_required_topics");
     expect(gated.topicResults[0].passed).toBe(false);
     expect(gated.overallPassed).toBe(false);
+  });
+
+  it("reads the version once (FIX-010)", async () => {
+    storageMock.getSnapshot.mockClear();
+    storageMock.getSnapshot.mockResolvedValue({ id: "snap1", contentJson: snapshotContent(dbTest) });
+    storageMock.getAttempt.mockResolvedValue({ ...dbAttempt, snapshotId: "snap1" });
+    storageMock.updateOpenAttempt.mockImplementation((_id: string, patch: Record<string, unknown>) =>
+      Promise.resolve({ ...dbAttempt, ...patch }));
+    const res = await asLearner(request(app).post("/api/attempts/atmp1/finish").send({ answers: { q1: 0 } }));
+    expect(res.status).toBe(200);
+    expect(storageMock.getSnapshot).toHaveBeenCalledTimes(1);
   });
 
   it("returns 500 when persisting the result throws", async () => {

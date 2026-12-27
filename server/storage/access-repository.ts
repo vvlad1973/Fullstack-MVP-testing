@@ -15,6 +15,7 @@
 import { randomUUID } from "crypto";
 import { eq, and, ne, sql, inArray, isNull } from "drizzle-orm";
 import { db } from "../db";
+import { groupBy } from "../utils/group-by";
 import {
   tests, topics, userRoles, testAccessGrants, topicAccessGrants, testFolders, testFolderAccessGrants,
   type TestAccessGrant, type InsertTestAccessGrant, type TestGrantSlot, type TopicAccessGrant,
@@ -29,6 +30,21 @@ export class AccessRepository {
   async getUserRoles(userId: string): Promise<StoredRole[]> {
     const rows = await db.select({ role: userRoles.role }).from(userRoles).where(eq(userRoles.userId, userId));
     return rows.map((r) => r.role);
+  }
+
+  /**
+   * Roles of many people in one query.
+   *
+   * @param userIds people whose roles are asked for
+   * @returns user id -> roles; a person without any is absent
+   */
+  async getUserRolesByUsers(userIds: readonly string[]): Promise<Map<string, StoredRole[]>> {
+    if (userIds.length === 0) return new Map();
+    const rows = await db
+      .select({ userId: userRoles.userId, role: userRoles.role })
+      .from(userRoles)
+      .where(inArray(userRoles.userId, [...userIds]));
+    return new Map([...groupBy(rows, (row) => row.userId)].map(([id, own]) => [id, own.map((row) => row.role)]));
   }
 
   async setUserRoles(userId: string, roles: StoredRole[], grantedBy: string | null = null): Promise<void> {

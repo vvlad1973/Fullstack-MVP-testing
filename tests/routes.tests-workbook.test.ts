@@ -108,7 +108,7 @@ const { dbMock, setTemplateRow, setTemplateRows } = vi.hoisted(() => {
 });
 
 vi.mock("../server/storage", () => ({ storage: storageMock }));
-vi.mock("../server/db", () => ({ db: dbMock }));
+vi.mock("../server/db", () => ({ db: dbMock, runInTransaction: (work: () => Promise<unknown>) => work() }));
 vi.mock("../server/services/test-settings", () => ({ testSettingsService: testSettingsMock }));
 vi.mock("../server/logger", () => ({
   logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },

@@ -223,7 +223,9 @@ React-обёртка [TemplateScreen](../../../client/src/components/template-sc
   сервер владеет шаблонами; выбор layout по `mode`, включая `results.adaptive.html`);
 - GET `/attempts/:id/result` добавляет поле `render`; эндпоинт
   `GET /api/tests/:id/screen-template/:screen` отдаёт layout+css+theme для экранов
-  `start`/`question`/`blocked`;
+  `start`/`question`/`blocked`; `GET /api/tests/:id/screen-templates?screens=…` отдаёт
+  несколько экранов одним ответом, общий css один раз (так страница прохождения
+  получает всё нужное до старта);
 - [result.tsx](../../../client/src/pages/learner/result.tsx) рендерит `TemplateResultPage`
   (full-bleed: тёмная поверхность шаблона на всю ширину/высоту контента), включая
   адаптивную ветку;

@@ -1,8 +1,7 @@
-import express, { type Express } from "express";
+import type { Express } from "express";
 import { type Server } from "http";
 import session from "express-session";
 import MemoryStore from "memorystore";
-import path from "node:path";
 
 import { routerConfig } from "./routes/index";
 import { config } from "./config";
@@ -68,7 +67,6 @@ export async function registerRoutes(
   // Медиатека: раздача идёт маршрутом с проверкой прав, публичной статики больше нет.
   // Адреса, сохранённые до реестра, обслуживает совместимостный алиас.
   app.use("/uploads", legacyUploadsAlias);
-  app.use("/docs", express.static(path.resolve(process.cwd(), "docs")));
 
   // ========== Модульные роуты ==========
   for (const { path, router } of routerConfig) {

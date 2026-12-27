@@ -54,6 +54,7 @@ import {
   useToast,
 } from "@skillum/ui-kit";
 import { t } from "@/lib/i18n";
+import { newPasswordError } from "@/lib/new-password";
 import { RolePicker } from "@/components/role-picker";
 import { useAuth } from "@/lib/auth";
 import { ROLE_LABELS } from "@/lib/roles";
@@ -1056,7 +1057,7 @@ export default function UsersPage() {
                 !formData.email ||
                 // An external participant needs neither: no password exists and
                 // the role set is fixed to `learner` by the server.
-                (!formData.isExternal && (!formData.password || formData.roles.length === 0))
+                (!formData.isExternal && (!!newPasswordError(formData.password) || formData.roles.length === 0))
               }
               loading={createUserMutation.isPending}
             >
@@ -1113,6 +1114,7 @@ export default function UsersPage() {
                   onChange={(e) => setFormData({ ...formData, password: e.target.value })}
                   placeholder={formData.isExternal ? "У внешнего участника пароля нет" : "Минимум 8 символов"}
                   disabled={formData.isExternal}
+                  error={formData.password ? newPasswordError(formData.password) : undefined}
                 />
               </Stack>
               <Button
@@ -1292,7 +1294,7 @@ export default function UsersPage() {
             <Button variant="secondary" onClick={() => setIsResetPasswordOpen(false)}>{t.common.cancel}</Button>
             <Button
               onClick={() => selectedUser && resetPasswordMutation.mutate({ id: selectedUser.id, newPassword })}
-              disabled={!newPassword}
+              disabled={!!newPasswordError(newPassword)}
               loading={resetPasswordMutation.isPending}
             >
               {t.users.resetPassword}
@@ -1304,7 +1306,12 @@ export default function UsersPage() {
           <Label>{t.users.newPassword}</Label>
           <Cluster gap={2} align="stretch">
             <Stack grow>
-              <Input fullWidth value={newPassword} onChange={(e) => setNewPassword(e.target.value)} />
+              <Input
+                fullWidth
+                value={newPassword}
+                onChange={(e) => setNewPassword(e.target.value)}
+                error={newPassword ? newPasswordError(newPassword) : undefined}
+              />
             </Stack>
             <Button variant="secondary" onClick={() => setNewPassword(generatePassword())}>
               {t.users.generatePassword}

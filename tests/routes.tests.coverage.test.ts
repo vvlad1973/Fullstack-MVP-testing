@@ -104,7 +104,10 @@ const {
 
 // The storage mock does not model the test folder tree: folders give no right here.
 vi.mock("../server/services/test-folder-access", () => import("./helpers/no-folder-rights"));
-vi.mock("../server/storage", () => ({ storage: storageMock }));
+vi.mock("../server/storage", async () => {
+  const { publicationStorage, testsListStorage } = await import("./helpers/publication-storage-mock");
+  return { storage: Object.assign(storageMock, { ...publicationStorage(() => storageMock as any), ...testsListStorage(() => storageMock as any), ...storageMock }) };
+});
 // Configurable Drizzle chain: `db.select().from(t).where(cond)` resolves to
 // dbState.templates (the design route reads the active template row this way).
 vi.mock("../server/db", () => ({
@@ -367,6 +370,55 @@ describe("GET /api/tests/:id/screen-template/:screen", () => {
     const res = await asAdmin(request(app).get("/api/tests/test1/screen-template/start"));
     expect(res.status).toBe(500);
     expect(res.body.error).toBe("Failed to fetch screen template");
+  });
+});
+
+// ─── GET /:id/screen-templates?screens= (FIX-032) ─────────────────────────────
+describe("GET /api/tests/:id/screen-templates", () => {
+  const SCREENS = ["start", "question", "review", "section-results", "content", "section-intro", "transition"];
+  let app: express.Express;
+  beforeEach(() => {
+    resetDefaults();
+    storageMock.getTest.mockResolvedValue(dbTest);
+    storageMock.getContentPages.mockResolvedValue([]);
+    app = makeApp();
+  });
+  const batch = (screens: string) => asAdmin(request(app).get(`/api/tests/test1/screen-templates?screens=${screens}`));
+
+  it("answers for every screen what the single route answers, and prints the common css once", async () => {
+    screenTplMock.mockImplementation((_dir: string, file: string) => ({
+      layout: `<div>${file}</div>`, css: file === "review.html" ? ".own{}" : ".common{}", theme: {},
+    }));
+    const all = await batch(SCREENS.join(","));
+    expect(all.status).toBe(200);
+    expect(Object.keys(all.body.screens)).toEqual(SCREENS);
+    for (const screen of SCREENS) {
+      const one = await asAdmin(request(app).get(`/api/tests/test1/screen-template/${screen}`));
+      expect({ css: all.body.css, ...all.body.screens[screen] }).toEqual(one.body);
+    }
+    expect(JSON.stringify(all.body).split(".common{}")).toHaveLength(2);
+  });
+
+  it("a screen the template does not have, or could not be read, is null and costs the others nothing", async () => {
+    screenTplMock.mockImplementation((_dir: string, file: string) => {
+      if (file === "review.html") return null;
+      if (file === "content.html") throw new Error("fs error");
+      return { layout: file, css: "", theme: {} };
+    });
+    const res = await batch("start,review,content");
+    expect(res.status).toBe(200);
+    expect(res.body.screens.start.layout).toBe("start.html");
+    expect(res.body.screens.review).toBeNull();
+    expect(res.body.screens.content).toBeNull();
+  });
+
+  it("400 for an unknown name, for no names and for a name every object has", async () => {
+    screenTplMock.mockReturnValue({ layout: "", css: "", theme: {} });
+    for (const screens of ["start,nope", "", "constructor"]) {
+      const res = await batch(screens);
+      expect(res.status).toBe(400);
+      expect(res.body.error).toBe("Unknown screen");
+    }
   });
 });
 

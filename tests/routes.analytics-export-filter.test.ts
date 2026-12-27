@@ -51,7 +51,7 @@ const { storageMock } = vi.hoisted(() => ({
     // Выданный состав импорта — итог по темам добирает по нему баллы неотвеченных заданий.
     selectDeliveredQuestionIds: vi.fn().mockResolvedValue(new Map()),
     // Реестр в том же приложении: справочники порции (сбой — в лог, строки остаются).
-    getGroup: vi.fn(), getUserGroups: vi.fn(), selectAttemptOrder: vi.fn(),
+    getGroupsByIds: vi.fn(), getGroupMemberships: vi.fn(), getTestTitles: vi.fn(), selectAttemptOrder: vi.fn(),
   },
 }));
 
@@ -160,8 +160,9 @@ beforeEach(() => {
   vi.clearAllMocks();
   storageMock.selectObservations.mockImplementation(observationsDouble(storageMock as never));
   storageMock.selectAnswersForTest.mockResolvedValue([]);
-  storageMock.getGroup.mockResolvedValue(undefined);
-  storageMock.getUserGroups.mockResolvedValue([]);
+  storageMock.getGroupsByIds.mockResolvedValue([]);
+  storageMock.getGroupMemberships.mockResolvedValue([]);
+  storageMock.getTestTitles.mockResolvedValue(new Map([[TEST.id, TEST.title]]));
   storageMock.selectAttemptOrder.mockResolvedValue([]);
   storageMock.getUserRoles.mockResolvedValue(["administrator"]);
   storageMock.getUser.mockResolvedValue({ id: "u1", name: "Морозова Анна", email: "a@b.c" });

@@ -9,6 +9,7 @@ import {
   sheetToObjects,
   workbookToBuffer,
 } from "../utils/excel";
+import { runInTransaction } from "../db";
 import { storage } from "../storage";
 import { requirePermission } from "../middleware/auth";
 import { rejectBase64MediaUrl, respondWorkbookReadError, workbookUploadSingle } from "../middleware/upload";
@@ -990,7 +991,7 @@ router.post(
       const sheet = workbook.worksheets[0];
       if (!sheet) return res.status(400).json({ error: "File is empty" });
 
-      const result = await importQuestionRows(
+      const execute = () => importQuestionRows(
         sheetToObjects(sheet),
         sheetHeaders(sheet),
         {
@@ -1002,6 +1003,8 @@ router.post(
             : undefined,
         },
       );
+      // FIX-028: all or nothing, so that a failed import can simply be repeated.
+      const result = dryRun ? await execute() : await runInTransaction(execute);
 
       res.json({
         created: result.created,

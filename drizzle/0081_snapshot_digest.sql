@@ -1,0 +1,1 @@
+ALTER TABLE "test_snapshots" ADD COLUMN "digest_json" jsonb;

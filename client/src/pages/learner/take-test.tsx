@@ -26,7 +26,6 @@ import {
 } from "@shared/scoring/engine";
 import { applyDeliveryOrder } from "@shared/draw/assemble-delivery";
 import { buildStartState } from "@shared/template/start-state";
-import type { StartFact } from "@shared/template/start-facts";
 import { feedbackBanner, feedbackDesc, feedbackTextFor } from "@shared/template/feedback-banner";
 import { buildQuestionProgress } from "@shared/template/question-progress-context";
 import { buildReviewContext } from "@shared/template/review-context";
@@ -41,6 +40,7 @@ import {
 // PRD-12 FR-6: content pages render on the web from the SAME structure rules and
 // the SAME assembler as the SCORM package — no web-only copy of either.
 import { TemplateContentScreen, type ContentScreenTemplate } from "./template-content-screen";
+import { fetchScreenTemplates, type LearnerScreenTemplate } from "./screen-templates";
 import { buildAfterZone, buildPageSequence, contentPagesFor, type FlowContentPage } from "@shared/flow/page-sequence";
 import { shouldShowReview } from "@shared/flow/review-gate";
 import { reviewHiddenByAuthor } from "@shared/flow/finish-gate";
@@ -599,6 +599,11 @@ function StuckPreparingScreen({ diagnosis, timeoutMs = 10_000 }: { diagnosis: st
   return stuck ? <ServiceErrorScreen diagnosis={diagnosis} /> : <LoadingState message={t.common.preparingTest} />;
 }
 
+/** Everything the run may draw, asked for before the start screen. */
+const START_SCREENS = [
+  "start", "question", "review", "section-results", "content", "section-intro", "transition",
+] as const;
+
 export default function TakeTestPage() {
   const { testId } = useParams<{ testId: string }>();
   const [, navigate] = useLocation();
@@ -719,70 +724,14 @@ export default function TakeTestPage() {
   }, [phase, contentTpl, pageQueue.length, pendingSubmit, pendingExit]);
   const [testMetadata, setTestMetadata] = useState<TestMetadata | null>(null);
   // PRD-12 web-host: start screen template assets (null -> legacy React markup).
-  const [startTpl, setStartTpl] = useState<{
-    layout: string;
-    css: string;
-    theme?: { background: string; foreground: string };
-    cssVars?: Record<string, string>;
-    dataAttrs?: Record<string, string>;
-    /** PRD-23: per-theme colour overrides, printed as CSS. */
-    themeCss?: string;
-    /** PRD-23: palette pinned by the author; absent means «Авто». */
-    dataTheme?: "light" | "dark";
-    /** PRD-23: template declares a choice of palettes (see resolveSceneTheme). */
-    themed?: boolean;
-    design?: { logoUrl?: string };
-    /** The start facts the author switched off on the start page (resolved by the server). */
-    hiddenFacts?: StartFact[];
-  } | null>(null);
+  const [startTpl, setStartTpl] = useState<LearnerScreenTemplate | null>(null);
   // PRD-12 / PRD-6: retake block-wall template + cooldown data (set on 403).
-  const [blockedTpl, setBlockedTpl] = useState<{
-    layout: string;
-    css: string;
-    theme?: { background: string; foreground: string };
-    cssVars?: Record<string, string>;
-    dataAttrs?: Record<string, string>;
-    /** PRD-23: per-theme colour overrides, printed as CSS. */
-    themeCss?: string;
-    /** PRD-23: palette pinned by the author; absent means «Авто». */
-    dataTheme?: "light" | "dark";
-    /** PRD-23: template declares a choice of palettes (see resolveSceneTheme). */
-    themed?: boolean;
-    design?: { logoUrl?: string };
-  } | null>(null);
+  const [blockedTpl, setBlockedTpl] = useState<LearnerScreenTemplate | null>(null);
   const [blockData, setBlockData] = useState<{ cooldownPeriodDays?: number; availableDate?: string | null } | null>(null);
   // PRD-12 #3: question screen template assets (null -> legacy React markup).
-  const [questionTpl, setQuestionTpl] = useState<{
-    layout: string;
-    css: string;
-    theme?: { background: string; foreground: string };
-    cssVars?: Record<string, string>;
-    dataAttrs?: Record<string, string>;
-    /** PRD-23: per-theme colour overrides, printed as CSS. */
-    themeCss?: string;
-    /** PRD-23: palette pinned by the author; absent means «Авто». */
-    dataTheme?: "light" | "dark";
-    /** PRD-23: template declares a choice of palettes (see resolveSceneTheme). */
-    themed?: boolean;
-    design?: { logoUrl?: string };
-    /** Step П4в (П4в-9 — П4в-11): the template's layouts of the scenario player's panel and windows, the labels. */
-    sim?: { panel?: string; dialog?: string; labels?: Record<string, string> };
-  } | null>(null);
+  const [questionTpl, setQuestionTpl] = useState<LearnerScreenTemplate | null>(null);
   // PRD-19 Block D: обзор (review) screen template + visibility flag.
-  const [reviewTpl, setReviewTpl] = useState<{
-    layout: string;
-    css: string;
-    theme?: { background: string; foreground: string };
-    cssVars?: Record<string, string>;
-    dataAttrs?: Record<string, string>;
-    /** PRD-23: per-theme colour overrides, printed as CSS. */
-    themeCss?: string;
-    /** PRD-23: palette pinned by the author; absent means «Авто». */
-    dataTheme?: "light" | "dark";
-    /** PRD-23: template declares a choice of palettes (see resolveSceneTheme). */
-    themed?: boolean;
-    design?: { logoUrl?: string };
-  } | null>(null);
+  const [reviewTpl, setReviewTpl] = useState<LearnerScreenTemplate | null>(null);
   const [showReview, setShowReview] = useState(false);
   // PRD-19: the обзор was opened via «Вернуться»/«К обзору» MID-flow (not reached at
   // the section/test end). Then it offers an accented «Назад» to the origin question
@@ -792,35 +741,9 @@ export default function TakeTestPage() {
   // `onConfirm` runs the staged action (section finish or whole-test submit).
   const [finishConfirm, setFinishConfirm] = useState<{ count: number; label: string; onConfirm: () => void } | null>(null);
   // PRD-19 D5 (FR-05a): section-results (итоги раздела) screen layout + payload.
-  const [sectionResultsTpl, setSectionResultsTpl] = useState<{
-    layout: string;
-    css: string;
-    theme?: { background: string; foreground: string };
-    cssVars?: Record<string, string>;
-    dataAttrs?: Record<string, string>;
-    /** PRD-23: per-theme colour overrides, printed as CSS. */
-    themeCss?: string;
-    /** PRD-23: palette pinned by the author; absent means «Авто». */
-    dataTheme?: "light" | "dark";
-    /** PRD-23: template declares a choice of palettes (see resolveSceneTheme). */
-    themed?: boolean;
-    design?: { logoUrl?: string };
-  } | null>(null);
+  const [sectionResultsTpl, setSectionResultsTpl] = useState<LearnerScreenTemplate | null>(null);
   // PRD-4 §4.7: adaptive level-change interstitial (`system.transition`) layout.
-  const [transitionTpl, setTransitionTpl] = useState<{
-    layout: string;
-    css: string;
-    theme?: { background: string; foreground: string };
-    cssVars?: Record<string, string>;
-    dataAttrs?: Record<string, string>;
-    /** PRD-23: per-theme colour overrides, printed as CSS. */
-    themeCss?: string;
-    /** PRD-23: palette pinned by the author; absent means «Авто». */
-    dataTheme?: "light" | "dark";
-    /** PRD-23: template declares a choice of palettes (see resolveSceneTheme). */
-    themed?: boolean;
-    design?: { logoUrl?: string };
-  } | null>(null);
+  const [transitionTpl, setTransitionTpl] = useState<LearnerScreenTemplate | null>(null);
   // PRD-19 D5: per-section freeze map (web analogue of SCORM state.sectionCommitted).
   const [sectionCommitted, setSectionCommitted] = useState<Record<string, boolean>>({});
   // PRD-19 D5: the computed section-results screen payload (null = not shown). Built
@@ -1101,6 +1024,8 @@ export default function TakeTestPage() {
       setIsStarting(true);
       setPhase("loading");
       try {
+        // Asked for together with the test: neither answer needs the other (FIX-032).
+        const templatesRequest = fetchScreenTemplates(testId!, START_SCREENS).catch((error: Error) => error);
         // Получаем информацию о тесте из learner API (включает попытки)
         const testRes = await fetch(`/api/learner/tests`, { credentials: "include" });
         if (!testRes.ok) throw new Error("Failed to fetch tests");
@@ -1116,57 +1041,39 @@ export default function TakeTestPage() {
         setScenarioTest(test.mode === "scenario");
         setTestMetadata(buildTestMetadataFromListEntry(test));
 
-        // PRD-12 web-host: fetch the screen templates. Best-effort per screen —
-        // `review`/`section-results`/`content` have their own fallbacks — but a
-        // failure is never swallowed silently: `start` and `question` are the two
-        // screens the run CANNOT proceed without, and a swallowed 404 on either is
-        // what turned a broken template into an endless «Подготовка теста...».
-        try {
-          const tplRes = await fetch(`/api/tests/${testId}/screen-template/start`, { credentials: "include" });
-          if (tplRes.ok) setStartTpl(await tplRes.json());
-          else reportClientError("take-test", `screen-template/start failed: HTTP ${tplRes.status} (test ${testId})`);
-          const qRes = await fetch(`/api/tests/${testId}/screen-template/question`, { credentials: "include" });
-          if (qRes.ok) setQuestionTpl(await qRes.json());
-          else reportClientError("take-test", `screen-template/question failed: HTTP ${qRes.status} (test ${testId})`);
-          // PRD-19 Block D: обзор (review) screen layout.
-          const rvRes = await fetch(`/api/tests/${testId}/screen-template/review`, { credentials: "include" });
-          if (rvRes.ok) setReviewTpl(await rvRes.json());
-          // PRD-19 D5: section-results (итоги раздела) screen layout.
-          const srRes = await fetch(`/api/tests/${testId}/screen-template/section-results`, { credentials: "include" });
-          if (srRes.ok) setSectionResultsTpl(await srRes.json());
+        // Best-effort: `review`/`section-results`/`content` have their own fallbacks, but a
+        // failure is never swallowed silently: `start` and `question` are the two screens the
+        // run CANNOT proceed without, and a swallowed failure on either is what turned a
+        // broken template into an endless «Подготовка теста...».
+        const templates = await templatesRequest;
+        if (templates instanceof Error) {
+          reportClientError("take-test", `screen-templates failed: ${templates.message} (test ${testId})`);
+        } else {
+          const adaptive = test.mode === "adaptive";
+          for (const name of adaptive ? ["start", "question", "transition"] as const : ["start", "question"] as const) {
+            if (!templates[name]) reportClientError("take-test", `screen-templates: no "${name}" (test ${testId})`);
+          }
+          setStartTpl(templates.start);
+          setQuestionTpl(templates.question);
+          setReviewTpl(templates.review);
+          setSectionResultsTpl(templates["section-results"]);
           // PRD-4 §4.7: the adaptive level-change interstitial, from the SAME
           // `system.transition` layout the package renders (no web-only React card).
-          if ((test.mode || "standard") === "adaptive") {
-            const trRes = await fetch(`/api/tests/${testId}/screen-template/transition`, { credentials: "include" });
-            if (trRes.ok) setTransitionTpl(await trRes.json());
-            else reportClientError("take-test", `screen-template/transition failed: HTTP ${trRes.status} (test ${testId})`);
-          }
+          if (adaptive) setTransitionTpl(templates.transition);
           // PRD-12 FR-6: author content-page wrapper + the manifest's placeholder
           // declarations, so content pages render from the template rather than
-          // being skipped.
-          const cRes = await fetch(`/api/tests/${testId}/screen-template/content`, { credentials: "include" });
-          if (cRes.ok) {
-            const contentPayload = await cRes.json();
-            // «Введение раздела» owns a dedicated layout; without it the intro page
-            // renders through the generic wrapper as a blank screen with «Далее».
-            const siRes = await fetch(`/api/tests/${testId}/screen-template/section-intro`, { credentials: "include" });
-            const sectionIntro = siRes.ok ? await siRes.json() : null;
-            // The server ships every variant's own layout (keyed by `layoutFile`);
-            // «Введение раздела» is resolved by a fixed layouts[] key instead, so it
-            // is merged in separately.
-            setContentTpl({
-              ...contentPayload,
-              variantLayouts: {
-                ...(contentPayload.variantLayouts ?? {}),
-                ...(sectionIntro ? { "layouts/section-intro.html": sectionIntro.layout } : {}),
-              },
-            });
-          }
-        } catch (tplErr) {
-          // A template request that could not complete at all (network/parse).
-          // The screens below decide what to render; what must not happen is that
-          // nobody ever learns this occurred.
-          reportClientError("take-test", `screen-template fetch failed: ${(tplErr as Error)?.message} (test ${testId})`);
+          // being skipped. The server ships every variant's own layout (keyed by
+          // `layoutFile`); «Введение раздела» is resolved by a fixed layouts[] key
+          // instead, so it is merged in separately: without its layout the intro page
+          // renders through the generic wrapper as a blank screen with «Далее».
+          const sectionIntro = templates["section-intro"];
+          setContentTpl(templates.content && {
+            ...templates.content,
+            variantLayouts: {
+              ...templates.content.variantLayouts,
+              ...(sectionIntro ? { "layouts/section-intro.html": sectionIntro.layout } : {}),
+            },
+          });
         }
 
         // Показываем стартовую страницу

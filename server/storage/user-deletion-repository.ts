@@ -9,6 +9,7 @@
 import { sql, type SQL } from "drizzle-orm";
 
 import { db } from "../db";
+import { freeTopicName, normalizeTopicName } from "@shared/topics/naming";
 import { DELETED_USER_LABEL } from "@shared/users/deleted-user";
 import { USER_REFERENCES, type UserReference } from "../services/user-deletion/references";
 
@@ -42,6 +43,13 @@ export interface DeleteUserResult {
   counts: UserDeletionCounts;
   /** `true` when nothing referred to the user and the row was removed outright. */
   removedRow: boolean;
+}
+
+/** A topic that gets another name on its way to the successor. */
+export interface TopicRename {
+  id: string;
+  from: string;
+  to: string;
 }
 
 type Executor = Pick<typeof db, "execute">;
@@ -121,6 +129,43 @@ async function countsOf(ex: Executor, userId: string): Promise<UserDeletionCount
   return counts;
 }
 
+async function rowsOf<T>(ex: Executor, query: SQL): Promise<T[]> {
+  return ((await ex.execute(query)) as unknown as { rows: T[] }).rows;
+}
+
+/**
+ * Topics of the user whose names the successor already uses: `(owner_id, name_normalized)` is unique,
+ * so they cannot change hands as they are. A new name avoids the names of BOTH, or one renamed topic
+ * would run into another one on its way.
+ */
+async function topicRenamesOf(ex: Executor, userId: string, successorId: string): Promise<TopicRename[]> {
+  type Row = { id: string; name: string; name_normalized: string | null; owner_id: string };
+  const rows = await rowsOf<Row>(ex, sql`SELECT id, name, name_normalized, owner_id FROM topics
+    WHERE owner_id IN (${userId}, ${successorId}) ORDER BY name, id`);
+  const held = new Set(rows.filter((r) => r.owner_id === successorId).map((r) => r.name_normalized));
+  const taken = new Set(rows.map((r) => r.name_normalized ?? normalizeTopicName(r.name)));
+  return rows
+    .filter((r) => r.owner_id === userId && r.name_normalized !== null && held.has(r.name_normalized))
+    .map((r) => {
+      const to = freeTopicName(r.name, taken, "");
+      taken.add(normalizeTopicName(to));
+      return { id: r.id, from: r.name, to };
+    });
+}
+
+/**
+ * Makes what the user owns acceptable for the successor, who may already have the same: topics get
+ * another name; a copy of a file the successor has stays at its address without an owner, because
+ * content refers to it by that address (`(owner_id, checksum)` is unique).
+ */
+async function resolveOwnershipClashes(ex: Executor, userId: string, successorId: string): Promise<void> {
+  for (const { id, to } of await topicRenamesOf(ex, userId, successorId)) {
+    await ex.execute(sql`UPDATE topics SET name = ${to}, name_normalized = ${normalizeTopicName(to)} WHERE id = ${id}`);
+  }
+  await ex.execute(sql`UPDATE media_assets SET owner_id = NULL WHERE owner_id = ${userId}
+    AND checksum IN (SELECT checksum FROM media_assets WHERE owner_id = ${successorId})`);
+}
+
 const totalOf = (group: Record<string, number>) => Object.values(group).reduce((a, b) => a + b, 0);
 
 export class UserDeletionRepository {
@@ -132,6 +177,17 @@ export class UserDeletionRepository {
    */
   async getUserDeletionCounts(userId: string): Promise<UserDeletionCounts> {
     return countsOf(db, userId);
+  }
+
+  /**
+   * Topics that would be renamed if this successor received what the user owns. The deletion computes
+   * them again inside its transaction: names may change while the dialog is open.
+   *
+   * @param userId the user to delete
+   * @param successorId who would receive the topics
+   */
+  async getTopicRenames(userId: string, successorId: string): Promise<TopicRename[]> {
+    return topicRenamesOf(db, userId, successorId);
   }
 
   /**
@@ -149,6 +205,7 @@ export class UserDeletionRepository {
 
       if (totalOf(counts.ownership) > 0) {
         if (!opts.successorId) throw new Error("user deletion: the user owns content, a successor is required");
+        await resolveOwnershipClashes(tx, userId, opts.successorId);
         for (const r of referencesOf("ownership")) {
           await tx.execute(sql`UPDATE ${sql.identifier(r.table)} SET ${sql.identifier(r.column)} = ${opts.successorId}
             WHERE ${sql.identifier(r.column)} = ${userId}`);

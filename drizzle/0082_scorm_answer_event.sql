@@ -1,0 +1,2 @@
+ALTER TABLE "scorm_answers" ADD COLUMN "event_id" varchar(64);--> statement-breakpoint
+CREATE UNIQUE INDEX "scorm_answers_event_idx" ON "scorm_answers" USING btree ("attempt_id","event_id") WHERE "scorm_answers"."event_id" IS NOT NULL;

@@ -119,6 +119,7 @@ vi.mock("../template-question-screen", () => ({
   ),
 }));
 
+import { screenTemplatesBody } from "./screen-templates-mock";
 import TakeTestPage from "../take-test";
 
 // ─── fixtures ────────────────────────────────────────────────────────────────
@@ -197,6 +198,7 @@ interface FetchCfg {
   testsRefetch?: ReturnType<typeof jsonRes>;
   noStartTpl?: boolean;
   noQuestionTpl?: boolean;
+  templatesDown?: boolean;
   startAttempt?: ReturnType<typeof jsonRes>;
   resume?: ReturnType<typeof jsonRes>;
   finish?: ReturnType<typeof jsonRes>;
@@ -219,12 +221,11 @@ function installFetch(cfg: FetchCfg) {
       if (testsCalls > 1 && cfg.testsRefetch) return cfg.testsRefetch;
       return jsonRes(cfg.tests ?? [standardTest()]);
     }
-    if (u.includes("/screen-template/start"))
-      return cfg.noStartTpl ? jsonRes({}, false, 404) : jsonRes(TPL());
-    if (u.includes("/screen-template/question"))
-      return cfg.noQuestionTpl ? jsonRes({}, false, 404) : jsonRes(TPL());
-    if (u.includes("/screen-template/review")) return jsonRes(TPL());
-    if (u.includes("/screen-template/section-results")) return jsonRes(TPL());
+    if (u.includes("/screen-templates")) {
+      if (cfg.templatesDown) return jsonRes({}, false, 500);
+      const missing: Record<string, boolean | undefined> = { start: cfg.noStartTpl, question: cfg.noQuestionTpl, content: true };
+      return jsonRes(screenTemplatesBody(u, (name) => (missing[name] ? null : TPL())));
+    }
     if (u.includes("/screen-template/blocked")) return jsonRes(TPL());
     if (u.includes("/attempts/start-adaptive")) return jsonRes({});
     if (u.includes("/attempts/start")) return cfg.startAttempt ?? jsonRes(standardAttempt());
@@ -311,6 +312,25 @@ describe("<TakeTestPage /> init", () => {
     await renderToStart();
     expect(ctx().course.title).toBe("Тест по основам");
     expect(ctx().state.canStart).toBe(true);
+  });
+
+  // FIX-032: the learner waited for seven or eight requests, one after another.
+  it("needs two requests to show the start screen", async () => {
+    const fn = installFetch({});
+    render(<TakeTestPage />);
+    await screen.findByTestId("template-screen");
+    expect(fn.mock.calls.map((call) => String(call[0]).split("?")[0]).sort()).toEqual([
+      "/api/learner/tests", "/api/tests/test-1/screen-templates",
+    ]);
+  });
+
+  it("shows the neutral service error when the templates could not be read at all", async () => {
+    const consoleSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    installFetch({ templatesDown: true });
+    render(<TakeTestPage />);
+    expect(await screen.findByText("Ошибка сервиса")).toBeInTheDocument();
+    expect(consoleSpy.mock.calls.flat().join()).toContain("HTTP 500");
+    consoleSpy.mockRestore();
   });
 
   // Regression: the templated start branch was gated on `testMode === "standard"`,

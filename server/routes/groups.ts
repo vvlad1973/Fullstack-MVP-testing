@@ -1,6 +1,7 @@
 import { Router } from "express";
 import { logger } from "../logger";
 import { storage } from "../storage";
+import { groupBy } from "../utils/group-by";
 import { requirePermission } from "../middleware/auth";
 import { deliverAssignmentLink, resolveAssignmentTokenExpiry } from "../services/assignment-link";
 import { calendarDayOf } from "../utils/calendar-day";
@@ -69,25 +70,25 @@ async function notifyNewGroupMember(userId: string, groupId: string) {
 router.get("/", requirePermission("groups.manage"), async (req, res) => {
   try {
     const groups = await storage.getGroups();
-    const groupsWithUsers = await Promise.all(
-      groups.map(async (group) => {
-        const [users, importSummary] = await Promise.all([
-          storage.getGroupUsers(group.id),
-          storage.getGroupImportSummary(group.id),
-        ]);
-        return {
-          ...group,
-          userCount: users.length,
-          // PRD-54: how many members are external accounts (imported LMS participants and PRD-28
-          // externals alike) — the «из них N внешних» mark.
-          externalCount: users.filter((u) => u.isExternal).length,
-          // PRD-54 BR-54-45: imported passages labelled with the group, for the delete confirmation.
-          importSummary,
-          users: users.map((u) => ({ id: u.id, email: u.email, name: u.name, isExternal: u.isExternal })),
-        };
-      })
-    );
-    res.json(groupsWithUsers);
+    const groupIds = groups.map((group) => group.id);
+    const [members, summaries] = await Promise.all([
+      storage.getGroupMembers(groupIds),
+      storage.getGroupImportSummaries(groupIds),
+    ]);
+    const membersByGroup = groupBy(members, (m) => m.groupId);
+    res.json(groups.map((group) => {
+      const users = membersByGroup.get(group.id) ?? [];
+      return {
+        ...group,
+        userCount: users.length,
+        // PRD-54: how many members are external accounts (imported LMS participants and PRD-28
+        // externals alike) — the «из них N внешних» mark.
+        externalCount: users.filter((u) => u.isExternal).length,
+        // PRD-54 BR-54-45: imported passages labelled with the group, for the delete confirmation.
+        importSummary: summaries.get(group.id) ?? { attempts: 0, batches: 0 },
+        users: users.map((u) => ({ id: u.id, email: u.email, name: u.name, isExternal: u.isExternal })),
+      };
+    }));
   } catch (error) {
     logger.error("Get groups error: " + (error as Error).message);
     res.status(500).json({ error: "Failed to get groups" });
@@ -105,10 +106,10 @@ router.get("/:id", requirePermission("groups.manage"), async (req, res) => {
     const users = await storage.getGroupUsers(group.id);
     // The members dialog shows a role per member (approved wireframe
     // prd54-lms-external-participants.html); without it the column stayed an empty pill.
-    const withRoles = await Promise.all(users.map(async (u) => ({
-      id: u.id, email: u.email, name: u.name, isExternal: u.isExternal,
-      roles: await storage.getUserRoles(u.id),
-    })));
+    const roles = await storage.getUserRolesByUsers(users.map((u) => u.id));
+    const withRoles = users.map((u) => ({
+      id: u.id, email: u.email, name: u.name, isExternal: u.isExternal, roles: roles.get(u.id) ?? [],
+    }));
     res.json({ ...group, users: withRoles });
   } catch (error) {
     logger.error("Get group error: " + (error as Error).message);

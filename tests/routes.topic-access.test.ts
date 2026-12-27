@@ -63,6 +63,7 @@ const { storageMock } = vi.hoisted(() => ({
 vi.mock("../server/storage", () => ({ storage: storageMock }));
 vi.mock("../server/db", () => ({ db: {} }));
 vi.mock("../server/logger", () => ({
+  audit: { accessGrant: vi.fn(), accessRevoke: vi.fn(), ownerChange: vi.fn() },
   logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
 }));
 vi.mock("../server/scorm-exporter", () => ({ generateScormPackage: vi.fn() }));

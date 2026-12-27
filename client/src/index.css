@@ -4,9 +4,16 @@
       because the upstream package does not declare `./css/*` in its `exports`
       map (see `styles/vendor/README.md`).
    2) Project DS-extensions (`tb-*` components + learner host chrome).
+   The styles of single windows come first and are listed here, not imported by their components:
+   scripts are split by page (FIX-031), and an import in a page would put its styles AFTER the shared
+   ones, so that equal rules would start to win the other way.
    Tailwind was fully removed (Tailwind-removal track, stage 5): no `@import
    "tailwindcss"`, no `@config`, no @apply/utility classes — DS primitives plus
    tb- and plain CSS only. */
+@import './features/content-protection/content-impact-dialog.css';
+@import './features/tests/review/review-panel.css';
+@import './features/tests/debug-player/debug-player.css';
+@import './styles/tb-sim-editor.css';
 @import './styles/preflight.css';
 @import './styles/vendor/skillum-ds.css';
 @import './styles/tb-components.css';

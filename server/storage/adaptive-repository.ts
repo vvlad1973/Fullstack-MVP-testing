@@ -8,7 +8,7 @@
  * facade, never imported by routes.
  */
 import { randomUUID } from "crypto";
-import { eq, and, sql } from "drizzle-orm";
+import { eq, and, inArray, sql } from "drizzle-orm";
 import { db } from "../db";
 import {
   adaptiveTopicSettings, adaptiveLevels, adaptiveLevelLinks,
@@ -16,6 +16,13 @@ import {
   type AdaptiveLevel, type InsertAdaptiveLevel,
   type AdaptiveLevelLink, type InsertAdaptiveLevelLink,
 } from "@shared/schema";
+
+/** Adaptive settings of several tests, read together. */
+export interface AdaptiveSetup {
+  topicSettings: AdaptiveTopicSettings[];
+  levels: AdaptiveLevel[];
+  links: AdaptiveLevelLink[];
+}
 
 /** Repository for the adaptive-delivery tables. */
 export class AdaptiveRepository {
@@ -27,6 +34,25 @@ export class AdaptiveRepository {
 
   async getAdaptiveTopicSettingsByTest(testId: string): Promise<AdaptiveTopicSettings[]> {
     return db.select().from(adaptiveTopicSettings).where(eq(adaptiveTopicSettings.testId, testId));
+  }
+
+  /**
+   * Adaptive settings of several tests with their levels and the links of those levels, three queries in all.
+   *
+   * @param testIds tests; none gives empty lists without a query
+   * @returns rows of all tests together, levels in the order of their index
+   */
+  async getAdaptiveSetupByTests(testIds: string[]): Promise<AdaptiveSetup> {
+    if (testIds.length === 0) return { topicSettings: [], levels: [], links: [] };
+    const [topicSettings, levels, links] = await Promise.all([
+      db.select().from(adaptiveTopicSettings).where(inArray(adaptiveTopicSettings.testId, testIds)),
+      db.select().from(adaptiveLevels).where(inArray(adaptiveLevels.testId, testIds)).orderBy(adaptiveLevels.levelIndex),
+      db.select().from(adaptiveLevelLinks).where(inArray(
+        adaptiveLevelLinks.levelId,
+        db.select({ id: adaptiveLevels.id }).from(adaptiveLevels).where(inArray(adaptiveLevels.testId, testIds)),
+      )),
+    ]);
+    return { topicSettings, levels, links };
   }
 
   async createAdaptiveTopicSettings(settings: InsertAdaptiveTopicSettings): Promise<AdaptiveTopicSettings> {

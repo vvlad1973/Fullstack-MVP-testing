@@ -55,7 +55,7 @@ beforeEach(async () => {
   await h.current!.reset();
   const units: Record<string, string> = { anna: "Приёмка", boris: "Приёмка" };
   for (const id of ["admin", "anna", "boris", "vera", "gleb", "dina"]) {
-    await insert(users, { id, email: `${id}@x.y`, passwordHash: "x", name: id, unit: units[id] ?? null });
+    await insert(users, { id, email: `${id}@x.y`, passwordHash: "x", gdprConsent: true, mustChangePassword: false, name: id, unit: units[id] ?? null });
   }
   await insert(userRoles, { id: randomUUID(), userId: "admin", role: "administrator" });
   await insert(tests, { id: TEST, title: "Тест", overallPassRuleJson: { type: "percent", value: 70 }, createdBy: "admin" });

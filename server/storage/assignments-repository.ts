@@ -11,14 +11,38 @@
  * Exposed through the `IStorage` facade, never imported by routes.
  */
 import { randomUUID } from "crypto";
-import { eq, and, or, count, desc, inArray, isNull, ne, sql } from "drizzle-orm";
+import { eq, and, or, count, desc, inArray, isNull, ne, notInArray, sql } from "drizzle-orm";
 import { db } from "../db";
 import {
-  testAssignments, assignmentAccessTokens, userGroups, users, tests,
+  attempts, testAssignments, assignmentAccessTokens, userGroups, users, tests,
   type Test,
   type TestAssignment, type InsertTestAssignment,
   type AssignmentAccessToken,
 } from "@shared/schema";
+
+/** An assignment as the home-page counters see it. */
+export interface AssignmentStart {
+  dueDate: Date | null;
+  /** `null` for an assignment to a group. */
+  userId: string | null;
+  /** The person has at least one attempt of the test; always `false` for a group. */
+  started: boolean;
+}
+
+/** What became of the letter with a link; `null` — nothing is known about it. */
+export type LinkDelivery = AssignmentAccessToken["delivery"];
+
+/** A link to be stored. */
+export interface NewAssignmentAccessToken {
+  assignmentId: string | null;
+  userId: string;
+  testId: string;
+  tokenHash: string;
+  expiresAt: Date;
+  purpose?: "attempt" | "review";
+  /** State of the letter with this link; absent — the letter is not tracked. */
+  delivery?: LinkDelivery;
+}
 
 /** Repository for `test_assignments` and `assignment_access_tokens`. */
 export class AssignmentsRepository {
@@ -55,6 +79,23 @@ export class AssignmentsRepository {
    */
   async getAllAssignments(): Promise<TestAssignment[]> {
     return db.select().from(testAssignments);
+  }
+
+  /**
+   * Every assignment as the home-page counters see it. Whether the person has started is answered by the
+   * same query: asking per assignment made the page slower with every person assigned.
+   */
+  async getAssignmentStarts(): Promise<AssignmentStart[]> {
+    return db.select({
+      dueDate: testAssignments.dueDate,
+      userId: testAssignments.userId,
+      // Columns are named in full by hand: in a query over one table drizzle prints them without the table,
+      // and inside the subquery they would then mean the attempt itself.
+      started: sql<boolean>`exists (
+        select 1 from ${attempts} a
+        where a.user_id = ${testAssignments}.user_id and a.test_id = ${testAssignments}.test_id
+      )`,
+    }).from(testAssignments);
   }
 
   /**
@@ -189,7 +230,7 @@ export class AssignmentsRepository {
 
   // ── Assignment Access Tokens (magic links) ──────────────────────────────────
 
-  async createAssignmentAccessToken(data: { assignmentId: string | null; userId: string; testId: string; tokenHash: string; expiresAt: Date; purpose?: "attempt" | "review" }): Promise<AssignmentAccessToken> {
+  async createAssignmentAccessToken(data: NewAssignmentAccessToken): Promise<AssignmentAccessToken> {
     const [token] = await db.insert(assignmentAccessTokens).values({
       id: randomUUID(),
       assignmentId: data.assignmentId,
@@ -200,8 +241,35 @@ export class AssignmentsRepository {
       // PRD-52: назначение ссылки. По умолчанию — прохождение, как у всех ранее
       // выданных ссылок, поэтому старые вызовы поля не передают.
       purpose: data.purpose ?? "attempt",
+      delivery: data.delivery ?? null,
     }).returning();
     return token;
+  }
+
+  /**
+   * Record what became of the letter with a link.
+   *
+   * @param tokenHash - The link, by the hash it is stored under.
+   * @param delivery - The outcome.
+   */
+  async setAssignmentLinkDelivery(tokenHash: string, delivery: "sent" | "failed"): Promise<void> {
+    await db.update(assignmentAccessTokens)
+      .set({ delivery })
+      .where(eq(assignmentAccessTokens.tokenHash, tokenHash));
+  }
+
+  /**
+   * Turn every letter still waiting into «not sent». Called when the server starts: the queue lives in
+   * memory, so a letter left waiting by the previous run will never leave.
+   *
+   * @returns How many letters there were.
+   */
+  async failQueuedAssignmentLinks(): Promise<number> {
+    const rows = await db.update(assignmentAccessTokens)
+      .set({ delivery: "failed" })
+      .where(eq(assignmentAccessTokens.delivery, "queued"))
+      .returning({ id: assignmentAccessTokens.id });
+    return rows.length;
   }
 
   async getAssignmentAccessToken(tokenHash: string): Promise<AssignmentAccessToken | undefined> {
@@ -213,6 +281,17 @@ export class AssignmentsRepository {
   async getAssignmentAccessTokensByAssignment(assignmentId: string): Promise<AssignmentAccessToken[]> {
     return db.select().from(assignmentAccessTokens)
       .where(eq(assignmentAccessTokens.assignmentId, assignmentId));
+  }
+
+  /**
+   * The links of several assignments in one query, for the list of assignments.
+   *
+   * @param assignmentIds - The assignments of the list.
+   */
+  async getAssignmentAccessTokensByAssignments(assignmentIds: readonly string[]): Promise<AssignmentAccessToken[]> {
+    if (assignmentIds.length === 0) return [];
+    return db.select().from(assignmentAccessTokens)
+      .where(inArray(assignmentAccessTokens.assignmentId, [...assignmentIds]));
   }
 
   async revokeAssignmentAccessToken(id: string): Promise<void> {
@@ -240,12 +319,22 @@ export class AssignmentsRepository {
       ));
   }
 
-  async revokeAssignmentAccessTokensByAssignment(assignmentId: string): Promise<void> {
+  /**
+   * Revoke the working links of an assignment.
+   *
+   * @param assignmentId - The assignment.
+   * @param keepUserIds - People whose links stay: no new link can be sent to them.
+   */
+  async revokeAssignmentAccessTokensByAssignment(
+    assignmentId: string,
+    keepUserIds: readonly string[] = [],
+  ): Promise<void> {
     await db.update(assignmentAccessTokens)
       .set({ revokedAt: new Date() })
       .where(and(
         eq(assignmentAccessTokens.assignmentId, assignmentId),
         sql`${assignmentAccessTokens.revokedAt} IS NULL`,
+        keepUserIds.length > 0 ? notInArray(assignmentAccessTokens.userId, [...keepUserIds]) : undefined,
       ));
   }
 

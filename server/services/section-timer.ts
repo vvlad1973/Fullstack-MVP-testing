@@ -29,6 +29,7 @@
  * a gap up to {@link CLOSE_GAP_MS} is charged in full, a longer one closes the section.
  */
 
+import type { Attempt } from "@shared/schema";
 import { storage } from "../storage";
 import {
   enterSection,
@@ -236,9 +237,9 @@ export function buildLeavePolicy(opts: {
 }
 
 /**
- * Ping for a live attempt: loads, applies and stores the state.
+ * Ping for a live attempt: applies the ping to the state and stores it.
  *
- * @param attemptId    The attempt being played.
+ * @param attempt      The attempt being played, as the caller has just read it.
  * @param topicId      Section the learner is in, or null when outside.
  * @param limitMinutes That section's limit in minutes (null = no limit).
  * @param runId        PRD-67: identity of the pinging page run.
@@ -246,14 +247,12 @@ export function buildLeavePolicy(opts: {
  * @returns The view for the host, or null when the attempt is gone/finished.
  */
 export async function pingSection(
-  attemptId: string,
+  attempt: Pick<Attempt, "id" | "sectionTimerJson">,
   topicId: string | null,
   limitMinutes: number | null,
   runId: string | null = null,
   policy: LeavePolicy = FREEZE_ONLY,
 ): Promise<SectionTimerView | null> {
-  const attempt = await storage.getAttempt(attemptId);
-  if (!attempt || attempt.finishedAt) return null;
   const { state, view } = applyPing(
     readState(attempt.sectionTimerJson),
     topicId,
@@ -262,8 +261,8 @@ export async function pingSection(
     runId,
     policy,
   );
-  // Finished or deleted while the ping was being computed — the same answer as above.
-  const saved = await storage.updateOpenAttempt(attemptId, { sectionTimerJson: state });
+  // Finished or deleted while the ping was being computed: nothing is written, the caller says so.
+  const saved = await storage.updateOpenAttempt(attempt.id, { sectionTimerJson: state });
   return saved ? view : null;
 }
 

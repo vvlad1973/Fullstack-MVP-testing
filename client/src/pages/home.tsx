@@ -10,7 +10,7 @@
  * (decision D-5) — so the shell is picked here rather than unified.
  */
 import { Box } from "@skillum/ui-kit";
-import { AuthorLayout } from "@/pages/author/layout";
+import { AuthorPage } from "@/components/author-page";
 import { LearnerLayout } from "@/pages/learner/layout";
 import { HomePage } from "@/features/home/home-page";
 import { useAuth } from "@/lib/auth";
@@ -44,9 +44,9 @@ export default function HomeRoute() {
   // learner test list.
   if (inAuthorArea) {
     return (
-      <AuthorLayout>
+      <AuthorPage>
         <HomePage />
-      </AuthorLayout>
+      </AuthorPage>
     );
   }
   return (

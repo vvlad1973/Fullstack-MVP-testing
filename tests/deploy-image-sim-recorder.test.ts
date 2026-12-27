@@ -17,9 +17,9 @@ import { checkRecorderManifest } from "../server/services/sim-recorder";
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const ASSETS = path.join(ROOT, "server", "assets", "sim-recorder");
 
-/** The meaningful lines of `.dockerignore`, in order. */
+/** The meaningful lines of `Dockerfile.dockerignore`, in order. */
 function ignoreLines(): string[] {
-  return readFileSync(path.join(ROOT, "docker", ".dockerignore"), "utf8")
+  return readFileSync(path.join(ROOT, "docker", "Dockerfile.dockerignore"), "utf8")
     .split(/\r?\n/)
     .map((l) => l.trim())
     .filter((l) => l && !l.startsWith("#"));

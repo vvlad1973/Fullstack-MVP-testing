@@ -77,6 +77,23 @@ describe("refreshSuspicious (Э3.4)", () => {
     expect(suspiciousEntry("t2")).toMatchObject({ count: 0, passages: 1 });
   });
 
+  it("удалённое раннее прохождение пересчитывает тест, хотя последнее на месте", async () => {
+    const compute = vi.fn(async (testId: string) => quality(testId, 1, 5));
+    await refreshSuspicious(compute, noPool);
+    compute.mockClear();
+    await refreshSuspicious(compute, noPool);
+    expect(compute).not.toHaveBeenCalled();
+
+    storageMock.getAllAttempts.mockResolvedValue([
+      attempt("a2", "t1", "2026-10-02T10:00:00Z"),
+      attempt("a3", "t2", "2026-10-01T12:00:00Z"),
+    ]);
+    await refreshSuspicious(compute, noPool);
+
+    expect(compute.mock.calls.map(([testId]) => testId)).toEqual(["t1"]);
+    expect(suspiciousEntry("t1")).toMatchObject({ passages: 1 });
+  });
+
   it("второй проход пересчитывает только тест с новым прохождением", async () => {
     const compute = vi.fn(async (testId: string) => quality(testId, 1, 5));
     await refreshSuspicious(compute, noPool);

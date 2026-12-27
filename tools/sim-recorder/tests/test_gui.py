@@ -11,6 +11,7 @@ import shutil
 import tempfile
 import unittest
 from typing import Any, Dict, List, Optional
+from unittest import mock
 
 from skillum_recorder import texts
 from skillum_recorder.backends.base import HOTKEY, InputEvent
@@ -303,6 +304,24 @@ class ControllerTest(unittest.TestCase):
         c.action("workdir")
         self.assertFalse(self.surface.revealed[-1][1])
         os.rmdir(os.path.join(self.dir, "тест.skrec"))
+        c.action("retry")
+        c.wait_build()
+        c.tick()
+        self.assertEqual(c.model.state, SAVED)
+
+    def test_a_damaged_recording_is_a_failure_not_an_endless_saving(self) -> None:
+        c = self.make()
+        c.picked("window", (100, 50, 40, 20), 1)
+        self.run_for(c, 1000)
+        with mock.patch("skillum_recorder.gui.build_bundle", side_effect=ValueError("line 3 is not JSON")):
+            self.finish(c)
+        workdir = c.recorder.session.recording.workdir.path
+        self.assertEqual(c.model.state, FAILED)
+        self.assertEqual(self.surface.panel["reason"], "Не удалось собрать запись")
+        self.assertEqual(self.surface.panel["line"], texts.kept_line(c.recorder.session.recording.frame_count()))
+        self.assertTrue(os.path.exists(os.path.join(workdir, "meta.json")))
+        with open(os.path.join(workdir, "error.log"), encoding="utf-8") as log:
+            self.assertIn("line 3 is not JSON", log.read())
         c.action("retry")
         c.wait_build()
         c.tick()

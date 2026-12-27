@@ -37,6 +37,11 @@ const { storageMock, dbMock } = vi.hoisted(() => {
     updateContentPage: vi.fn(),
     deleteContentPage: vi.fn(),
     reorderContentPages: vi.fn(),
+    isTestAssignedToUser: vi.fn().mockResolvedValue(false),
+    getTestGrantForUser: vi.fn().mockResolvedValue(undefined),
+    getTestFolderIdOfTest: vi.fn().mockResolvedValue(null),
+    getTestFolders: vi.fn().mockResolvedValue([]),
+    getTestFolderGrants: vi.fn().mockResolvedValue([]),
   };
 
   const makeChain = (result: unknown) => {
@@ -515,6 +520,15 @@ describe("GET /api/tests/:id/content-pages/:pageId/preview-page (branches)", () 
   it("returns 401 when unauthenticated", async () => {
     const res = await request(makeApp(null)).get("/api/tests/test-1/content-pages/page-1/preview-page");
     expect(res.status).toBe(401);
+  });
+
+  it("returns 403 to a learner the test is assigned to and to an author without a right to it", async () => {
+    for (const role of ["learner", "author"]) {
+      storageMock.getUserRoles.mockResolvedValueOnce([role]);
+      storageMock.isTestAssignedToUser.mockResolvedValue(role === "learner");
+      const res = await request(makeApp()).get("/api/tests/test-1/content-pages/page-1/preview-page");
+      expect(res.status, role).toBe(403);
+    }
   });
 
   it("returns 404 when test not found", async () => {

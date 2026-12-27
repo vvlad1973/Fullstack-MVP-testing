@@ -5,6 +5,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import request from "supertest";
 import express from "express";
 import session from "express-session";
+import { createHash } from "node:crypto";
 
 // ─── Hoist mocks ──────────────────────────────────────────────────────────────
 const { storageMock, emailMock } = vi.hoisted(() => {
@@ -19,7 +20,7 @@ const { storageMock, emailMock } = vi.hoisted(() => {
     getRecentTokensCount: vi.fn(),
     createPasswordResetToken: vi.fn(),
     getPasswordResetToken: vi.fn(),
-    markTokenAsUsed: vi.fn(),
+    consumePasswordResetToken: vi.fn(),
   };
   const emailMock = { sendPasswordResetEmail: vi.fn() };
   return { storageMock, emailMock };
@@ -376,7 +377,7 @@ describe("POST /api/auth/reset-password", () => {
   it("returns 400 when password too short", async () => {
     const res = await request(app).post("/api/auth/reset-password").send({ token: "x", newPassword: "abc" });
     expect(res.status).toBe(400);
-    expect(res.body.error).toMatch(/6 characters/);
+    expect(res.body.error).toMatch(/8 characters/);
   });
 
   it("returns 400 when token invalid", async () => {
@@ -385,27 +386,21 @@ describe("POST /api/auth/reset-password", () => {
     expect(res.status).toBe(400);
   });
 
-  it("resets password and marks token used on success", async () => {
+  it("redeems the link: hash of the token, the new password, the moment", async () => {
     storageMock.getPasswordResetToken.mockResolvedValue(activeToken);
-    storageMock.updateUserPassword.mockResolvedValue(undefined);
-    storageMock.markTokenAsUsed.mockResolvedValue(undefined);
-    storageMock.getUser.mockResolvedValue(baseUser);
+    storageMock.consumePasswordResetToken.mockResolvedValue({ userId: "u1" });
     const res = await request(app).post("/api/auth/reset-password").send({ token: "good", newPassword: "newpass123" });
     expect(res.status).toBe(200);
     expect(res.body.success).toBe(true);
-    expect(storageMock.updateUserPassword).toHaveBeenCalledWith("u1", "newpass123");
-    expect(storageMock.markTokenAsUsed).toHaveBeenCalledWith("tok1");
+    expect(storageMock.consumePasswordResetToken)
+      .toHaveBeenCalledWith(createHash("sha256").update("good").digest("hex"), "newpass123", expect.any(Date));
   });
 
-  it("activates pending user after reset", async () => {
+  it("returns 400 when another request redeemed the link first", async () => {
     storageMock.getPasswordResetToken.mockResolvedValue(activeToken);
-    storageMock.updateUserPassword.mockResolvedValue(undefined);
-    storageMock.markTokenAsUsed.mockResolvedValue(undefined);
-    storageMock.getUser.mockResolvedValue({ ...baseUser, status: "pending" });
-    storageMock.updateUser.mockResolvedValue(undefined);
+    storageMock.consumePasswordResetToken.mockResolvedValue(null);
     const res = await request(app).post("/api/auth/reset-password").send({ token: "good", newPassword: "newpass123" });
-    expect(res.status).toBe(200);
-    expect(storageMock.updateUser).toHaveBeenCalledWith("u1", { status: "active" });
+    expect(res.status).toBe(400);
   });
 });
 
@@ -536,8 +531,7 @@ describe("magic-link scope on the session", () => {
 
   it("lets a restricted session verify and redeem a recovery token", async () => {
     storageMock.getPasswordResetToken.mockResolvedValue(activeToken);
-    storageMock.updateUserPassword.mockResolvedValue(undefined);
-    storageMock.markTokenAsUsed.mockResolvedValue(undefined);
+    storageMock.consumePasswordResetToken.mockResolvedValue({ userId: "u1" });
     const agent = request.agent(makeApp());
     await agent.get("/probe-session").set("x-test-magic", magicHeader);
 

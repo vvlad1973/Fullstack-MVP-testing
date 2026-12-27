@@ -63,6 +63,7 @@ vi.mock("@shared/template/question-nav", async (importOriginal) => ({
   QUESTION_NAV_ACTIONS: { submit: "nav-submit", next: "nav-next" },
 }));
 
+import { screenTemplatesBody } from "./screen-templates-mock";
 import TakeTestPage from "../take-test";
 
 const res = (body: unknown, status = 200) => ({
@@ -151,8 +152,9 @@ function server(options: Options = {}) {
         timeLimitMinutes: options.timeLimitMinutes ?? null, resumeIndex: 0, resumeTotal: 0,
       }]);
     }
-    if (url.includes("/screen-template/")) {
-      return res({ layout: "<div></div>", css: "", theme: { background: "#fff", foreground: "#111" }, cssVars: {}, design: {} });
+    if (url.includes("/screen-templates")) {
+      return res(screenTemplatesBody(url, () => (
+        { layout: "<div></div>", theme: { background: "#fff", foreground: "#111" }, cssVars: {}, design: {} })));
     }
     if (url.includes("/start-adaptive")) {
       return res({ attemptId: "a1", ...common, currentQuestion: current ? question(current) : null, hub: hub() }, 201);

@@ -10,7 +10,7 @@
  * routes depend only on `IStorage`, never on the concrete repositories.
  */
 import { UsersRepository, type ImportedExternalUserInput } from "./storage/users-repository";
-import { GroupsRepository } from "./storage/groups-repository";
+import { GroupsRepository, type GroupMember } from "./storage/groups-repository";
 import { AccessRepository } from "./storage/access-repository";
 import { TopicsRepository, type TopicDeletionResult, type TopicsBulkDeletionResult } from "./storage/topics-repository";
 import { QuestionsRepository } from "./storage/questions-repository";
@@ -21,7 +21,7 @@ import {
   type LmsImportCounts,
   type LmsRollbackImpact,
 } from "./storage/scorm-repository";
-import { AdaptiveRepository } from "./storage/adaptive-repository";
+import { AdaptiveRepository, type AdaptiveSetup } from "./storage/adaptive-repository";
 import { ExposureRepository } from "./storage/exposure-repository";
 import {
   SimTracesRepository,
@@ -44,18 +44,21 @@ import { SavedFiltersRepository } from "./storage/saved-filters-repository";
 import {
   UserDeletionRepository,
   type UserDeletionCounts,
+  type TopicRename,
   type DeleteUserOptions,
   type DeleteUserResult,
 } from "./storage/user-deletion-repository";
 import { ScenarioDraftsRepository, type ScenarioDraftSave } from "./storage/scenario-drafts-repository";
-import { AttemptsRepository } from "./storage/attempts-repository";
+import { AttemptsRepository, type AttemptOutcome } from "./storage/attempts-repository";
 import { ScalesVariablesRepository } from "./storage/scales-variables-repository";
 import {
   TestsRepository, type TestUsageRef, type TestDeleteImpact, type TestStatusPatch, type SimGradedOverride,
   type ReleaseCommit, type ReleaseCommitResult, type SnapshotVersion, type PublicLinkReplacement,
+  type SnapshotDigestRow, type PublishableParts,
 } from "./storage/tests-repository";
+import type { PublicationDigest } from "./services/publication-digest";
 import { ContentPagesRepository, type ContentPageBinding } from "./storage/content-pages-repository";
-import { AssignmentsRepository } from "./storage/assignments-repository";
+import { AssignmentsRepository, type AssignmentStart, type NewAssignmentAccessToken } from "./storage/assignments-repository";
 import { FoldersRepository } from "./storage/folders-repository";
 import { MediaRepository, type MediaUsageRef } from "./storage/media-repository";
 import {
@@ -131,6 +134,8 @@ import { type ValidationResult, type ValueType } from "@shared/formula";
 
 export interface IStorage {
   getUser(id: string): Promise<User | undefined>;
+  /** Several people in one query, deleted ones included; an unknown id is skipped. */
+  getUsersByIds(ids: readonly string[]): Promise<User[]>;
   getUserByEmail(email: string): Promise<User | undefined>;
   /** PRD-54: поиск по внешнему ключу для связывания импортированных прохождений. */
   getUserByExternalKey(key: string): Promise<User | undefined>;
@@ -143,6 +148,8 @@ export interface IStorage {
   validatePassword(email: string, password: string): Promise<User | null>;
   updateUserLastLogin(id: string): Promise<void>;
   getUsers(): Promise<User[]>;
+  /** How many accounts were created since the moment, deleted ones left out. */
+  countUsersCreatedSince(since: Date): Promise<number>;
   updateUser(id: string, data: Partial<User>): Promise<User | undefined>;
   updateUserPassword(id: string, newPasswordHash: string): Promise<void>;
   deactivateUser(id: string): Promise<User | undefined>;
@@ -153,6 +160,8 @@ export interface IStorage {
   // Groups
   getGroups(): Promise<Group[]>;
   getGroup(id: string): Promise<Group | undefined>;
+  /** Several groups in one query; absent ones are left out. */
+  getGroupsByIds(ids: readonly string[]): Promise<Group[]>;
   createGroup(group: InsertGroup & { createdBy?: string }): Promise<Group>;
   updateGroup(id: string, data: Partial<Group>): Promise<Group | undefined>;
   deleteGroup(id: string): Promise<boolean>;
@@ -160,16 +169,22 @@ export interface IStorage {
   // User-Group relations
   getUserGroups(userId: string): Promise<Group[]>;
   getGroupUsers(groupId: string): Promise<User[]>;
+  /** The people of many groups in one query, one row per membership. */
+  getGroupMembers(groupIds: readonly string[]): Promise<GroupMember[]>;
+  /** Whole group rows of many people, one row per membership. */
+  getGroupsOfUsers(userIds: readonly string[]): Promise<Array<{ userId: string; group: Group }>>;
   /** Groups of many people at once: one row per membership. */
   getGroupMemberships(userIds: readonly string[]): Promise<Array<{ userId: string; groupId: string; groupName: string }>>;
   addUserToGroup(userId: string, groupId: string): Promise<UserGroup>;
   ensureGroupMember(userId: string, groupId: string): Promise<boolean>;
-  getGroupImportSummary(groupId: string): Promise<{ attempts: number; batches: number }>;
+  getGroupImportSummaries(groupIds: readonly string[]): Promise<Map<string, { attempts: number; batches: number }>>;
   removeUserFromGroup(userId: string, groupId: string): Promise<boolean>;
   setUserGroups(userId: string, groupIds: string[]): Promise<void>;
 
   // User Roles (PRD-13 RBAC)
   getUserRoles(userId: string): Promise<StoredRole[]>;
+  /** Roles of many people in one query; a person without any is absent. */
+  getUserRolesByUsers(userIds: readonly string[]): Promise<Map<string, StoredRole[]>>;
   setUserRoles(userId: string, roles: StoredRole[], grantedBy?: string | null): Promise<void>;
   addUserRole(userId: string, role: StoredRole, grantedBy?: string | null): Promise<void>;
   removeUserRole(userId: string, role: StoredRole): Promise<void>;
@@ -213,6 +228,14 @@ export interface IStorage {
   getSnapshotVersions(testId: string): Promise<SnapshotVersion[]>;
   /** Ids of every version in the database, for the media re-sync (Медиатека). */
   getSnapshotIds(): Promise<string[]>;
+  /** The latest version of each test with its digest and without its content (FIX-012). */
+  getLatestSnapshotDigests(testIds: string[]): Promise<SnapshotDigestRow[]>;
+  /** Remembers the digest of a version written before digests existed. */
+  saveSnapshotDigest(id: string, digest: PublicationDigest): Promise<void>;
+  /** Pages, scales, measurements, variables and withdrawn questions of many tests at once. */
+  getPublishableParts(testIds: string[]): Promise<PublishableParts>;
+  /** Questions of many topics reduced to what a pool is compared by. */
+  getPoolHashes(topicIds: string[]): Promise<Array<{ id: string; topicId: string; contentHash: string | null }>>;
 
   // Test Assignments
   getAssignment(id: string): Promise<TestAssignment | undefined>;
@@ -222,6 +245,8 @@ export interface IStorage {
   getGroupAssignments(groupId: string): Promise<TestAssignment[]>;
   /** PRD-25 FR-11: every assignment, for the home-page counters. */
   getAllAssignments(): Promise<TestAssignment[]>;
+  /** Every assignment with whether its person has started, for the home-page counters. */
+  getAssignmentStarts(): Promise<AssignmentStart[]>;
   /** Assignments per test as the assignment window counts them; no key = none. */
   countAssignmentsByTests(testIds: string[]): Promise<Record<string, number>>;
   createTestAssignment(assignment: InsertTestAssignment & { assignedBy: string }): Promise<TestAssignment>;
@@ -235,16 +260,24 @@ export interface IStorage {
   // Password Reset Tokens
   createPasswordResetToken(userId: string, tokenHash: string, requestIp: string, ttlMs?: number): Promise<PasswordResetToken>;
   getPasswordResetToken(tokenHash: string): Promise<PasswordResetToken | undefined>;
-  markTokenAsUsed(id: string): Promise<void>;
+  /** Redeems a reset link once and sets the password, in one transaction. */
+  consumePasswordResetToken(tokenHash: string, newPassword: string, now: Date): Promise<{ userId: string } | null>;
   getRecentTokensCount(userId: string, hours: number): Promise<number>;
 
   // Assignment Access Tokens (magic links)
-  createAssignmentAccessToken(data: { assignmentId: string | null; userId: string; testId: string; tokenHash: string; expiresAt: Date; purpose?: "attempt" | "review" }): Promise<AssignmentAccessToken>;
+  createAssignmentAccessToken(data: NewAssignmentAccessToken): Promise<AssignmentAccessToken>;
   getAssignmentAccessToken(tokenHash: string): Promise<AssignmentAccessToken | undefined>;
   getAssignmentAccessTokensByAssignment(assignmentId: string): Promise<AssignmentAccessToken[]>;
+  /** The links of several assignments in one query. */
+  getAssignmentAccessTokensByAssignments(assignmentIds: readonly string[]): Promise<AssignmentAccessToken[]>;
+  /** Record what became of the letter with a link. */
+  setAssignmentLinkDelivery(tokenHash: string, delivery: "sent" | "failed"): Promise<void>;
+  /** Turn the letters left waiting by the previous run into «not sent»; returns their number. */
+  failQueuedAssignmentLinks(): Promise<number>;
   revokeAssignmentAccessToken(id: string): Promise<void>;
   revokeReviewLinks(testId: string, userId: string): Promise<void>;
-  revokeAssignmentAccessTokensByAssignment(assignmentId: string): Promise<void>;
+  /** Revoke the working links of an assignment, except those of the people named. */
+  revokeAssignmentAccessTokensByAssignment(assignmentId: string, keepUserIds?: readonly string[]): Promise<void>;
   revokeAssignmentAccessTokensByAssignmentAndUser(assignmentId: string, userId: string): Promise<void>;
 
   getFolders(): Promise<Folder[]>;
@@ -344,6 +377,8 @@ export interface IStorage {
 
   getTests(): Promise<Test[]>;
   getTest(id: string): Promise<Test | undefined>;
+  /** Titles of several tests in one query, by test id; a deleted test has no entry. */
+  getTestTitles(ids: readonly string[]): Promise<Map<string, string>>;
   getTestPublicLink(testId: string): Promise<TestPublicLink | undefined>;
   getTestPublicLinkByToken(token: string): Promise<TestPublicLink | undefined>;
   /** Issue or replace the link, its group and its telemetry package, or nothing at all. */
@@ -366,6 +401,8 @@ export interface IStorage {
   /** PRD-15 FR-07a: what `deleteTest` would take with the test — numbers for the delete dialog. */
   getTestDeleteImpact(id: string): Promise<TestDeleteImpact>;
   getTestSections(testId: string): Promise<TestSection[]>;
+  /** Sections of several tests in one query, each test's in the author's order. */
+  getTestSectionsByTests(testIds: string[]): Promise<TestSection[]>;
   /** «Сценарий в ИС»: пункты-сценарии теста в порядке автора. */
   getTestScenarios(testId: string): Promise<TestScenario[]>;
   /** Scenario items of several tests in one query, each test's in the author's order. */
@@ -388,12 +425,16 @@ export interface IStorage {
   getAttemptsByUserAndTest(userId: string, testId: string): Promise<Attempt[]>;
   deleteAttemptsByUserAndTest(userId: string, testId: string): Promise<void>;
   getAllAttempts(): Promise<Attempt[]>;
+  /** Outcomes of the attempts finished since the moment; `testIds: null` means every test. */
+  getFinishedOutcomes(since: Date, testIds: readonly string[] | null): Promise<AttemptOutcome[]>;
   /** PRD-70 FR-01: attempts of the given tests, read by query (an empty list reads nothing). */
   getAttemptsByTests(testIds: string[]): Promise<Attempt[]>;
 
   // Adaptive testing
   getAdaptiveTopicSettings(testId: string, topicId: string): Promise<AdaptiveTopicSettings | undefined>;
   getAdaptiveTopicSettingsByTest(testId: string): Promise<AdaptiveTopicSettings[]>;
+  /** Adaptive settings of several tests with their levels and links, for lists. */
+  getAdaptiveSetupByTests(testIds: string[]): Promise<AdaptiveSetup>;
   createAdaptiveTopicSettings(settings: InsertAdaptiveTopicSettings): Promise<AdaptiveTopicSettings>;
   updateAdaptiveTopicSettings(id: string, settings: Partial<InsertAdaptiveTopicSettings>): Promise<AdaptiveTopicSettings | undefined>;
   deleteAdaptiveTopicSettingsByTest(testId: string): Promise<void>;
@@ -485,6 +526,8 @@ export interface IStorage {
 
   /** Удаление пользователя суперадмином: обезличивание на месте, владение — преемнику. */
   getUserDeletionCounts(userId: string): Promise<UserDeletionCounts>;
+  /** Topics that would be renamed on the way to this successor (FIX-029). */
+  getTopicRenames(userId: string, successorId: string): Promise<TopicRename[]>;
   deleteUserAnonymized(userId: string, opts: DeleteUserOptions): Promise<DeleteUserResult>;
 
   /** «Сценарий в ИС»: черновик сценария вопроса и автокопия (решение 102). */
@@ -510,7 +553,8 @@ export interface IStorage {
   updateScormAttempt(id: string, data: Partial<ScormAttempt>): Promise<ScormAttempt | undefined>;
   getAllScormAttempts(): Promise<ScormAttempt[]>;
   
-  createScormAnswer(answer: InsertScormAnswer & { id: string }): Promise<ScormAnswer>;
+  /** Store an answer of a package; a repeat of the same event is left out and gives `undefined`. */
+  createScormAnswer(answer: InsertScormAnswer & { id: string }): Promise<ScormAnswer | undefined>;
   getScormAnswersByAttempt(attemptId: string): Promise<ScormAnswer[]>;
 
   // PRD-54: импорт выгрузок отчётов LMS — второй источник прохождений наравне с телеметрией.
@@ -570,6 +614,8 @@ export interface IStorage {
   ): Promise<QuestionMeasurement[]>;
   // PRD-15 block D: per-(test, question) scoring overrides (FR-30).
   getTestQuestionScoring(testId: string): Promise<TestQuestionScoring[]>;
+  /** Price overrides of several tests in one query. */
+  getTestQuestionScoringByTests(testIds: string[]): Promise<TestQuestionScoring[]>;
   upsertTestQuestionScoring(
     testId: string,
     questionId: string,
@@ -669,6 +715,10 @@ export class DatabaseStorage implements IStorage {
   // Users (delegated to UsersRepository)
   // ============================================
 
+  getUsersByIds(ids: readonly string[]): Promise<User[]> {
+    return this.usersRepo.getUsersByIds(ids);
+  }
+
   getUser(id: string): Promise<User | undefined> {
     return this.usersRepo.getUser(id);
   }
@@ -709,6 +759,10 @@ export class DatabaseStorage implements IStorage {
     return this.usersRepo.getUsers();
   }
 
+  countUsersCreatedSince(since: Date): Promise<number> {
+    return this.usersRepo.countUsersCreatedSince(since);
+  }
+
   updateUser(id: string, data: Partial<User>): Promise<User | undefined> {
     return this.usersRepo.updateUser(id, data);
   }
@@ -741,6 +795,10 @@ export class DatabaseStorage implements IStorage {
     return this.groupsRepo.getGroup(id);
   }
 
+  getGroupsByIds(ids: readonly string[]): Promise<Group[]> {
+    return this.groupsRepo.getGroupsByIds(ids);
+  }
+
   createGroup(group: InsertGroup & { createdBy?: string }): Promise<Group> {
     return this.groupsRepo.createGroup(group);
   }
@@ -765,12 +823,20 @@ export class DatabaseStorage implements IStorage {
     return this.groupsRepo.getGroupUsers(groupId);
   }
 
+  getGroupMembers(groupIds: readonly string[]): Promise<GroupMember[]> {
+    return this.groupsRepo.getGroupMembers(groupIds);
+  }
+
+  getGroupsOfUsers(userIds: readonly string[]): Promise<Array<{ userId: string; group: Group }>> {
+    return this.groupsRepo.getGroupsOfUsers(userIds);
+  }
+
   ensureGroupMember(userId: string, groupId: string): Promise<boolean> {
     return this.groupsRepo.ensureGroupMember(userId, groupId);
   }
 
-  getGroupImportSummary(groupId: string): Promise<{ attempts: number; batches: number }> {
-    return this.groupsRepo.getGroupImportSummary(groupId);
+  getGroupImportSummaries(groupIds: readonly string[]): Promise<Map<string, { attempts: number; batches: number }>> {
+    return this.groupsRepo.getGroupImportSummaries(groupIds);
   }
 
   addUserToGroup(userId: string, groupId: string): Promise<UserGroup> {
@@ -791,6 +857,10 @@ export class DatabaseStorage implements IStorage {
 
   getUserRoles(userId: string): Promise<StoredRole[]> {
     return this.accessRepo.getUserRoles(userId);
+  }
+
+  getUserRolesByUsers(userIds: readonly string[]): Promise<Map<string, StoredRole[]>> {
+    return this.accessRepo.getUserRolesByUsers(userIds);
   }
 
   setUserRoles(userId: string, roles: StoredRole[], grantedBy: string | null = null): Promise<void> {
@@ -847,6 +917,22 @@ export class DatabaseStorage implements IStorage {
 
   getSnapshotIds(): Promise<string[]> {
     return this.testsRepo.getSnapshotIds();
+  }
+
+  getLatestSnapshotDigests(testIds: string[]): Promise<SnapshotDigestRow[]> {
+    return this.testsRepo.getLatestSnapshotDigests(testIds);
+  }
+
+  saveSnapshotDigest(id: string, digest: PublicationDigest): Promise<void> {
+    return this.testsRepo.saveSnapshotDigest(id, digest);
+  }
+
+  getPublishableParts(testIds: string[]): Promise<PublishableParts> {
+    return this.testsRepo.getPublishableParts(testIds);
+  }
+
+  getPoolHashes(topicIds: string[]): Promise<Array<{ id: string; topicId: string; contentHash: string | null }>> {
+    return this.questionsRepo.getPoolHashes(topicIds);
   }
 
   getTestAccessGrants(testId: string): Promise<TestAccessGrant[]> {
@@ -929,6 +1015,10 @@ export class DatabaseStorage implements IStorage {
     return this.assignmentsRepo.getAllAssignments();
   }
 
+  getAssignmentStarts(): Promise<AssignmentStart[]> {
+    return this.assignmentsRepo.getAssignmentStarts();
+  }
+
   countAssignmentsByTests(testIds: string[]): Promise<Record<string, number>> {
     return this.assignmentsRepo.countAssignmentsByTests(testIds);
   }
@@ -969,8 +1059,8 @@ export class DatabaseStorage implements IStorage {
     return this.usersRepo.getPasswordResetToken(tokenHash);
   }
 
-  markTokenAsUsed(id: string): Promise<void> {
-    return this.usersRepo.markTokenAsUsed(id);
+  consumePasswordResetToken(tokenHash: string, newPassword: string, now: Date): Promise<{ userId: string } | null> {
+    return this.usersRepo.consumePasswordResetToken(tokenHash, newPassword, now);
   }
 
   getRecentTokensCount(userId: string, hours: number): Promise<number> {
@@ -979,7 +1069,7 @@ export class DatabaseStorage implements IStorage {
 
   // ── Assignment Access Tokens (magic links) (delegated to AssignmentsRepository) ─
 
-  createAssignmentAccessToken(data: { assignmentId: string | null; userId: string; testId: string; tokenHash: string; expiresAt: Date; purpose?: "attempt" | "review" }): Promise<AssignmentAccessToken> {
+  createAssignmentAccessToken(data: NewAssignmentAccessToken): Promise<AssignmentAccessToken> {
     return this.assignmentsRepo.createAssignmentAccessToken(data);
   }
 
@@ -991,6 +1081,18 @@ export class DatabaseStorage implements IStorage {
     return this.assignmentsRepo.getAssignmentAccessTokensByAssignment(assignmentId);
   }
 
+  getAssignmentAccessTokensByAssignments(assignmentIds: readonly string[]): Promise<AssignmentAccessToken[]> {
+    return this.assignmentsRepo.getAssignmentAccessTokensByAssignments(assignmentIds);
+  }
+
+  setAssignmentLinkDelivery(tokenHash: string, delivery: "sent" | "failed"): Promise<void> {
+    return this.assignmentsRepo.setAssignmentLinkDelivery(tokenHash, delivery);
+  }
+
+  failQueuedAssignmentLinks(): Promise<number> {
+    return this.assignmentsRepo.failQueuedAssignmentLinks();
+  }
+
   revokeAssignmentAccessToken(id: string): Promise<void> {
     return this.assignmentsRepo.revokeAssignmentAccessToken(id);
   }
@@ -999,8 +1101,8 @@ export class DatabaseStorage implements IStorage {
     return this.assignmentsRepo.revokeReviewLinks(testId, userId);
   }
 
-  revokeAssignmentAccessTokensByAssignment(assignmentId: string): Promise<void> {
-    return this.assignmentsRepo.revokeAssignmentAccessTokensByAssignment(assignmentId);
+  revokeAssignmentAccessTokensByAssignment(assignmentId: string, keepUserIds?: readonly string[]): Promise<void> {
+    return this.assignmentsRepo.revokeAssignmentAccessTokensByAssignment(assignmentId, keepUserIds);
   }
 
   revokeAssignmentAccessTokensByAssignmentAndUser(assignmentId: string, userId: string): Promise<void> {
@@ -1227,6 +1329,10 @@ export class DatabaseStorage implements IStorage {
     return this.testsRepo.getTest(id);
   }
 
+  getTestTitles(ids: readonly string[]): Promise<Map<string, string>> {
+    return this.testsRepo.getTestTitles(ids);
+  }
+
   getTestPublicLink(testId: string): Promise<TestPublicLink | undefined> {
     return this.testsRepo.getTestPublicLink(testId);
   }
@@ -1273,6 +1379,10 @@ export class DatabaseStorage implements IStorage {
 
   getTestSections(testId: string): Promise<TestSection[]> {
     return this.testsRepo.getTestSections(testId);
+  }
+
+  getTestSectionsByTests(testIds: string[]): Promise<TestSection[]> {
+    return this.testsRepo.getTestSectionsByTests(testIds);
   }
 
   getTestSectionsByTopic(topicId: string): Promise<TestSection[]> {
@@ -1349,6 +1459,10 @@ export class DatabaseStorage implements IStorage {
     return this.attemptsRepo.getAllAttempts();
   }
 
+  getFinishedOutcomes(since: Date, testIds: readonly string[] | null): Promise<AttemptOutcome[]> {
+    return this.attemptsRepo.getFinishedOutcomes(since, testIds);
+  }
+
   getAttemptsByTests(testIds: string[]): Promise<Attempt[]> {
     return this.attemptsRepo.getAttemptsByTests(testIds);
   }
@@ -1363,6 +1477,10 @@ export class DatabaseStorage implements IStorage {
 
   getAdaptiveTopicSettingsByTest(testId: string): Promise<AdaptiveTopicSettings[]> {
     return this.adaptiveRepo.getAdaptiveTopicSettingsByTest(testId);
+  }
+
+  getAdaptiveSetupByTests(testIds: string[]): Promise<AdaptiveSetup> {
+    return this.adaptiveRepo.getAdaptiveSetupByTests(testIds);
   }
 
   createAdaptiveTopicSettings(settings: InsertAdaptiveTopicSettings): Promise<AdaptiveTopicSettings> {
@@ -1561,6 +1679,10 @@ export class DatabaseStorage implements IStorage {
     return this.savedFiltersRepo.deleteSavedFilter(id, ownerId);
   }
 
+  getTopicRenames(userId: string, successorId: string): Promise<TopicRename[]> {
+    return this.userDeletionRepo.getTopicRenames(userId, successorId);
+  }
+
   getUserDeletionCounts(userId: string): Promise<UserDeletionCounts> {
     return this.userDeletionRepo.getUserDeletionCounts(userId);
   }
@@ -1637,7 +1759,7 @@ export class DatabaseStorage implements IStorage {
     return this.scormRepo.getAllScormAttempts();
   }
 
-  createScormAnswer(answer: InsertScormAnswer & { id: string }): Promise<ScormAnswer> {
+  createScormAnswer(answer: InsertScormAnswer & { id: string }): Promise<ScormAnswer | undefined> {
     return this.scormRepo.createScormAnswer(answer);
   }
 
@@ -1801,6 +1923,10 @@ export class DatabaseStorage implements IStorage {
 
   getTestQuestionScoring(testId: string): Promise<TestQuestionScoring[]> {
     return this.scalesVariablesRepo.getTestQuestionScoring(testId);
+  }
+
+  getTestQuestionScoringByTests(testIds: string[]): Promise<TestQuestionScoring[]> {
+    return this.scalesVariablesRepo.getTestQuestionScoringByTests(testIds);
   }
 
   upsertTestQuestionScoring(

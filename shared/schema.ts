@@ -137,7 +137,15 @@ export const assignmentAccessTokens = pgTable("assignment_access_tokens", {
   expiresAt: timestamp("expires_at").notNull(),
   revokedAt: timestamp("revoked_at"), // NULL = активен
   createdAt: timestamp("created_at").notNull().defaultNow(),
-});
+  /**
+   * What became of the letter with this link: waiting to be sent, taken by the mail server, or not
+   * sent. NULL - nothing is known: the link was handed out before the column appeared, or its letter
+   * is not tracked (review links).
+   */
+  delivery: text("delivery", { enum: ["queued", "sent", "failed"] }),
+}, (table) => ({
+  assignmentIdIdx: index("assignment_access_tokens_assignment_id_idx").on(table.assignmentId),
+}));
 
 // Токены сброса пароля
 export const passwordResetTokens = pgTable("password_reset_tokens", {
@@ -1260,6 +1268,9 @@ export const attempts = pgTable("attempts", {
   userTestIdx: index("attempts_user_test_idx").on(table.userId, table.testId),
   // testId filter: annul in-progress, snapshot reference scan, deep test delete.
   testIdIdx: index("attempts_test_id_idx").on(table.testId),
+  // FIX-008: a learner has at most one open attempt of a test. `replaceOpenAttempt` keeps to it by itself;
+  // the index holds it against every other writer.
+  openIdx: uniqueIndex("attempts_open_idx").on(table.userId, table.testId).where(sql`${table.finishedAt} IS NULL`),
   // Snapshot referential lookups (PRD-15 block B).
   snapshotIdIdx: index("attempts_snapshot_id_idx").on(table.snapshotId),
 }));
@@ -1276,6 +1287,10 @@ export const testSnapshots = pgTable("test_snapshots", {
   testId: varchar("test_id", { length: 36 }).notNull(),
   version: integer("version").notNull(),
   contentJson: jsonb("content_json").notNull(),
+  // FIX-012: hashes of the content above (`server/services/publication-digest.ts`), so «changed since
+  // the publication» is answered without reading it. NULL - published before the digest existed; the
+  // part of it the content still proves is filled in by the first read.
+  digestJson: jsonb("digest_json"),
   publishedAt: timestamp("published_at").notNull().defaultNow(),
   publishedBy: varchar("published_by", { length: 36 }),
 }, (table) => ({
@@ -2872,9 +2887,16 @@ export const scormAnswers = pgTable("scorm_answers", {
   latencyMs: integer("latency_ms"),
 
   answeredAt: timestamp("answered_at").notNull(),
+  /**
+   * Number the package gave this answer (FIX-026). The package repeats a request whose response was lost, and
+   * by this number the repeat is recognized. `NULL` — an import, or a package built before the number existed.
+   */
+  eventId: varchar("event_id", { length: 64 }),
 }, (table) => ({
   // Answers are always read for a given attempt.
   attemptIdIdx: index("scorm_answers_attempt_id_idx").on(table.attemptId),
+  eventIdx: uniqueIndex("scorm_answers_event_idx").on(table.attemptId, table.eventId)
+    .where(sql`${table.eventId} IS NOT NULL`),
 }));
 
 /** `bytea` as a `Buffer`. */

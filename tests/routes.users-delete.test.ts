@@ -21,6 +21,7 @@ const { storageMock, rolesById, configSuperadmins, auditMock } = vi.hoisted(() =
     getUserGroups: vi.fn(),
     getUserDeletionCounts: vi.fn(),
     deleteUserAnonymized: vi.fn(),
+    getTopicRenames: vi.fn(),
     updateUser: vi.fn(),
   },
   rolesById: {} as Record<string, string[]>,
@@ -28,7 +29,10 @@ const { storageMock, rolesById, configSuperadmins, auditMock } = vi.hoisted(() =
   auditMock: { userDelete: vi.fn() },
 }));
 
-vi.mock("../server/storage", () => ({ storage: storageMock }));
+vi.mock("../server/storage", async () => {
+  const { peopleStorage } = await import("./helpers/people-storage-mock");
+  return { storage: Object.assign(storageMock, { ...peopleStorage(() => storageMock as any), ...storageMock }) };
+});
 vi.mock("../server/email", () => ({ sendInviteEmail: vi.fn(), sendPasswordResetEmail: vi.fn() }));
 vi.mock("../server/services/access", async (importOriginal) => {
   const original = await importOriginal<typeof import("../server/services/access")>();
@@ -101,6 +105,7 @@ beforeEach(() => {
   storageMock.getUserRoles.mockResolvedValue([]);
   storageMock.getUserGroups.mockResolvedValue([]);
   storageMock.getUserDeletionCounts.mockResolvedValue(zero);
+  storageMock.getTopicRenames.mockResolvedValue([]);
   storageMock.deleteUserAnonymized.mockResolvedValue({ counts: zero, removedRow: false });
 });
 
@@ -126,6 +131,23 @@ describe("предпросмотр", () => {
     expect(res.body.blocker).toBeNull();
     expect(res.body.successors.map((p: { id: string }) => p.id).sort()).toEqual(["a2", "admin", "su"]);
     expect(res.body.defaultSuccessorId).toBe("su");
+  });
+
+  it("темы, которые придётся переименовать, — у выбранного преемника; без выбора — у предложенного", async () => {
+    storageMock.getUserDeletionCounts.mockResolvedValue(owning);
+    storageMock.getTopicRenames.mockResolvedValue([{ id: "tp1", from: "Охрана труда", to: "Охрана труда (2)" }]);
+    const chosen = await request(app).get("/api/users/t1/deletion-preview?successorId=a2");
+    expect(chosen.body.renamedTopics).toEqual([{ from: "Охрана труда", to: "Охрана труда (2)" }]);
+    expect(storageMock.getTopicRenames).toHaveBeenLastCalledWith("t1", "a2");
+    await request(app).get("/api/users/t1/deletion-preview");
+    expect(storageMock.getTopicRenames).toHaveBeenLastCalledWith("t1", "su");
+  });
+
+  it("темы того, кто преемником быть не может, не раскрываются", async () => {
+    storageMock.getUserDeletionCounts.mockResolvedValue(owning);
+    const res = await request(app).get("/api/users/t1/deletion-preview?successorId=lrn");
+    expect(res.body.renamedTopics).toEqual([]);
+    expect(storageMock.getTopicRenames).not.toHaveBeenCalled();
   });
 
   it("без владения преемники не нужны", async () => {

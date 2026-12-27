@@ -1,6 +1,10 @@
 # =============================================================================
 # Docker build context exclusions for test-builder.
 #
+# The name matters: Docker looks for <Dockerfile>.dockerignore beside the Dockerfile
+# and for .dockerignore in the root of the context. As docker/.dockerignore this file
+# was never read.
+#
 # .env, config/ and uploads/ are intentionally excluded from the image.
 # They are deployed separately and mounted as volumes from the host:
 #   /srv/data/<project>/uploads -> /app/uploads (rw)

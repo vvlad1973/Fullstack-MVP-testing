@@ -18,7 +18,8 @@ import type { User } from "@shared/schema";
 import { sendReviewInviteEmail } from "../email";
 import { appBaseUrl } from "../config";
 import { isReservedEmail, RESERVED_EMAIL } from "./access";
-import { logger } from "../logger";
+import { audit, logger } from "../logger";
+import { maskEmail } from "../utils/mask-email";
 
 /**
  * Кого приглашаем. Либо адрес — тогда учётка находится или заводится, — либо
@@ -153,6 +154,7 @@ export async function inviteReviewers(opts: ReviewInviteOptions): Promise<Review
         await storage.upsertTestAccessGrant({
           testId, userId: user.id, accessLevel: "review", grantedBy: actorId,
         });
+        audit.accessGrant("test", testId, user.id, "review");
       }
 
       const raw = randomBytes(32).toString("hex");
@@ -187,7 +189,7 @@ export async function inviteReviewers(opts: ReviewInviteOptions): Promise<Review
       else report.invited += 1;
     } catch (error) {
       logger.error(
-        `Review invite failed for ${row.email ?? row.userId}: ${(error as Error).message}`,
+        `Review invite failed for ${row.userId ?? (row.email ? maskEmail(row.email) : "?")}: ${(error as Error).message}`,
         "review",
       );
       report.failed.push({ email: row.email ?? row.userId ?? "", reason: (error as Error).message });

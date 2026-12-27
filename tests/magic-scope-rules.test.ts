@@ -36,6 +36,12 @@ describe("matchMagicScopeRule", () => {
     expect(m?.params.attemptId).toBe("a1");
   });
 
+  it("binds the request for all screen templates to the test", () => {
+    const m = matchMagicScopeRule("GET", "/api/tests/t1/screen-templates");
+    expect(m?.rule.bind).toBe("test");
+    expect(m?.params).toEqual({ testId: "t1" });
+  });
+
   it("captures both segments of the screen-template path", () => {
     const m = matchMagicScopeRule("GET", "/api/tests/t1/screen-template/question");
     expect(m?.rule.bind).toBe("test");

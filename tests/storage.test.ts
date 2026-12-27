@@ -680,12 +680,6 @@ describe("DatabaseStorage — password reset tokens", () => {
     setupSelectReturning([]);
     expect(await storage.getPasswordResetToken("wrong")).toBeUndefined();
   });
-
-  it("markTokenAsUsed — calls update", async () => {
-    setupUpdateReturning(dbToken);
-    await storage.markTokenAsUsed("tok1");
-    expect(dbMock.update).toHaveBeenCalled();
-  });
 });
 
 // ─────────────────────────────────────────────────────────────────────────────

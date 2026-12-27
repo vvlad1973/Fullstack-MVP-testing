@@ -176,7 +176,8 @@ describe("anonymizeClone", () => {
     const first = await image();
     await run();
     expect(await image()).toEqual(first);
-  });
+    // Thirteen people are encrypted twice: scrypt alone takes about as long as the default limit.
+  }, 30_000);
 
   it.each([
     ["текущая база не та, что названа", { database: "stand" }],

@@ -29,7 +29,7 @@ const { storageMock, emailMock } = vi.hoisted(() => {
     getRecentTokensCount: vi.fn(),
     createPasswordResetToken: vi.fn(),
     getPasswordResetToken: vi.fn(),
-    markTokenAsUsed: vi.fn(),
+    consumePasswordResetToken: vi.fn(),
   };
   const emailMock = { sendPasswordResetEmail: vi.fn() };
   return { storageMock, emailMock };
@@ -122,19 +122,11 @@ describe("POST /api/auth/login (coverage)", () => {
 describe("POST /api/auth/logout (coverage)", () => {
   beforeEach(() => { vi.clearAllMocks(); });
 
-  it("looks up the user when a session exists and still succeeds", async () => {
-    storageMock.getUser.mockResolvedValue(baseUser);
+  it("ends the session without asking the database who it was", async () => {
     const res = await request(makeApp()).post("/api/auth/logout").set("x-test-user", "u1");
     expect(res.status).toBe(200);
     expect(res.body.success).toBe(true);
-    expect(storageMock.getUser).toHaveBeenCalledWith("u1");
-  });
-
-  it("swallows a getUser failure during logout", async () => {
-    storageMock.getUser.mockRejectedValue(new Error("db"));
-    const res = await request(makeApp()).post("/api/auth/logout").set("x-test-user", "u1");
-    expect(res.status).toBe(200);
-    expect(res.body.success).toBe(true);
+    expect(storageMock.getUser).not.toHaveBeenCalled();
   });
 });
 
@@ -249,19 +241,9 @@ describe("POST /api/auth/reset-password (coverage)", () => {
     expect(res.body.error).toMatch(/expired/);
   });
 
-  it("succeeds without activating when the user is missing after reset", async () => {
-    storageMock.getPasswordResetToken.mockResolvedValue(activeToken);
-    storageMock.updateUserPassword.mockResolvedValue(undefined);
-    storageMock.markTokenAsUsed.mockResolvedValue(undefined);
-    storageMock.getUser.mockResolvedValue(undefined); // user gone -> `user &&` false
-    const res = await request(makeApp()).post("/api/auth/reset-password").send({ token: "good", newPassword: "newpass123" });
-    expect(res.status).toBe(200);
-    expect(storageMock.updateUser).not.toHaveBeenCalled();
-  });
-
   it("returns 500 when updating the password throws", async () => {
     storageMock.getPasswordResetToken.mockResolvedValue(activeToken);
-    storageMock.updateUserPassword.mockRejectedValue(new Error("boom"));
+    storageMock.consumePasswordResetToken.mockRejectedValue(new Error("boom"));
     const res = await request(makeApp()).post("/api/auth/reset-password").send({ token: "good", newPassword: "newpass123" });
     expect(res.status).toBe(500);
     expect(res.body.error).toBe("Failed to reset password");
@@ -280,7 +262,7 @@ describe("POST /api/auth/change-password (coverage)", () => {
       .set("x-test-user", "u1")
       .send({ currentPassword: "old", newPassword: "abc" });
     expect(res.status).toBe(400);
-    expect(res.body.error).toMatch(/6 characters/);
+    expect(res.body.error).toMatch(/8 characters/);
   });
 
   it("treats a session whose user no longer exists as anonymous", async () => {
@@ -333,7 +315,7 @@ describe("POST /api/auth/complete-first-login (coverage)", () => {
     const res = await request(makeApp()).post("/api/auth/complete-first-login")
       .set("x-test-user", "u1").send({ newPassword: "abc", gdprConsent: true });
     expect(res.status).toBe(400);
-    expect(res.body.error).toMatch(/6 characters/);
+    expect(res.body.error).toMatch(/8 characters/);
   });
 
   it("completes with password + gdpr consent and activates a pending user", async () => {
@@ -352,16 +334,27 @@ describe("POST /api/auth/complete-first-login (coverage)", () => {
     }));
   });
 
-  it("completes without a password and without gdpr consent (active user)", async () => {
-    const user = { ...baseUser, mustChangePassword: true, gdprConsent: false, status: "active" };
-    storageMock.getUser.mockResolvedValueOnce(user).mockResolvedValueOnce({ ...user, mustChangePassword: false });
+  it.each([
+    ["the temporary password is not replaced", { mustChangePassword: true, gdprConsent: true }, { gdprConsent: true }, "password_required"],
+    ["the consent is not given", { mustChangePassword: false, gdprConsent: false }, {}, "consent_required"],
+    ["the consent is not a plain yes", { mustChangePassword: false, gdprConsent: false }, { gdprConsent: "true" }, "consent_required"],
+    ["only the password is sent", { mustChangePassword: true, gdprConsent: false }, { newPassword: "goodpass1" }, "consent_required"],
+  ])("returns 400 and changes nothing when %s", async (_name, state, body, code) => {
+    storageMock.getUser.mockResolvedValue({ ...baseUser, ...state });
+    const res = await request(makeApp()).post("/api/auth/complete-first-login").set("x-test-user", "u1").send(body);
+    expect(res.status).toBe(400);
+    expect(res.body.code).toBe(code);
+    expect(storageMock.updateUserPassword).not.toHaveBeenCalled();
+    expect(storageMock.updateUser).not.toHaveBeenCalled();
+  });
+
+  it("does not ask again for the consent that was given earlier", async () => {
+    storageMock.getUser.mockResolvedValue({ ...baseUser, mustChangePassword: true, gdprConsent: true });
+    storageMock.updateUserPassword.mockResolvedValue(undefined);
     storageMock.updateUser.mockResolvedValue(undefined);
     const res = await request(makeApp()).post("/api/auth/complete-first-login")
-      .set("x-test-user", "u1").send({});
+      .set("x-test-user", "u1").send({ newPassword: "goodpass1" });
     expect(res.status).toBe(200);
-    expect(storageMock.updateUserPassword).not.toHaveBeenCalled();
-    const patch = storageMock.updateUser.mock.calls[0][1];
-    expect(patch).toEqual({ mustChangePassword: false }); // no gdpr fields, no status change
   });
 
   it("returns 500 when the update throws", async () => {

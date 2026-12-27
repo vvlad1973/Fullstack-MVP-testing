@@ -41,7 +41,6 @@ import { describeFeasibilityState } from "@/features/content-protection/issue-te
 import { ReplayView } from "@/features/sim-replay/replay-view";
 import { collectPackageTraces, packageRunReplay, type PackageRunReplay } from "@/features/sim-replay/package-run";
 import { protocolTime } from "@shared/sim/protocol-rows";
-import "./debug-player.css";
 import { formatPercent, formatPointsOf } from "@shared/text/points";
 
 type TabId = "review" | "score" | "protocol" | "draw" | "scales" | "results" | "state" | "lms";

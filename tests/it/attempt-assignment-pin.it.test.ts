@@ -76,7 +76,8 @@ describe("createAttempt — assignment pin (PRD-31 FR-12)", () => {
     const testId = randomUUID();
     const first = randomUUID();
     const second = randomUUID();
-    await storage.createAttempt(attemptRow({ userId, testId, assignmentId: first }));
+    // Finished: a learner has at most one open attempt of a test (FIX-008).
+    await storage.createAttempt(attemptRow({ userId, testId, assignmentId: first, finishedAt: new Date() }));
     await storage.createAttempt(attemptRow({ userId, testId, assignmentId: second }));
 
     const rows = await storage.getAttemptsByUserAndTest(userId, testId);

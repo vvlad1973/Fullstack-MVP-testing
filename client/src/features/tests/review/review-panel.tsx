@@ -27,7 +27,6 @@ import { ReviewApprovalBlock, ReviewApprovalLegend } from "./review-approval-blo
 import { ReviewTab } from "./review-tab";
 import { useReviewApprovals } from "./use-review-approvals";
 import type { ReviewApprovalsView } from "./review-approval-api";
-import "./review-panel.css";
 
 export interface ReviewPanelProps {
   testId: string;

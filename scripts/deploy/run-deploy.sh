@@ -7,7 +7,7 @@
 #
 # Every argument is passed through to deploy.sh untouched — see its header for the
 # option list (--clone-from, --init-db-from, --reset-db, --domain, --certbot-email,
-# --seed-admin, --seed-admin-password-b64).
+# --bind, --seed-admin, --seed-admin-password-b64).
 
 set -euo pipefail
 

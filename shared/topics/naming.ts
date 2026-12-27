@@ -36,12 +36,13 @@ export function normalizeTopicName(name: string): string {
  *
  * @param name - the wanted name.
  * @param taken - normalized names already used by the owner.
+ * @param mark - the word before the number; an empty one leaves the number alone: «name (2)».
  * @returns `name` itself when it is free, otherwise the first free «name (импорт N)».
  */
-export function freeTopicName(name: string, taken: ReadonlySet<string>): string {
+export function freeTopicName(name: string, taken: ReadonlySet<string>, mark = "импорт"): string {
   if (!taken.has(normalizeTopicName(name))) return name;
   for (let n = 2; ; n++) {
-    const candidate = `${name} (импорт ${n})`;
+    const candidate = `${name} (${mark ? `${mark} ` : ""}${n})`;
     if (!taken.has(normalizeTopicName(candidate))) return candidate;
   }
 }

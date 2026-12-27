@@ -22,6 +22,8 @@ const m = vi.hoisted(() => ({
   sendAssignmentEmail: vi.fn(),
   revokeTokens: vi.fn(),
   createToken: vi.fn(),
+  setDelivery: vi.fn(),
+  failQueued: vi.fn(),
 }));
 
 vi.mock("../server/logger", () => ({
@@ -35,11 +37,15 @@ vi.mock("../server/storage", () => ({
   storage: {
     revokeAssignmentAccessTokensByAssignmentAndUser: m.revokeTokens,
     createAssignmentAccessToken: m.createToken,
+    setAssignmentLinkDelivery: m.setDelivery,
+    failQueuedAssignmentLinks: m.failQueued,
   },
 }));
 
 // eslint-disable-next-line import/first -- import after vi.mock
-import { deliverAssignmentLink, resendTokenExpiry, resolveAssignmentTokenExpiry } from "../server/services/assignment-link";
+import {
+  deliverAssignmentLink, failLettersLeftWaiting, issueAssignmentLetter, resendTokenExpiry, resolveAssignmentTokenExpiry, sendAssignmentLetter,
+} from "../server/services/assignment-link";
 
 /** The plan's canonical call: a plain learner receiving a fresh assignment. */
 const base = {
@@ -130,6 +136,49 @@ describe("deliverAssignmentLink", () => {
     const stored = m.createToken.mock.calls[0][0] as { tokenHash: string };
     expect(stored.tokenHash).toHaveLength(64);
     expect(stored.tokenHash).not.toBe(rawToken);
+  });
+});
+
+describe("исход письма хранится у ссылки", () => {
+  const stored = () => m.createToken.mock.calls[0][0] as { tokenHash: string; delivery: string };
+
+  it("ссылка выпускается с письмом в очереди и ждёт отправки", async () => {
+    const letter = await issueAssignmentLetter(base);
+    expect(stored().delivery).toBe("queued");
+    expect(m.sendAssignmentEmail).not.toHaveBeenCalled();
+
+    expect(await sendAssignmentLetter(letter!)).toBe(true);
+    expect(m.setDelivery).toHaveBeenCalledWith(stored().tokenHash, "sent");
+  });
+
+  it.each([
+    ["отказ почты", () => m.sendAssignmentEmail.mockResolvedValue(false)],
+    ["сбой отправки", () => m.sendAssignmentEmail.mockRejectedValue(new Error("lost"))],
+  ])("%s — письмо не отправлено", async (_case, break_) => {
+    break_();
+    expect((await deliverAssignmentLink(base)).delivered).toBe(false);
+    expect(m.setDelivery).toHaveBeenCalledWith(stored().tokenHash, "failed");
+  });
+
+  it("не записанный исход не отменяет ушедшее письмо", async () => {
+    m.setDelivery.mockRejectedValue(new Error("db"));
+    expect((await deliverAssignmentLink(base)).delivered).toBe(true);
+    expect(m.error).toHaveBeenCalled();
+  });
+
+  it("при запуске письма прошлой работы помечены неотправленными, и журнал это говорит", async () => {
+    m.failQueued.mockResolvedValue(0);
+    await failLettersLeftWaiting();
+    expect(m.warn).not.toHaveBeenCalled();
+    m.failQueued.mockResolvedValue(3);
+    await failLettersLeftWaiting();
+    expect(m.warn).toHaveBeenCalledWith(expect.stringContaining("3"), "assignments");
+  });
+
+  it("у письма без ссылки отмечать нечего", async () => {
+    m.mayReceive.mockResolvedValue(false);
+    await deliverAssignmentLink(base);
+    expect(m.setDelivery).not.toHaveBeenCalled();
   });
 });
 

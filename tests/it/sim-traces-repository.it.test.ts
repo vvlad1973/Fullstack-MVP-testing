@@ -119,7 +119,7 @@ describe("чтение следа (П6, задача 1)", () => {
   const R2 = "2026-12-25T11:00:00.000Z";
 
   beforeEach(async () => {
-    await h.current!.client.exec("INSERT INTO attempts (id, user_id, test_id, variant_json, started_at) VALUES ('a2', 'u1', 't1', '{}', now())");
+    await h.current!.client.exec("INSERT INTO attempts (id, user_id, test_id, variant_json, started_at) VALUES ('a2', 'u2', 't1', '{}', now())");
     await repo.storeChunk(chunk({ seq: 2, final: true, truncated: true, body: Buffer.from([9]) }));
     await repo.storeChunk(chunk({ seq: 0, body: Buffer.from([7, 7]) }));
     await repo.storeChunk(chunk({ attemptId: "a2", runStartedAt: R2, encoding: "json", body: Buffer.from("{}") }));

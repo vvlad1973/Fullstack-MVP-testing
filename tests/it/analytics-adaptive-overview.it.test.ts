@@ -97,7 +97,7 @@ beforeAll(async () => { h.current = await createHarness(); });
 afterAll(async () => { await h.current!.close(); });
 beforeEach(async () => {
   await h.current!.reset();
-  await insert(users as never, { id: ADMIN, email: "admin@x.y", passwordHash: "x", name: ADMIN });
+  await insert(users as never, { id: ADMIN, email: "admin@x.y", passwordHash: "x", gdprConsent: true, mustChangePassword: false, name: ADMIN });
   await insert(userRoles as never, { id: randomUUID(), userId: ADMIN, role: "administrator" });
 });
 

@@ -9,6 +9,7 @@
  * test's mode delivers.
  */
 import type { Test, TestScenario, TestSection } from "@shared/schema";
+import { groupBy } from "../utils/group-by";
 import { deliverySections, isScenarioSection } from "./test-snapshot";
 
 /** The size of a test as the lists show it. */
@@ -51,11 +52,5 @@ export function testContentCount(
  * @param items - items of several tests, each test's in the author's order.
  */
 export function scenariosByTest(items: TestScenario[]): Map<string, TestScenario[]> {
-  const byTest = new Map<string, TestScenario[]>();
-  for (const item of items) {
-    const own = byTest.get(item.testId);
-    if (own) own.push(item);
-    else byTest.set(item.testId, [item]);
-  }
-  return byTest;
+  return groupBy(items, (item) => item.testId);
 }

@@ -44,7 +44,10 @@ const { storageMock, sendEmailMock } = vi.hoisted(() => ({
   sendEmailMock: vi.fn(),
 }));
 
-vi.mock("../server/storage", () => ({ storage: storageMock }));
+vi.mock("../server/storage", async () => {
+  const { peopleStorage } = await import("./helpers/people-storage-mock");
+  return { storage: Object.assign(storageMock, { ...peopleStorage(() => storageMock as any), ...storageMock }) };
+});
 vi.mock("../server/email", () => ({
   sendInviteEmail: sendEmailMock,
   sendPasswordResetEmail: sendEmailMock,
@@ -185,14 +188,14 @@ describe("POST /api/users — create branches", () => {
 
   it("returns 400 for an invalid role in roles[]", async () => {
     const res = await asAuthor(request(makeApp()).post("/api/users")
-      .send({ email: "x@test.com", password: "pass123", roles: ["superhacker"] }));
+      .send({ email: "x@test.com", password: "passw123", roles: ["superhacker"] }));
     expect(res.status).toBe(400);
     expect(res.body.error).toBe("Invalid role in request");
   });
 
   it("returns 403 when actor exceeds the assignment ceiling (manager -> author)", async () => {
     const res = await asManager(request(makeApp()).post("/api/users")
-      .send({ email: "x@test.com", password: "pass123", role: "author" }));
+      .send({ email: "x@test.com", password: "passw123", role: "author" }));
     expect(res.status).toBe(403);
     expect(res.body.error).toBe("Forbidden");
     expect(res.body.reason).toBeTruthy();
@@ -203,7 +206,7 @@ describe("POST /api/users — create branches", () => {
     storageMock.getUserByEmail.mockResolvedValue(undefined);
     storageMock.createUser.mockResolvedValue({ ...targetUser, id: "u1" });
     const res = await asAuthor(request(makeApp()).post("/api/users")
-      .send({ email: "new@test.com", password: "pass123", roles: ["author", "learner"] }));
+      .send({ email: "new@test.com", password: "passw123", roles: ["author", "learner"] }));
     expect(res.status).toBe(201);
     expect(res.body.roles).toEqual(["author", "learner"]);
     expect(storageMock.setUserRoles).toHaveBeenCalledWith("u1", ["author", "learner"], "author1");
@@ -213,7 +216,7 @@ describe("POST /api/users — create branches", () => {
     storageMock.getUserByEmail.mockResolvedValue(undefined);
     storageMock.createUser.mockRejectedValue(new Error("insert failed"));
     const res = await asAuthor(request(makeApp()).post("/api/users")
-      .send({ email: "new@test.com", password: "pass123" }));
+      .send({ email: "new@test.com", password: "passw123" }));
     expect(res.status).toBe(500);
     expect(res.body.error).toBe("Failed to create user");
   });
@@ -292,10 +295,19 @@ describe("PUT /api/users/:id/roles", () => {
 // POST /:id/reset-password — short password, 404, 500
 // ─────────────────────────────────────────────────────────────────────────────
 describe("POST /api/users/:id/reset-password — branches", () => {
-  it("returns 400 when password is shorter than 6 chars", async () => {
+  it("returns 400 when password is shorter than 8 chars", async () => {
     const res = await asAuthor(request(makeApp()).post("/api/users/target1/reset-password").send({ newPassword: "123" }));
     expect(res.status).toBe(400);
-    expect(res.body.error).toMatch(/at least 6/i);
+    expect(res.body.error).toMatch(/at least 8/i);
+  });
+
+  it("holds a created account to the same rule", async () => {
+    for (const [password, code] of [["abcdef1", "password_too_short"], ["пароль и пробел", "password_bad_characters"]]) {
+      const res = await asAuthor(request(makeApp()).post("/api/users").send({ email: "new@test.com", password }));
+      expect(res.status, password).toBe(400);
+      expect(res.body.code).toBe(code);
+    }
+    expect(storageMock.createUser).not.toHaveBeenCalled();
   });
 
   it("returns 404 when target user is missing", async () => {
@@ -634,7 +646,7 @@ describe("reserved superadmin address", () => {
 
   it("administrator and manager may not create an account with it", async () => {
     for (const actor of [asAuthor, asManager]) {
-      const res = await actor(request(makeApp()).post("/api/users").send({ email: reserved, password: "pass123" }));
+      const res = await actor(request(makeApp()).post("/api/users").send({ email: reserved, password: "passw123" }));
       expect(res.status).toBe(403);
       expect(res.body.code).toBe("reserved_email");
     }
@@ -646,7 +658,7 @@ describe("reserved superadmin address", () => {
     storageMock.updateUser.mockResolvedValue(targetUser);
     expect((await asSuper(request(makeApp()).put("/api/users/target1").send({ email: reserved }))).status).toBe(200);
     expect((await asSuper(request(makeApp()).post("/api/users")
-      .send({ email: reserved, password: "pass123" }))).status).toBe(201);
+      .send({ email: reserved, password: "passw123" }))).status).toBe(201);
 
     storageMock.createUser.mockClear();
     const external = await asSuper(request(makeApp()).post("/api/users").send({ email: reserved, isExternal: true }));

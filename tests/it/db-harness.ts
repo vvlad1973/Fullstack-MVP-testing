@@ -4,29 +4,30 @@
  * exercise the REAL DAL and SQL — transactions, FK cascades, predicate
  * correctness and round-trips — which the mock-based unit suite cannot cover.
  *
- * The schema applied is the production-faithful DDL exported from
- * `shared/schema.ts` (`tests/it/schema.sql`), NOT the `migrations/*.sql` files:
- * the deploy reconciles the database to `schema.ts` via `drizzle-kit push`, so
- * migration-only objects are dropped and running the migrations would test a
- * schema that does not match production.
+ * The schema is built the way a deploy builds it: the versioned migrations under
+ * `drizzle/`, applied in journal order by the same drizzle-orm migrator that
+ * `scripts/db/migrate.ts` runs. That includes what the drizzle model cannot
+ * express (the expression index of 0029, the role check of 0005), so a constraint
+ * the production database enforces is enforced here too. Nothing has to be
+ * regenerated: a new column needs its migration, and without one the parity test
+ * (`tests/storage/schema-migration-parity.test.ts`) names it.
  *
- * Regenerate the schema after any change to `shared/schema.ts`:
- *   npx drizzle-kit export --sql | grep -v '^DATABASE_URL:' > tests/it/schema.sql
+ * Rows written by data migrations are cleared, so every test starts empty.
  *
  * Fidelity caveat: pglite does NOT populate `result.rowCount` for a DELETE/UPDATE
  * without RETURNING (node-postgres does). Assert on observable side effects, or
  * test DAL methods that use `.returning().length`; a few storage methods still
  * read `.rowCount` and will read 0 here.
  */
-import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { PGlite } from "@electric-sql/pglite";
 import { drizzle } from "drizzle-orm/pglite";
+import { migrate } from "drizzle-orm/pglite/migrator";
 import * as schema from "@shared/schema";
 
-// vitest always runs from the project root; resolve the committed schema from
-// there (import.meta.url is not a file URL under the vite transform).
-const SCHEMA_SQL = readFileSync(join(process.cwd(), "tests", "it", "schema.sql"), "utf8");
+// vitest always runs from the project root (import.meta.url is not a file URL under
+// the vite transform).
+const MIGRATIONS_FOLDER = join(process.cwd(), "drizzle");
 
 function makeDb(client: PGlite) {
   return drizzle(client, { schema });
@@ -44,14 +45,14 @@ export interface Harness {
 }
 
 /**
- * Spin up a fresh in-memory Postgres, apply the exported schema and return a
+ * Spin up a fresh in-memory Postgres, apply the migrations and return a
  * drizzle instance over it. One harness per test file (`beforeAll`), reset per
  * case (`beforeEach`).
  */
 export async function createHarness(): Promise<Harness> {
   const client = new PGlite();
-  await client.exec(SCHEMA_SQL);
   const db = makeDb(client);
+  await migrate(db, { migrationsFolder: MIGRATIONS_FOLDER });
 
   const { rows } = await client.query<{ tablename: string }>(
     "SELECT tablename FROM pg_tables WHERE schemaname = 'public'",

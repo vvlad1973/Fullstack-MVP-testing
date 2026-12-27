@@ -30,23 +30,15 @@ export async function buildPeople(): Promise<{
   notStarted: number;
   newUsers7d: number;
 }> {
-  const assignments = await storage.getAllAssignments();
   const now = Date.now();
+  const [assignments, newUsers7d] = await Promise.all([
+    storage.getAssignmentStarts(),
+    storage.countUsersCreatedSince(new Date(now - NEW_USER_WINDOW_DAYS * 24 * 60 * 60 * 1000)),
+  ]);
   const active = assignments.filter(
     (a) => a.dueDate === null || endOfCalendarDay(a.dueDate).getTime() >= now,
   );
-
-  const personal = active.filter((a) => a.userId !== null);
-  const started = await Promise.all(
-    personal.map(
-      async (a) => (await storage.getAttemptsByUserAndTest(a.userId as string, a.testId)).length > 0,
-    ),
-  );
-  const notStarted = started.filter((hasAttempt) => !hasAttempt).length;
-
-  const cutoff = now - NEW_USER_WINDOW_DAYS * 24 * 60 * 60 * 1000;
-  const users = await storage.getUsers();
-  const newUsers7d = users.filter((u) => new Date(u.createdAt).getTime() >= cutoff).length;
+  const notStarted = active.filter((a) => a.userId !== null && !a.started).length;
 
   return { activeAssignments: active.length, notStarted, newUsers7d };
 }

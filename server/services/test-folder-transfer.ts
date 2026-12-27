@@ -14,6 +14,7 @@
 
 import { ancestorChain, type FolderAccessLevel, type FolderNode } from "@shared/access";
 import type { TestFolderAccessGrant } from "@shared/schema";
+import { audit } from "../logger";
 import { storage } from "../storage";
 import { loadTestFolderNodes } from "./test-folder-access";
 
@@ -132,10 +133,12 @@ export async function materializeInheritedGrants(
       await storage.upsertTestAccessGrant({
         testId: subject.id, userId: g.userId, accessLevel: g.accessLevel, grantedBy: actorId,
       });
+      audit.accessGrant("test", subject.id, g.userId, g.accessLevel);
     } else {
       await storage.upsertTestFolderGrant({
         folderId: subject.id, userId: g.userId, accessLevel: g.accessLevel, grantedBy: actorId,
       });
+      audit.accessGrant("testFolder", subject.id, g.userId, g.accessLevel);
     }
   }
 }

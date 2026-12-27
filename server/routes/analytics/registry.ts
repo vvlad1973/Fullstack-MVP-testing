@@ -39,7 +39,7 @@ const SORTS: ObservationSort[] = [
  * У импортированного прохождения группа приехала с выгрузкой (`scorm_attempts.group_id`) и
  * членство не спрашивается: участник там может быть не заведён вовсе (PRD-54).
  *
- * Справочники читаются поимённо, по тем участникам и группам, что попали в порцию: читать всё
+ * Справочники читаются одним запросом каждый, по тем участникам и группам, что попали в порцию: читать всё
  * членство инсталляции ради двадцати пяти строк — то самое чтение таблицы целиком, от которого
  * реестр и ушёл.
  */
@@ -55,20 +55,18 @@ async function groupsOfPage(
       rows.map(row => row.groupId).filter((id): id is string => !!id),
     )];
     const ownNames = new Map(
-      (await Promise.all(ownGroupIds.map(id => storage.getGroup(id))))
-        .filter((group): group is NonNullable<typeof group> => !!group)
-        .map(group => [group.id, group.name]),
+      ownGroupIds.length > 0
+        ? (await storage.getGroupsByIds(ownGroupIds)).map(group => [group.id, group.name])
+        : [],
     );
 
     const userIds = [...new Set(
       rows.filter(row => !row.groupId).map(row => row.userId).filter((id): id is string => !!id),
     )];
-    const membership = new Map(
-      await Promise.all(userIds.map(async id => [
-        id,
-        (await storage.getUserGroups(id)).map(group => group.name),
-      ] as const)),
-    );
+    const membership = new Map<string, string[]>();
+    for (const { userId, groupName } of userIds.length > 0 ? await storage.getGroupMemberships(userIds) : []) {
+      membership.set(userId, [...(membership.get(userId) ?? []), groupName]);
+    }
 
     // Группы строки — по алфавиту: первая из них и есть ключ сортировки по колонке «Группа»
     // (`selectObservations`), и строка, вставшая по «Альфе», должна начинаться с неё.
@@ -134,6 +132,21 @@ async function attemptOrdinals(
   return out;
 }
 
+/**
+ * A whole number of the address: how many rows to give, or from which one to start.
+ *
+ * @param raw Value of the query parameter; absent means the default.
+ * @param fallback The default.
+ * @param min The smallest value that makes sense.
+ * @returns The number, or `null` when the parameter is present but is not such a number.
+ */
+function wholeNumber(raw: unknown, fallback: number, min: number): number | null {
+  if (raw === undefined) return fallback;
+  if (typeof raw !== "string" || !/^\d{1,9}$/.test(raw)) return null;
+  const value = Number(raw);
+  return value >= min ? value : null;
+}
+
 // GET /api/analytics/org-values — оргзначения для окна отбора (FR-06b).
 // Под правом аналитики, а не пользователей: оценщику нужны значения для отбора, а читать карточки
 // людей ему не обязательно. Отдаются значения и число употреблений — людей здесь нет.
@@ -149,9 +162,12 @@ router.get("/org-values", requirePermission("analytics.read"), async (_req: Requ
 // GET /api/analytics/registry — порция прохождений и общее их число
 router.get("/registry", requirePermission("analytics.read"), async (req: Request, res: Response) => {
   try {
+    const size = wholeNumber(req.query.limit, DEFAULT_LIMIT, 1);
+    if (size === null) return res.status(400).json({ error: "Invalid limit", field: "limit" });
+    const offset = wholeNumber(req.query.offset, 0, 0);
+    if (offset === null) return res.status(400).json({ error: "Invalid offset", field: "offset" });
+    const limit = Math.min(size, MAX_LIMIT);
     const scope = await analyticsScope(req);
-    const limit = Math.min(Number(req.query.limit) || DEFAULT_LIMIT, MAX_LIMIT);
-    const offset = Math.max(Number(req.query.offset) || 0, 0);
 
     // Условия отбора — общим разбором (`observation-query`): выгрузка книги читает их тем же
     // правилом, и число строк в ней совпадает с «всего» реестра.
@@ -175,14 +191,10 @@ router.get("/registry", requirePermission("analytics.read"), async (req: Request
       scope,
     );
 
-    // Названия тестов спрашиваются поимённо: в порции их единицы, а весь справочник ради
+    // Названия спрашиваются только у тестов порции: в ней их единицы, а весь справочник ради
     // двадцати пяти строк — то самое чтение таблицы целиком, от которого ушли.
     const testIdsInPage = [...new Set(page.rows.map(r => r.testId).filter((id): id is string => !!id))];
-    const titles = new Map(
-      (await Promise.all(testIdsInPage.map(id => storage.getTest(id))))
-        .filter((test): test is NonNullable<typeof test> => !!test)
-        .map(test => [test.id, test.title]),
-    );
+    const titles = await storage.getTestTitles(testIdsInPage);
 
     const groups = await groupsOfPage(page.rows);
     const ordinals = await attemptOrdinals(page.rows);

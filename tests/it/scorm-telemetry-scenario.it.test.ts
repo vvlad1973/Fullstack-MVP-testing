@@ -77,6 +77,41 @@ beforeEach(async () => {
   expect((await send("start", { attemptNumber: 1 })).status).toBe(200);
 });
 
+describe("a repeated answer (FIX-026)", () => {
+  const count = async () => Number((await rows<{ n: string }>("SELECT count(*) AS n FROM scorm_answers"))[0].n);
+
+  it("the same event number is stored once, and the package is told the answer is in", async () => {
+    const event = answer({ eventId: "e-1" });
+    expect((await send("answer", event)).body).toEqual({ success: true });
+    const repeated = await send("answer", event);
+    expect(repeated.status).toBe(200);
+    expect(repeated.body).toEqual({ success: true });
+    expect(await count()).toBe(1);
+  });
+
+  it("two copies sent at once are stored once", async () => {
+    const event = answer({ eventId: "e-1" });
+    const both = await Promise.all([send("answer", event), send("answer", event)]);
+    expect(both.map((r) => r.status)).toEqual([200, 200]);
+    expect(await count()).toBe(1);
+  });
+
+  it("different numbers and answers without a number are separate answers", async () => {
+    for (const extra of [{ eventId: "e-1" }, { eventId: "e-2" }, {}, {}]) {
+      expect((await send("answer", answer(extra))).status).toBe(200);
+    }
+    expect(await count()).toBe(4);
+  });
+
+  it.each([["too long", "x".repeat(65)], ["not a string", 7], ["empty", ""], ["blank", "  "]])(
+    "a number that is %s is dropped, the answer is kept",
+    async (_name, eventId) => {
+      expect((await send("answer", answer({ eventId }))).status).toBe(200);
+      expect(await rows("SELECT event_id FROM scorm_answers")).toEqual([{ event_id: null }]);
+    },
+  );
+});
+
 describe("telemetry of a scenario passage on the real schema", () => {
   it("stores an answer keyed by the scenario item", async () => {
     const res = await send("answer", answer({ topicId: ITEM_KEY, questionType: "simulation" }));

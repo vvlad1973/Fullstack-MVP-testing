@@ -11,7 +11,7 @@
 
 import { drizzle, type NodePgDatabase } from "drizzle-orm/node-postgres";
 import pg from "pg";
-import { AsyncLocalStorage } from "node:async_hooks";
+import { transactionContext } from "./transaction-context";
 import * as schema from "@shared/schema";
 import { logger } from "./logger";
 import { config } from "./config";
@@ -19,7 +19,6 @@ import { config } from "./config";
 const { Pool } = pg;
 
 /** Database connection state tracking. */
-let isConnected = false;
 let connectionAttempts = 0;
 const MAX_RECONNECT_ATTEMPTS = 10;
 const RECONNECT_DELAY_MS = 3000;
@@ -42,11 +41,9 @@ function getPool(): pg.Pool {
   // Prevent unhandled exceptions when an idle client disconnects.
   pool.on("error", (err) => {
     logger.error("Unexpected error on idle client: " + err.message, "db");
-    isConnected = false;
   });
   pool.on("connect", () => {
     logger.info("New database client connected", "db");
-    isConnected = true;
     connectionAttempts = 0;
   });
   pool.on("remove", () => {
@@ -65,34 +62,14 @@ export async function checkDatabaseHealth(): Promise<boolean> {
     const client = await getPool().connect();
     try {
       await client.query("SELECT 1");
-      isConnected = true;
       return true;
     } finally {
       client.release();
     }
   } catch (error) {
-    isConnected = false;
     logger.error("Health check failed: " + (error as Error).message, "db");
     return false;
   }
-}
-
-/**
- * Returns current database connection status.
- * @returns Connection status object
- */
-export function getDatabaseStatus(): {
-  isConnected: boolean;
-  poolSize: number;
-  idleCount: number;
-  waitingCount: number;
-} {
-  return {
-    isConnected,
-    poolSize: poolInstance?.totalCount ?? 0,
-    idleCount: poolInstance?.idleCount ?? 0,
-    waitingCount: poolInstance?.waitingCount ?? 0,
-  };
 }
 
 /**
@@ -141,7 +118,6 @@ export async function closeDatabaseConnection(): Promise<void> {
   logger.info("Closing database connections...", "db");
   try {
     await poolInstance.end();
-    isConnected = false;
     poolInstance = undefined;
     logger.info("Database connections closed", "db");
   } catch (error) {
@@ -205,13 +181,7 @@ function getDb(): NodePgDatabase<typeof schema> {
   return dbInstance;
 }
 
-/**
- * Транзакция, внутри которой сейчас выполняется код. Пока она задана, КАЖДОЕ обращение к
- * {@link db} в этом асинхронном потоке идёт через неё: репозитории по-прежнему зовут глобальный
- * `db`, и обернуть многошаговую операцию в одну транзакцию можно, не меняя ни одного из них.
- * Потоки других запросов её не видят — контекст принадлежит только вызвавшему.
- */
-export const transactionContext = new AsyncLocalStorage<unknown>();
+export { transactionContext };
 
 /**
  * The Drizzle database. Backed by a lazily-created pool/instance so importing

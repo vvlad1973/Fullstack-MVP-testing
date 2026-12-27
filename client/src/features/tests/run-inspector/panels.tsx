@@ -8,8 +8,7 @@
  * кого что показано. Вкладки, которые есть ТОЛЬКО у автора («Выдача», «Шкалы»,
  * «Показатели», «Состояние», «LMS»), остаются в его странице.
  *
- * Стили общие — слой `dbg__*` из отладчика; он импортируется здесь, чтобы обе
- * страницы получали его вместе с панелями.
+ * Стили общие — слой `dbg__*` из отладчика; он подключён в `client/src/index.css`.
  */
 import { useState } from "react";
 import { Box, Button, IconButton, ProgressBar, Stack, Table, Tag, Text, type TableColumn, type Tone } from "@skillum/ui-kit";
@@ -21,7 +20,6 @@ import {
   protocolToCsv,
   type InspectorSnapshot, type ProtocolRow, type ScoreVM, type AdaptiveBar, type SimActionRow,
 } from "../debug-player/inspector-snapshot";
-import "../debug-player/debug-player.css";
 import { formatPercent, formatPointsOf, formatPointsPair, formatPointsValue } from "@shared/text/points";
 
 function qTypeIcon(type: string) {

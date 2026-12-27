@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import pg from "pg";
 import { encryptEmail, hashEmail, hashPassword } from "../../server/utils/crypto";
 import { config, initConfig } from "../../server/config";
+import { MIN_PASSWORD_LENGTH, passwordRefusal } from "../../shared/users/password-policy";
 import { loadEnv } from "../../server/config-loader.mjs";
 
 const { Pool } = pg;
@@ -57,8 +58,11 @@ function parseOptions(): Options {
     throw new Error("Admin password is required. Use --password or ADMIN_PASSWORD.");
   }
 
-  if (password.length < 6) {
-    throw new Error("Admin password must be at least 6 characters.");
+  const refusal = passwordRefusal(password);
+  if (refusal) {
+    throw new Error(refusal === "too_short"
+      ? `Admin password must be at least ${MIN_PASSWORD_LENGTH} characters.`
+      : "Admin password may contain only Latin letters, digits and signs, without spaces.");
   }
 
   if (!config.database.url) {

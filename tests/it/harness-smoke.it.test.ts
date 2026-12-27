@@ -98,3 +98,20 @@ describe("pglite harness — transaction atomicity capability", () => {
     expect(await storage.getTopics()).toHaveLength(0);
   });
 });
+
+describe("pglite harness — the schema the deploy builds, not the drizzle model", () => {
+  it("carries the unique index that lives only in migration 0029", async () => {
+    const { rows } = await h.current!.client.query(
+      "SELECT 1 FROM pg_indexes WHERE schemaname = 'public' AND indexname = 'users_external_key_idx'",
+    );
+    expect(rows).toHaveLength(1);
+  });
+
+  it("rejects a role name outside the check constraint of migration 0005", async () => {
+    const { client } = h.current!;
+    await client.query("INSERT INTO users (id, email, email_hash, name) VALUES ('u1', 'e', 'h', 'n')");
+    await expect(
+      client.query("INSERT INTO user_roles (id, user_id, role) VALUES ('r1', 'u1', 'root')"),
+    ).rejects.toThrow(/user_roles_role_check/);
+  });
+});

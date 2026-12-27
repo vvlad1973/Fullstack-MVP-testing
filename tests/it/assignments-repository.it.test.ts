@@ -19,6 +19,8 @@ vi.mock("../../server/db", () => ({
 
 // eslint-disable-next-line import/first -- must import AFTER vi.mock
 import { AssignmentsRepository } from "../../server/storage/assignments-repository";
+// eslint-disable-next-line import/first -- must import AFTER vi.mock
+import { UsersRepository } from "../../server/storage/users-repository";
 
 const repo = new AssignmentsRepository();
 const insert = (table: unknown, values: unknown) => h.current!.db.insert(table as never).values(values as never);
@@ -82,5 +84,57 @@ describe("срок ссылки назначения", () => {
     await repo.setAssignmentLinkExpiry(mine.id, day("2027-01-26"));
     expect(await repo.getAssignment(mine.id)).toMatchObject({ dueDate: day("2026-12-01"), linkExpiresAt: day("2027-01-26") });
     expect((await repo.getAssignment(other.id))?.linkExpiresAt).toBeNull();
+  });
+});
+
+describe("письма назначений", () => {
+  const link = (assignmentId: string, userId: string, delivery?: "queued") => repo.createAssignmentAccessToken({
+    assignmentId, userId, testId: "t1", tokenHash: `${assignmentId}-${userId}`, expiresAt: day("2090-01-01"), delivery,
+  });
+  const day = (value: string) => new Date(`${value}T00:00:00.000Z`);
+  const state = async (...ids: string[]) => Object.fromEntries(
+    (await repo.getAssignmentAccessTokensByAssignments(ids)).map((l) => [l.tokenHash, [l.delivery, l.revokedAt !== null]]),
+  );
+
+  it("ссылка без письма ничего о нём не говорит, исход пишется у одной ссылки", async () => {
+    await link("a1", "anna");
+    await link("a1", "boris", "queued");
+    await link("a2", "anna", "queued");
+    await repo.setAssignmentLinkDelivery("a1-boris", "sent");
+    expect(await state("a1", "a2")).toEqual({
+      "a1-anna": [null, false], "a1-boris": ["sent", false], "a2-anna": ["queued", false],
+    });
+    expect(await state()).toEqual({});
+  });
+
+  it("письма, не ушедшие до остановки, помечаются неотправленными; остальные не трогаются", async () => {
+    await link("a1", "anna");
+    await link("a1", "boris", "queued");
+    await link("a2", "anna", "queued");
+    await repo.setAssignmentLinkDelivery("a2-anna", "sent");
+    expect(await repo.failQueuedAssignmentLinks()).toBe(1);
+    expect(await state("a1", "a2")).toEqual({
+      "a1-anna": [null, false], "a1-boris": ["failed", false], "a2-anna": ["sent", false],
+    });
+  });
+
+  it("отзыв ссылок назначения оставляет ссылки названных людей", async () => {
+    for (const user of ["anna", "boris"]) await link("a1", user);
+    await repo.revokeAssignmentAccessTokensByAssignment("a1", ["anna"]);
+    expect(await state("a1")).toEqual({ "a1-anna": [null, false], "a1-boris": [null, true] });
+    await repo.revokeAssignmentAccessTokensByAssignment("a1");
+    expect((await state("a1"))["a1-anna"]).toEqual([null, true]);
+  });
+});
+
+describe("getUsersByIds", () => {
+  it("читает людей одним запросом, отсутствующих пропускает", async () => {
+    const people = new UsersRepository();
+    const select = vi.spyOn(h.current!.db, "select");
+    const found = await people.getUsersByIds(["anna", "gone", "nobody"]);
+    expect(select).toHaveBeenCalledTimes(1);
+    select.mockRestore();
+    expect(found.map((user) => user.id).sort()).toEqual(["anna", "gone"]);
+    expect(await people.getUsersByIds([])).toEqual([]);
   });
 });

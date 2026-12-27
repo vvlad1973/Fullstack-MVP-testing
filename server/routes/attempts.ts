@@ -56,6 +56,7 @@ import {
   pingSection,
   buildLeavePolicy,
   freezeLockedAnswers,
+  FREEZE_ONLY,
   type LeavePolicy,
 } from "../services/section-timer";
 import { buildResultsNav, RESULTS_NAV_ACTIONS } from "@shared/template/results-nav";
@@ -322,12 +323,18 @@ function returnTermExpiredFor(
  * leave closes (the topic, or the whole test when it has no sections). Read from the SAME
  * version the attempt plays: a snapshot published before the setting carries none and
  * reads as «off», the pre-PRD-67 freeze.
+ *
+ * @param src The attempt's delivery source, already open: a version is as heavy as its test.
+ * @param testId The test.
+ * @param sections The sections of that source.
  */
-async function leavePolicyForAttempt(snapshotId: string | null, testId: string): Promise<LeavePolicy> {
-  const src = await dataSourceForAttempt(snapshotId);
+async function leavePolicyForAttempt(
+  src: TestDataSource,
+  testId: string,
+  sections: Awaited<ReturnType<TestDataSource["getTestSections"]>>,
+): Promise<LeavePolicy> {
   const test = await src.getTest(testId);
-  if (!test) return buildLeavePolicy({ closeSectionOnLeave: false, testLimitMinutes: null, sectionLimits: new Map(), flat: false });
-  const sections = await src.getTestSections(testId);
+  if (!test) return FREEZE_ONLY;
   return buildLeavePolicy({
     closeSectionOnLeave: test.closeSectionOnLeave ?? false,
     testLimitMinutes: test.timeLimitMinutes,
@@ -2063,15 +2070,16 @@ router.post("/attempts/:attemptId/section-timer", requirePermission("attempts.ta
     // raw `test_sections` has no scenario items (`scenario:<id>`), so an item's own limit
     // went unseen and the web ran its scenario under the test limit (host parity, Г5);
     // the source also pins the limit to the version the attempt plays (PRD-15 block B).
-    const sections = await (await dataSourceForAttempt(attempt.snapshotId)).getTestSections(attempt.testId);
+    const src = await dataSourceForAttempt(attempt.snapshotId);
+    const sections = await src.getTestSections(attempt.testId);
     const limitMinutes = topicId
       ? (sections.find((s) => s.topicId === topicId)?.timeLimitMinutes ?? null)
       : null;
     // PRD-67: the leave policy is read from the version the attempt plays (snapshot or
     // live), like every other runtime setting of the attempt.
-    const policy = await leavePolicyForAttempt(attempt.snapshotId, attempt.testId);
+    const policy = await leavePolicyForAttempt(src, attempt.testId, sections);
 
-    const view = await pingSection(attempt.id, topicId, limitMinutes, runId, policy);
+    const view = await pingSection(attempt, topicId, limitMinutes, runId, policy);
     if (!view) return refuseClosedAttempt(res, attempt.id);
     res.json(view);
   } catch (error) {
@@ -2388,9 +2396,13 @@ router.post("/attempts/:attemptId/finish", requirePermission("attempts.take"), a
     // PRD-74: an attempt past its return term is graded on the answers SAVED before the
     // leave — the request body is ignored, the same freeze a locked section gets (FR-10 of
     // PRD-67). Judged on the version the attempt plays; no term = never frozen.
-    const termSrc = await dataSourceForAttempt(attempt.snapshotId);
-    const termTest = await termSrc.getTest(attempt.testId);
-    const termHours = termTest ? returnTermOf(termTest) : null;
+    // PRD-15 block B: that version also grades it, not the live bank.
+    const src = await dataSourceForAttempt(attempt.snapshotId);
+    const test = await src.getTest(attempt.testId);
+    if (!test) {
+      return res.status(404).json({ error: "Test not found" });
+    }
+    const termHours = returnTermOf(test);
     const closedByTerm = termHours !== null && returnTermExpiredFor(attempt, termHours);
     // PRD-67 FR-10: grade the answers a locked section had BEFORE its lock, whatever the
     // finishing request carries for it.
@@ -2400,12 +2412,6 @@ router.post("/attempts/:attemptId/finish", requirePermission("attempts.take"), a
       variant?.sections ?? [],
       attempt.sectionTimerJson,
     );
-    // PRD-15 block B: grade against the pinned snapshot, not the live bank.
-    const src = await dataSourceForAttempt(attempt.snapshotId);
-    const test = await src.getTest(attempt.testId);
-    if (!test) {
-      return res.status(404).json({ error: "Test not found" });
-    }
 
     const sections = await src.getTestSections(test.id);
     const sectionMap = new Map(sections.map((s) => [s.topicId, s]));

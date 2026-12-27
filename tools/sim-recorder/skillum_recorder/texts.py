@@ -251,6 +251,10 @@ def write_failed_reason(detail: str) -> str:
     return "Не удалось записать файл: " + detail
 
 
+#: The frames could not be packed for a reason that is not about the disk; details go to the log.
+BUILD_FAILED_REASON = "Не удалось собрать запись"
+
+
 def kept_line(frames: int) -> str:
     """Return ``23 кадра остались в папке записи`` (``1 кадр остался``)."""
     verb = "остался" if plural(frames, "1", "2", "5") == "1" else "остались"

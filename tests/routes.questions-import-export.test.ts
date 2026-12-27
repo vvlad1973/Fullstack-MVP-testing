@@ -73,6 +73,7 @@ const { storageMock } = vi.hoisted(() => ({
   },
 }));
 
+vi.mock("../server/db", () => ({ db: {}, runInTransaction: (work: () => Promise<unknown>) => work() }));
 vi.mock("../server/storage", () => ({ storage: storageMock }));
 
 import questionsRouter from "../server/routes/questions";

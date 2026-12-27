@@ -12,7 +12,6 @@ import { deliveredQuestionIds } from "./delivery-order";
 import { initialsOf, when } from "./review-format";
 import { useApprovalTooltip } from "./use-approval-tooltip";
 import { useReviewApprovals } from "./use-review-approvals";
-import "./review-panel.css";
 
 export interface ReviewApprovalTooltipProps {
   frameRef: RefObject<HTMLIFrameElement | null>;

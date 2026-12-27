@@ -11,10 +11,18 @@
  * facade, never imported by routes.
  */
 import { randomUUID } from "crypto";
-import { eq, and, inArray, isNull, sql } from "drizzle-orm";
+import { eq, and, gte, inArray, isNull, sql } from "drizzle-orm";
 import { db } from "../db";
 import { attempts, type Attempt, type InsertAttempt } from "@shared/schema";
 import { pickDefined } from "./shared";
+
+/** What a finished attempt ended with, as stored: an old or empty result may lack any of the values. */
+export interface AttemptOutcome {
+  userId: string;
+  mode: unknown;
+  overallPassed: unknown;
+  overallPercent: unknown;
+}
 
 /** The row a new attempt is written as — shared by a plain insert and by the replacing start. */
 function attemptValues(attempt: InsertAttempt): typeof attempts.$inferInsert {
@@ -169,6 +177,26 @@ export class AttemptsRepository {
 
   async getAllAttempts(): Promise<Attempt[]> {
     return db.select().from(attempts);
+  }
+
+  /**
+   * Outcomes of the attempts finished since the moment. Only what a summary counts by is read: the answers
+   * and the variant of an attempt are many times heavier than the row itself.
+   *
+   * @param since the start of the window
+   * @param testIds tests to look at; `null` means all of them
+   */
+  async getFinishedOutcomes(since: Date, testIds: readonly string[] | null): Promise<AttemptOutcome[]> {
+    if (testIds?.length === 0) return [];
+    return db.select({
+      userId: attempts.userId,
+      mode: sql<unknown>`${attempts.resultJson} -> 'mode'`,
+      overallPassed: sql<unknown>`${attempts.resultJson} -> 'overallPassed'`,
+      overallPercent: sql<unknown>`${attempts.resultJson} -> 'overallPercent'`,
+    }).from(attempts).where(and(
+      gte(attempts.finishedAt, since),
+      testIds ? inArray(attempts.testId, [...testIds]) : undefined,
+    ));
   }
 
   /**

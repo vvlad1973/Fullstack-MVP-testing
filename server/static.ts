@@ -1,9 +1,19 @@
+/**
+ * @module server/static
+ *
+ * Serving the built client in production. In development Vite does it (`server/vite.ts`).
+ */
 import express, { type Express } from "express";
 import fs from "fs";
 import path from "path";
 
-export function serveStatic(app: Express) {
-  const distPath = path.resolve(__dirname, "public");
+/**
+ * Serves the built client: its files and the application page for every other address.
+ *
+ * @param app the server
+ * @param distPath folder of the build
+ */
+export function serveStatic(app: Express, distPath = path.resolve(__dirname, "public")) {
   if (!fs.existsSync(distPath)) {
     throw new Error(
       `Could not find the build directory: ${distPath}, make sure to build the client first`,
@@ -29,6 +39,13 @@ export function serveStatic(app: Express) {
       },
     }),
   );
+
+  // A file of the previous build, asked for by a tab opened before the release. Answered with the page
+  // below, it would arrive as HTML with code 200, and the client could not tell that the file is gone.
+  app.use("/assets", (_req, res) => {
+    res.setHeader("Cache-Control", "no-store");
+    res.status(404).type("txt").send("Not found");
+  });
 
   // SPA fallback → index.html, always revalidated so a new deploy loads immediately.
   app.use("/{*splat}", (_req, res) => {

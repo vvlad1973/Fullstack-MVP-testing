@@ -43,6 +43,8 @@ export interface TestScoringSource {
 export interface TestScoringContext {
   /** Effective price + graded config of `question` inside this test. */
   resolve(question: Question): EffectiveScoring;
+  /** The effective price alone: unlike {@link resolve}, it does not need the body of the question. */
+  pointsOf(question: Pick<Question, "id" | "topicId" | "contentHash">): number;
   /** Effective difficulty (per-test override wins over the base, FR-34); null = «не задано» (PRD-16). */
   difficultyOf(question: Question): number | null;
   /** The raw override row, if any (editor/staleness surfaces). */
@@ -73,26 +75,33 @@ export function buildTestScoringContext(
   }
   const testDefaultPoints = test?.defaultQuestionPoints ?? null;
 
+  const resolveChain = (question: Pick<Question, "id" | "topicId" | "contentHash">): EffectiveScoring => {
+    const override = overrideByQuestion.get(question.id);
+    return resolveEffectiveScoring({
+      override: override
+        ? {
+            points: override.points,
+            scoring: override.scoringJson,
+            difficulty: override.difficulty,
+            pinnedContentHash: override.pinnedContentHash,
+          }
+        : null,
+      defaults: {
+        sectionDefaultPoints: sectionDefaultByTopic.get(question.topicId) ?? null,
+        testDefaultPoints,
+      },
+      // T-40: the question no longer carries points/scoringJson — the chain
+      // resolves from the override and the section/test defaults only.
+      questionContentHash: question.contentHash ?? null,
+    });
+  };
+
   return {
+    pointsOf: (question) => resolveChain(question).points,
+
     resolve(question: Question): EffectiveScoring {
       const override = overrideByQuestion.get(question.id);
-      const effective = resolveEffectiveScoring({
-        override: override
-          ? {
-              points: override.points,
-              scoring: override.scoringJson,
-              difficulty: override.difficulty,
-              pinnedContentHash: override.pinnedContentHash,
-            }
-          : null,
-        defaults: {
-          sectionDefaultPoints: sectionDefaultByTopic.get(question.topicId) ?? null,
-          testDefaultPoints,
-        },
-        // T-40: the question no longer carries points/scoringJson — the chain
-        // resolves from the override and the section/test defaults only.
-        questionContentHash: question.contentHash ?? null,
-      });
+      const effective = resolveChain(question);
       // «Сценарий в ИС» (Э5а): штрафы и частичное выполнение разрешаются по цепочке система →
       // тест → вопрос; в вопрос уходит полностью разрешённое значение — его читают подсчёт веба и
       // пакет. Способы оценки PRD-10 к сценарию не применяются, поэтому чужой вид отбрасывается.

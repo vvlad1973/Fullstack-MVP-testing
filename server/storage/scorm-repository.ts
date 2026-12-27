@@ -242,8 +242,19 @@ export class ScormRepository {
     return db.select().from(scormAttempts);
   }
 
-  async createScormAnswer(answer: InsertScormAnswer & { id: string }): Promise<ScormAnswer> {
-    const [created] = await db.insert(scormAnswers).values(answer).returning();
+  /**
+   * Store an answer sent by a package. A repeat of an answer already stored — the same `eventId` within the
+   * attempt — is left out; the database decides it, so two copies sent at once give one row as well.
+   *
+   * @returns The stored answer, or `undefined` for a repeat.
+   */
+  async createScormAnswer(answer: InsertScormAnswer & { id: string }): Promise<ScormAnswer | undefined> {
+    const [created] = await db.insert(scormAnswers).values(answer)
+      .onConflictDoNothing({
+        target: [scormAnswers.attemptId, scormAnswers.eventId],
+        where: sql`${scormAnswers.eventId} IS NOT NULL`,
+      })
+      .returning();
     return created;
   }
 

@@ -8,7 +8,7 @@
 #   sudo deploy.sh <project> <port> <image_tar> <node_env> \
 #        [--clone-from <source_project>] [--init-db-from <source_project>] \
 #        [--reset-db] [--domain <fqdn> --certbot-email <email>] \
-#        [--seed-admin <email> --seed-admin-password-b64 <base64>]
+#        [--seed-admin <email> --seed-admin-password-b64 <base64>] [--bind <ip>]
 #
 #   --clone-from    initialize a MISSING database by cloning another instance's one
 #                   (this is what makes an instance a "test" instance: same image,
@@ -28,6 +28,9 @@
 #                   certificate for it BEFORE the first container start
 #   --certbot-email registration/expiry-notice address for certbot (required with
 #                   --domain)
+#   --bind          address of the host the port is published on, written as TB_BIND_IP.
+#                   Without it: 127.0.0.1 with --domain (nginx on this very host is the
+#                   only way in), otherwise what the instance has now, otherwise all
 #   --seed-admin[-password-b64]
 #                   bootstrap login for a database this run created: creates the
 #                   administrator with a usable password. Skipped when the database
@@ -60,6 +63,7 @@ SITE_DOMAIN=""
 CERTBOT_EMAIL=""
 SEED_ADMIN=""
 SEED_ADMIN_PW_B64=""
+BIND_IP=""
 while [ $# -gt 0 ]; do
     case "$1" in
         --clone-from)   CLONE_FROM="${2:?--clone-from needs a source project}"; shift 2 ;;
@@ -68,6 +72,7 @@ while [ $# -gt 0 ]; do
         --anonymize)    ANONYMIZE=true; shift ;;
         --domain)       SITE_DOMAIN="${2:?--domain needs an FQDN}"; shift 2 ;;
         --certbot-email) CERTBOT_EMAIL="${2:?--certbot-email needs an address}"; shift 2 ;;
+        --bind)         BIND_IP="${2:?--bind needs an address}"; shift 2 ;;
         --seed-admin)   SEED_ADMIN="${2:?--seed-admin needs an email}"; shift 2 ;;
         --seed-admin-password-b64)
                         SEED_ADMIN_PW_B64="${2:?--seed-admin-password-b64 needs a value}"; shift 2 ;;
@@ -304,6 +309,50 @@ begin_anonymizing() {
     seal_env_file "${ENV_FILE}"
 }
 
+reload_postgres() {
+    sudo -u postgres psql -c "SELECT pg_reload_conf();" > /dev/null 2>&1 \
+        || warn "pg_hba.conf changed — reload manually: sudo systemctl reload postgresql"
+}
+# Let the containers of this instance (${DOCKER_SUBNET}) into ITS database under ITS role and
+# nowhere else. Deploys used to open every database to every role for the subnet: such a line
+# of our own subnet is replaced where it stands, everybody else's lines are left alone.
+#
+# `md5` rather than `scram-sha-256` deliberately: with a SCRAM-stored password PostgreSQL
+# performs SCRAM for an md5 line anyway.
+hba_has() {
+    awk -v db="$1" -v role="$2" -v net="${DOCKER_SUBNET}" \
+        '{ gsub(/"/, "") } $1 == "host" && $2 == db && $3 == role && $4 == net { found = 1 } END { exit !found }' "${PG_HBA}"
+}
+allow_own_subnet() {
+    local copy had_wide=false
+    hba_has all all && had_wide=true
+    if [ "${had_wide}" = false ] && hba_has "${DB_NAME}" "${DB_USER}"; then
+        ok "pg_hba.conf already allows ${DOCKER_SUBNET} to '${DB_NAME}' as '${DB_USER}'"
+        return 0
+    fi
+
+    copy="${PG_HBA}.before-${PROJECT_NAME}-$(date +%Y%m%d-%H%M%S)"
+    cp -p "${PG_HBA}" "${copy}"
+    # Written THROUGH the file: its owner and mode are PostgreSQL's business.
+    awk -v net="${DOCKER_SUBNET}" -v own="host  \"${DB_NAME}\"  \"${DB_USER}\"  ${DOCKER_SUBNET}  md5" '
+        $1 == "host" && $2 == "all" && $3 == "all" && $4 == net { if (!done) print own; done = 1; next }
+        { print }
+        END { if (!done) print own }' "${copy}" > "${PG_HBA}"
+    reload_postgres
+    ok "pg_hba.conf: ${DOCKER_SUBNET} may open '${DB_NAME}' as '${DB_USER}' (copy: ${copy})"
+
+    # Where the wide line used to work, the narrow one must work too — found out now, before
+    # anything depends on it.
+    if [ "${had_wide}" = true ] && ! docker compose run --rm -T --no-deps --user nodejs --entrypoint sh app \
+        -c 'echo "SELECT 1" > /tmp/probe.sql && node scripts/db/run-sql.cjs /tmp/probe.sql' < /dev/null > /dev/null 2>&1; then
+        cat "${copy}" > "${PG_HBA}"
+        reload_postgres
+        warn "The database did not answer with the narrow line, so pg_hba.conf is back as it was."
+        warn "  Check by hand which role and database the instance uses, then narrow it:"
+        warn "    host  \"${DB_NAME}\"  \"${DB_USER}\"  ${DOCKER_SUBNET}  md5"
+    fi
+}
+
 [ "$EUID" -ne 0 ] && error "Run with root privileges: sudo $0 $*"
 [ -n "${CLONE_FROM}" ] && [ -n "${INIT_DB_FROM}" ] && \
     error "--clone-from and --init-db-from are mutually exclusive: a database is either copied or created empty."
@@ -315,6 +364,8 @@ begin_anonymizing() {
     error "--domain requires --certbot-email: certbot registers the ACME account against it and sends expiry notices there."
 [ -n "${SEED_ADMIN}" ] && [ -z "${SEED_ADMIN_PW_B64}" ] && \
     error "--seed-admin requires --seed-admin-password-b64: an account without a usable password can only be reached by email reset."
+[ -n "${BIND_IP}" ] && ! [[ "${BIND_IP}" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ ]] && \
+    error "--bind takes an IPv4 address of this host, got: ${BIND_IP}"
 
 info "========================================"
 info "Project:   ${PROJECT_NAME}"
@@ -718,6 +769,16 @@ COMPOSE_TEMPLATE="${PACKAGE_DIR}/docker-compose.yml"
 [ -f "${COMPOSE_TEMPLATE}" ] || error "docker-compose.yml not found in the deploy package"
 cp "${COMPOSE_TEMPLATE}" "${APP_DIR}/docker-compose.yml"
 
+# Whom the port is open to. Behind the vhost this script writes there is nobody but nginx;
+# elsewhere the address an operator has set must survive a deploy.
+if [ -z "${BIND_IP}" ]; then
+    if [ -n "${SITE_DOMAIN}" ]; then
+        BIND_IP="127.0.0.1"
+    elif [ -f "${APP_DIR}/.env" ]; then
+        BIND_IP="$(read_env TB_BIND_IP "${APP_DIR}/.env")"
+    fi
+fi
+
 cat > "${APP_DIR}/.env" << EOF
 # Generated by deploy.sh — COMPOSE variables for docker-compose.yml.
 # This file configures compose only; the application's secrets are env/.env.
@@ -730,6 +791,7 @@ TB_CONFIG_FILE=${CONFIG_FILE_REL}
 TB_LOG_DIR=${LOG_DIR}
 TB_DATA_DIR=${DATA_DIR}
 EOF
+[ -n "${BIND_IP}" ] && printf 'TB_BIND_IP=%s\n' "${BIND_IP}" >> "${APP_DIR}/.env"
 chown root:"${APP_GROUP}" "${APP_DIR}/docker-compose.yml" "${APP_DIR}/.env"
 chmod 640 "${APP_DIR}/.env"
 chmod 644 "${APP_DIR}/docker-compose.yml"
@@ -875,17 +937,9 @@ else
     PG_HBA="$(sudo -u postgres psql -tAc "SHOW hba_file" 2>/dev/null | tr -d '[:space:]' || true)"
 
     if [ -z "${PG_HBA}" ] || [ ! -f "${PG_HBA}" ]; then
-        warn "Cannot locate pg_hba.conf — if the DB is host-local, add: host all all ${DOCKER_SUBNET} md5"
-    elif grep -qE "^host[[:space:]].*${DOCKER_SUBNET}" "${PG_HBA}" 2>/dev/null; then
-        ok "pg_hba.conf already allows ${DOCKER_SUBNET} (${DOCKER_NETWORK})"
+        warn "Cannot locate pg_hba.conf — if the DB is host-local, add: host \"${DB_NAME}\" \"${DB_USER}\" ${DOCKER_SUBNET} md5"
     else
-        # `md5` rather than `scram-sha-256` deliberately: with a SCRAM-stored
-        # password PostgreSQL performs SCRAM for an md5 line anyway, and this is
-        # the form every instance already on this host was added with.
-        echo "host  all  all  ${DOCKER_SUBNET}  md5" >> "${PG_HBA}"
-        sudo -u postgres psql -c "SELECT pg_reload_conf();" > /dev/null 2>&1 \
-            && ok "pg_hba.conf: added ${DOCKER_SUBNET} for ${PROJECT_NAME} (PostgreSQL reloaded)" \
-            || warn "pg_hba.conf: added ${DOCKER_SUBNET} — reload manually: sudo systemctl reload postgresql"
+        allow_own_subnet
     fi
 fi
 
@@ -928,7 +982,7 @@ if ! docker compose run --rm -T --no-deps --user nodejs --entrypoint sh app \
     warn "migrate FAILED — see the error above. Known causes:"
     warn "  'no pg_hba.conf entry for host', 'password authentication failed', ECONNREFUSED:"
     warn "     the container cannot CONNECT. Check that pg_hba.conf allows the docker subnet"
-    warn "     ${DOCKER_SUBNET:-of this instance} (network ${DOCKER_NETWORK}) and that the"
+    warn "     ${DOCKER_SUBNET:-of this instance} (network ${DOCKER_NETWORK}) into this database and that the"
     warn "     password in env/.env is right:"
     warn "       sudo -u postgres psql -tAc \"SHOW hba_file\"   # then grep '^host' in it"
     warn "  'permission denied for database': the app role lacks CREATE on the DB"

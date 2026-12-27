@@ -13,6 +13,7 @@
  * есть изменения» (FR-12) on save.
  */
 
+import { mutate } from "./save-request";
 import type { QuestionScoring } from "@shared/schema";
 
 /** One override row as returned by GET /api/tests/:id/question-scoring. */
@@ -85,25 +86,6 @@ function sameOverride(a: QuestionScoringOverride, b: QuestionScoringOverride): b
   );
 }
 
-async function mutate(method: string, url: string, body?: unknown): Promise<unknown> {
-  const res = await fetch(url, {
-    method,
-    headers: body !== undefined ? { "Content-Type": "application/json" } : undefined,
-    credentials: "include",
-    body: body !== undefined ? JSON.stringify(body) : undefined,
-  });
-  if (!res.ok) {
-    let detail = "";
-    try {
-      detail = ((await res.json()) as { error?: string; message?: string }).message ?? "";
-    } catch {
-      /* non-JSON body */
-    }
-    throw new Error(detail || `${res.status} ${res.statusText}`);
-  }
-  return res.status === 204 ? undefined : res.json();
-}
-
 /**
  * Persist the edited override list against its last saved snapshot. Deletes run
  * first (questions overridden in the snapshot but reset in the draft), then new
@@ -112,11 +94,15 @@ async function mutate(method: string, url: string, body?: unknown): Promise<unkn
  * refreshed in the draft on «Применить» re-pins here — that is the
  * «Подтвердить актуальность» action. `pinnedContentHash` is part of
  * {@link sameOverride}, so such a re-pin is detected as a change.
+ *
+ * Every write here raises the version of the test; `onWrite` is called after each one that went
+ * through, so a save that stopped halfway can tell its own versions from another author's edit.
  */
 export async function saveQuestionOverrides(
   testId: string,
   draft: QuestionScoringOverride[],
   snapshot: QuestionScoringOverride[],
+  onWrite?: () => void,
 ): Promise<void> {
   const base = `/api/tests/${testId}/question-scoring`;
   const draftByQuestion = new Set(draft.map((o) => o.questionId));
@@ -124,6 +110,7 @@ export async function saveQuestionOverrides(
   for (const s of snapshot) {
     if (!draftByQuestion.has(s.questionId)) {
       await mutate("DELETE", `${base}/${s.questionId}`);
+      onWrite?.();
     }
   }
 
@@ -136,6 +123,7 @@ export async function saveQuestionOverrides(
         scoringJson: o.scoringJson,
         difficulty: o.difficulty,
       });
+      onWrite?.();
     }
   }
 }

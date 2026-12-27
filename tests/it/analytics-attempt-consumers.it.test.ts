@@ -71,7 +71,7 @@ beforeEach(async () => {
   resetPsychometricsCache();
   await h.current!.reset();
   for (const id of [ADMIN, "anna", "boris", "vera"]) {
-    await insert(users as never, { id, email: `${id}@x.y`, passwordHash: "x", name: id });
+    await insert(users as never, { id, email: `${id}@x.y`, passwordHash: "x", gdprConsent: true, mustChangePassword: false, name: id });
   }
   await insert(userRoles as never, { id: randomUUID(), userId: ADMIN, role: "administrator" });
   await insert(tests as never, {

@@ -71,7 +71,12 @@
 - срок действия учётной записи (`users.expires_at`) закрывает вход по паролю и по ссылке со
   следующего дня. Открытый сеанс он не прерывает: иначе участник, проходящий тест в полночь,
   потерял бы попытку. Срок администратора меняет только суперадминистратор, а
-  суперадминистратору срок не ставится.
+  суперадминистратору срок не ставится;
+- первый вход: пока человек не задал свой пароль и не дал согласие, сервер отвечает на любой
+  запрос, кроме самого входа, `403 first_login_required`. Сеанс по ссылке назначения или
+  рецензирования исключён: пароля и согласия там не спрашивают;
+- смена пароля закрывает остальные сеансы человека, сброс — все. Пароль не короче восьми знаков
+  везде, где его задают (`shared/users/password-policy.ts`).
 
 Роли хранятся в связи «многие-ко-многим» (`user_roles`). Значение «Суперадминистратор» в
 составе хранимых ролей не используется и вычисляется из конфигурации (раздел 8).
@@ -120,7 +125,7 @@
 | `analytics.read` | Аналитика по тестам, попыткам, результатам | по доступу |
 | `analytics.export` | Экспорт аналитики | по доступу |
 | `scormPackages.manage` | Управление SCORM-пакетами, регенерация ключей телеметрии | нет |
-| `logs.read` | Просмотр журнала приложения | нет |
+| `logs.read` | Просмотр журнала приложения. Адреса почты в нём скрыты, смена ролей и прав записывается | нет |
 | `system.config` | Системная конфигурация и параметры безопасности | нет (только SU) |
 | `system.roles.assignAdmin` | Назначение роли «Администратор» | нет (только SU) |
 
@@ -681,7 +686,7 @@ mayManageCredentials(actor, target):                    // пароль, адр�
 | `GET /api/tests/:id/access`, `POST /api/tests/:id/access`, `DELETE /api/tests/:id/access/:userId` | `tests.access.grant` | владелец теста; AD/SU — любые |
 | `POST /api/tests/:id/review/preview`, `POST /api/tests/:id/review/invite`, `GET /api/tests/:id/review/candidates`, `GET/DELETE /api/tests/:id/review/reviewers` | `tests.review.invite` | edit (PRD-52) |
 | `PATCH /api/tests/:id/owner` | `tests.owner.change` | — |
-| `GET /api/tests/:id/design`, `GET /api/tests/:id/screen-template/:screen` | сессия | область чтения теста, включая назначение (6.4) |
+| `GET /api/tests/:id/design`, `GET /api/tests/:id/screen-template/:screen`, `GET /api/tests/:id/screen-templates` | сессия | область чтения теста, включая назначение (6.4) |
 | `POST /api/tests/:id/republish-force` | `tests.publish` | edit (экстренная переопубликация, PRD-15) |
 | `GET/PUT /api/tests/:id/question-scoring` | `tests.read` / `tests.edit` | по доступу / edit (PRD-15) |
 | `GET /api/templates`, `GET /api/templates/:id` | `templates.read` | — |

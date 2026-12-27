@@ -232,6 +232,60 @@ describe("<AssignTestDialog /> — current assignments tab", () => {
     });
   });
 
+  describe("письмо не отправлено", () => {
+    const failedMember = { id: "m1", email: "member@example.com", name: "Член", status: "active", tokenStatus: "active", delivery: "failed" };
+    const mail = (over: object) => ({ ...groupAssignment, group: { ...groupAssignment.group, activeLinkCount: 4, ...over } });
+    const cellOf = (text: string) => screen.getByText(text).closest("td")!;
+
+    it("у человека пометка стоит под «Активна», у группы — под числом ссылок", async () => {
+      assignmentsData = [{ ...userAssignment, delivery: "failed" }, mail({ failedMailCount: 2 })];
+      renderDialog();
+      await screen.findByText("Активна");
+      expect(cellOf("Активна")).toHaveTextContent("АктивнаПисьмо не отправлено");
+      expect(cellOf("4 ссылки")).toHaveTextContent("4 ссылкиПисем не отправлено: 2");
+    });
+
+    it("в раскрытой группе пометка стоит перед «Активна»", async () => {
+      assignmentsData = [mail({ failedMailCount: 1 })];
+      groupUsersData = [failedMember, { ...failedMember, id: "m2", email: "ok@example.com", delivery: "sent" }];
+      renderDialog();
+      fireEvent.click(await screen.findByText("Группа Б"));
+      const tag = await screen.findByText("Письмо не отправлено");
+      expect(tag.nextElementSibling).toHaveTextContent("Активна");
+    });
+
+    it.each([["sent"], ["queued"], [null], [undefined]])("при «%s» о письме ничего не сказано", async (delivery) => {
+      assignmentsData = [{ ...userAssignment, delivery }, mail({ failedMailCount: 0, queuedMailCount: delivery === "queued" ? 3 : 0 })];
+      renderDialog();
+      await screen.findByText("4 ссылки");
+      expect(screen.queryByText(/не отправлено/)).toBeNull();
+    });
+
+    it("пока письма уходят, окно само перечитывает список и участников, потом перестаёт", async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      try {
+        assignmentsData = [mail({ queuedMailCount: 1, failedMailCount: 0 })];
+        groupUsersData = [{ ...failedMember, delivery: "queued" }];
+        renderDialog();
+        fireEvent.click(await screen.findByText("Группа Б"));
+        await screen.findByText("member@example.com");
+        const reads = () => fetchMock.mock.calls.filter(([url]) => /assignments/.test(String(url))).length;
+
+        assignmentsData = [mail({ queuedMailCount: 0, failedMailCount: 1 })];
+        groupUsersData = [failedMember];
+        await vi.advanceTimersByTimeAsync(3500);
+        expect(await screen.findByText("Писем не отправлено: 1")).toBeInTheDocument();
+        expect(await screen.findByText("Письмо не отправлено")).toBeInTheDocument();
+
+        const settled = reads();
+        await vi.advanceTimersByTimeAsync(10_000);
+        expect(reads()).toBe(settled);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+  });
+
   it("«Ссылка до» и срок сдачи печатаются тем днём, что записан", async () => {
     assignmentsData = [{ ...userAssignment, dueDate: "2027-03-01T00:00:00.000Z", linkExpiresAt: "2026-12-31T00:00:00.000Z" }];
     renderDialog();

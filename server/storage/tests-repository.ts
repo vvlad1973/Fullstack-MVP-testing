@@ -23,11 +23,13 @@ import {
   adaptiveTopicSettings, adaptiveLevels, adaptiveLevelLinks,
   testAssignments, testAccessGrants, questions, questionMeasurements, contentPages,
   assignmentAccessTokens, analyticsSlices, questionExposure, testPublicLinks, testQuestionScoring, mediaUsages, scormPackages,
+  scales, resultVariables,
   type Test, type TestPublicLink, type InsertTest, type TestSection, type TestScenario, type TestSnapshot,
-  type InsertScormPackage,
+  type InsertScormPackage, type ContentPage, type Scale, type QuestionMeasurement, type ResultVariable,
 } from "@shared/schema";
 // Type-only: `test-snapshot` reads the storage at runtime, a value import would close a cycle.
 import type { PreparedRelease } from "../services/test-snapshot";
+import type { PublicationDigest } from "../services/publication-digest";
 import { countTestLmsTrail, purgeTestLmsData, type DbTx, type TestLmsTrailCounts } from "./scorm-repository";
 
 /**
@@ -79,6 +81,23 @@ export interface ReleaseCommit extends PreparedRelease {
 export type ReleaseCommitResult =
   | { ok: true; snapshotId: string; annulled: number; updated: TestStatusPatch }
   | { ok: false; reason: "changed" | "missing" };
+
+/** The latest version of a test with its digest (`null` — written before digests existed). */
+export interface SnapshotDigestRow {
+  id: string;
+  testId: string;
+  digest: unknown;
+}
+
+/** Live rows of many tests that a publication would freeze and `tests.version` says nothing about. */
+export interface PublishableParts {
+  contentPages: ContentPage[];
+  scales: Scale[];
+  measurements: QuestionMeasurement[];
+  resultVariables: ResultVariable[];
+  /** Questions withdrawn from delivery (PRD-56): a version is written without them. */
+  excludedQuestions: Array<{ testId: string; questionId: string }>;
+}
 
 /** A publication version without its content. */
 export interface SnapshotVersion {
@@ -257,6 +276,7 @@ export class TestsRepository {
         testId,
         version: release.version,
         contentJson: release.content,
+        digestJson: release.digest,
         publishedBy: release.publishedBy,
       });
       const [updated] = await tx.update(tests)
@@ -315,6 +335,50 @@ export class TestsRepository {
       .orderBy(desc(testSnapshots.version));
   }
 
+  /**
+   * The latest version of each test, without its content.
+   *
+   * @param testIds tests; one without versions gives no row
+   */
+  async getLatestSnapshotDigests(testIds: string[]): Promise<SnapshotDigestRow[]> {
+    if (testIds.length === 0) return [];
+    return db
+      .selectDistinctOn([testSnapshots.testId], {
+        id: testSnapshots.id, testId: testSnapshots.testId, digest: testSnapshots.digestJson,
+      })
+      .from(testSnapshots)
+      .where(inArray(testSnapshots.testId, testIds))
+      .orderBy(testSnapshots.testId, desc(testSnapshots.version));
+  }
+
+  /** Remembers the digest of a version that had none. The content of a version is never touched. */
+  async saveSnapshotDigest(id: string, digest: PublicationDigest): Promise<void> {
+    await db.update(testSnapshots)
+      .set({ digestJson: digest })
+      .where(and(eq(testSnapshots.id, id), isNull(testSnapshots.digestJson)));
+  }
+
+  /**
+   * Everything the publication state of these tests is judged by besides the test rows and the bank.
+   *
+   * @param testIds tests
+   */
+  async getPublishableParts(testIds: string[]): Promise<PublishableParts> {
+    if (testIds.length === 0) {
+      return { contentPages: [], scales: [], measurements: [], resultVariables: [], excludedQuestions: [] };
+    }
+    const [pages, scaleRows, measurements, variables, excludedQuestions] = await Promise.all([
+      db.select().from(contentPages).where(inArray(contentPages.testId, testIds)),
+      db.select().from(scales).where(inArray(scales.testId, testIds)),
+      db.select().from(questionMeasurements).where(inArray(questionMeasurements.testId, testIds)),
+      db.select().from(resultVariables).where(inArray(resultVariables.testId, testIds)),
+      db.select({ testId: testQuestionScoring.testId, questionId: testQuestionScoring.questionId })
+        .from(testQuestionScoring)
+        .where(and(inArray(testQuestionScoring.testId, testIds), eq(testQuestionScoring.excludedFromDelivery, true))),
+    ]);
+    return { contentPages: pages, scales: scaleRows, measurements, resultVariables: variables, excludedQuestions };
+  }
+
   /** Ids of every version in the database: the media re-sync reads the versions one by one. */
   async getSnapshotIds(): Promise<string[]> {
     return (await db.select({ id: testSnapshots.id }).from(testSnapshots)).map((row) => row.id);
@@ -325,6 +389,18 @@ export class TestsRepository {
   async getTests(): Promise<Test[]> {
     const rows = await db.select().from(tests);
     return rows.map(mapLegacyTest);
+  }
+
+  /**
+   * Titles of several tests in one query, for lists that only name a test.
+   *
+   * @param ids Tests asked for.
+   * @returns Title by test id; a deleted test has no entry.
+   */
+  async getTestTitles(ids: readonly string[]): Promise<Map<string, string>> {
+    if (ids.length === 0) return new Map();
+    const rows = await db.select({ id: tests.id, title: tests.title }).from(tests).where(inArray(tests.id, [...ids]));
+    return new Map(rows.map(row => [row.id, row.title]));
   }
 
   async getTest(id: string): Promise<Test | undefined> {
@@ -520,6 +596,20 @@ export class TestsRepository {
       .from(testSections)
       .where(eq(testSections.testId, testId))
       .orderBy(testSections.sortOrder);
+  }
+
+  /**
+   * Sections of several tests in one query, each test's in the author's order.
+   *
+   * @param testIds tests
+   */
+  async getTestSectionsByTests(testIds: string[]): Promise<TestSection[]> {
+    if (testIds.length === 0) return [];
+    return db
+      .select()
+      .from(testSections)
+      .where(inArray(testSections.testId, testIds))
+      .orderBy(testSections.testId, testSections.sortOrder);
   }
 
   /** «Сценарий в ИС»: пункты-сценарии теста в порядке автора. */

@@ -20,13 +20,10 @@ import {
   useToast,
 } from "@skillum/ui-kit";
 import { t } from "@/lib/i18n";
-
-const passwordRegex = /^[A-Za-z0-9!@#$%^&*()_+\-=\[\]{};':"\\|,.<>\/?`~]+$/;
+import { newPasswordField } from "@/lib/new-password";
 
 const resetPasswordSchema = z.object({
-  newPassword: z.string()
-    .min(8, t.users.passwordMinLength)
-    .regex(passwordRegex, t.users.passwordInvalidChars),
+  newPassword: newPasswordField,
   confirmPassword: z.string().min(1, t.users.passwordRequired),
 }).refine((data) => data.newPassword === data.confirmPassword, {
   message: t.auth.passwordsDoNotMatch,

@@ -59,6 +59,7 @@ export const MAGIC_SCOPE_RULES: MagicScopeRule[] = [
   // for where that narrowing is actually enforced.
   { method: "GET", pattern: "/api/learner/tests", bind: "none" },
   { method: "GET", pattern: "/api/tests/:testId/screen-template/:screen", bind: "test" },
+  { method: "GET", pattern: "/api/tests/:testId/screen-templates", bind: "test" },
   { method: "POST", pattern: "/api/tests/:testId/attempts/start", bind: "test" },
   { method: "POST", pattern: "/api/tests/:testId/attempts/start-adaptive", bind: "test" },
   { method: "GET", pattern: "/api/tests/:testId/resume", bind: "test" },

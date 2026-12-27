@@ -116,6 +116,32 @@ describe("SCORM telemetry — retry buffer", () => {
     expect(fetchStub).toHaveBeenCalledTimes(total);
   });
 
+  it("numbers an answer once, so that every repeat carries the same number", async () => {
+    const bodies: Array<{ data: { eventId: string; questionId: string } }> = [];
+    let fail = true;
+    const fetchStub = vi.fn(async (_url: string, init: { body: string }) => {
+      bodies.push(JSON.parse(init.body));
+      if (fail) throw new Error("the answer was stored, the response was lost");
+      return okResponse();
+    });
+    const telemetry = loadTelemetry(fetchStub);
+    telemetry.init(CONFIG);
+
+    telemetry.answer({ questionId: "q1" });
+    await settle();
+    fail = false;
+    await vi.advanceTimersByTimeAsync(60_000);
+    telemetry.answer({ questionId: "q1" });
+    await settle();
+
+    const ids = bodies.map((b) => b.data.eventId);
+    expect(ids).toHaveLength(3);
+    expect(ids[0]).toMatch(/^[0-9a-f-]{36}$/);
+    expect(ids[1]).toBe(ids[0]);
+    // Answering the same question again is a new event.
+    expect(ids[2]).not.toBe(ids[0]);
+  });
+
   it("stops delivery for the session on a 4xx refusal instead of retrying", async () => {
     const fetchStub = vi.fn(async () => ({
       ok: false,

@@ -295,17 +295,38 @@ export const logger = {
     nodeFor(source).isLevelEnabled(level),
 };
 
+/** Objects a right can be given to. */
+export type AccessObject = "test" | "topic" | "testFolder";
+
 export const audit = {
-  login:          (email: string, success: boolean, ip: string) =>
-    writeAudit("auth.login", { email, success, ip }),
+  /**
+   * A sign-in. The person is named by the id once the password has proven who they are; a refused
+   * attempt proves nothing, so it keeps only the masked address that was typed.
+   */
+  login:          (who: { targetUserId: string } | { maskedEmail: string }, success: boolean, ip: string) =>
+    writeAudit("auth.login", "targetUserId" in who
+      ? { targetUserId: who.targetUserId, success, ip }
+      : { email: who.maskedEmail, success, ip }),
   logout:         () =>
     writeAudit("auth.logout", {}),
   passwordChange: (targetUserId: string) =>
     writeAudit("auth.passwordChange", { targetUserId }),
   passwordReset:  (targetUserId: string) =>
     writeAudit("auth.passwordReset", { targetUserId }),
-  userCreate:     (email: string, role: string) =>
-    writeAudit("user.create", { email, role }),
+  userCreate:     (targetUserId: string, role: string) =>
+    writeAudit("user.create", { targetUserId, role }),
+  /** The stored roles of an account were replaced. */
+  rolesChange:    (targetUserId: string, from: readonly string[], to: readonly string[]) =>
+    writeAudit("user.roles_change", { targetUserId, from, to }),
+  /** A right to one object was given to a person or raised. */
+  accessGrant:    (object: AccessObject, objectId: string, targetUserId: string, permission: string) =>
+    writeAudit("access.grant", { object, objectId, targetUserId, permission }),
+  /** A right to one object was taken away; `permission` is what the person had. */
+  accessRevoke:   (object: AccessObject, objectId: string, targetUserId: string, permission: string | null) =>
+    writeAudit("access.revoke", { object, objectId, targetUserId, permission }),
+  /** The owner of an object changed; `null` is «no owner». */
+  ownerChange:    (object: AccessObject, objectId: string, from: string | null, to: string | null) =>
+    writeAudit("access.owner_change", { object, objectId, from, to }),
   userDeactivate: (targetUserId: string) =>
     writeAudit("user.deactivate", { targetUserId }),
   userActivate:   (targetUserId: string) =>

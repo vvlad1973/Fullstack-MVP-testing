@@ -6,9 +6,14 @@
  * or a lost save must not touch a result the learner has already been given. `replaceOpenAttempt`
  * drops the learner's abandoned run and opens the next one in ONE transaction: a failed insert
  * must leave the abandoned run, with its progress, where it was.
+ *
+ * And the rule itself, kept by the database (FIX-008): a learner has at most one open attempt of
+ * a test. Its migration removes the duplicates an older version could leave behind.
  */
 import { randomUUID } from "node:crypto";
-import { eq } from "drizzle-orm";
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { eq, sql } from "drizzle-orm";
 import { describe, it, expect, vi, beforeAll, afterAll, beforeEach } from "vitest";
 import { createHarness, type Harness } from "./db-harness";
 import { attempts, tests, users } from "@shared/schema";
@@ -149,5 +154,54 @@ describe("replaceOpenAttempt — a start never costs the abandoned run", () => {
     const open = await openIds();
     expect(open).toHaveLength(1);
     expect(started.map((a) => a.id)).toContain(open[0]);
+  });
+});
+
+describe("one open attempt per learner and test", () => {
+  it("the database refuses the second open attempt of the same test", async () => {
+    await storage.createAttempt(attemptRow());
+    await expect(storage.createAttempt(attemptRow())).rejects.toMatchObject({ cause: { code: "23505" } });
+    expect(await openIds()).toHaveLength(1);
+  });
+
+  it("finished attempts are not counted: any number of them beside the open one", async () => {
+    for (let i = 0; i < 3; i++) await storage.createAttempt(attemptRow({ finishedAt: FINISHED }));
+    await storage.createAttempt(attemptRow());
+    expect(await openIds()).toHaveLength(1);
+  });
+});
+
+describe("0083_one_open_attempt on a database with duplicates", () => {
+  const MIGRATION = readFileSync(path.resolve("drizzle/0083_one_open_attempt.sql"), "utf8");
+  const migrate = async () => {
+    for (const statement of MIGRATION.split("--> statement-breakpoint")) await h.current!.db.execute(sql.raw(statement));
+  };
+  const at = (minutes: number) => new Date(STARTED.getTime() + minutes * 60_000);
+  /** Written past the repository: it would fill in `lastActivityAt`, absent from old rows. */
+  const insert = async (id: string, over: Record<string, unknown> = {}) => {
+    await h.current!.db.insert(attempts).values({ ...(attemptRow(over) as object), id } as never);
+    return id;
+  };
+
+  it("keeps the open attempt used last and touches nothing else", async () => {
+    await h.current!.db.execute(sql`DROP INDEX attempts_open_idx`);
+    const other = await addUser("c@d.e");
+    // The one started last is not the one used last; a row without the activity counts by its start.
+    await insert("a-old", { startedAt: at(0), lastActivityAt: at(50) });
+    await insert("a-late-start", { startedAt: at(40), lastActivityAt: at(40) });
+    await insert("a-no-activity", { startedAt: at(45), lastActivityAt: null });
+    const finished = [
+      await insert("a-finished-1", { finishedAt: FINISHED, lastActivityAt: at(99) }),
+      await insert("a-finished-2", { finishedAt: FINISHED }),
+    ];
+    // Another learner: two rows used at the same moment, and the greater id stays.
+    await insert("b-1", { userId: other });
+    await insert("b-2", { userId: other });
+
+    await migrate();
+
+    const left = (await h.current!.db.select().from(attempts)).map((row) => row.id).sort();
+    expect(left).toEqual(["a-old", "b-2", ...finished].sort());
+    await expect(storage.createAttempt(attemptRow())).rejects.toThrow();
   });
 });

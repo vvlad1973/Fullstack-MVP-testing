@@ -41,6 +41,7 @@ vi.mock("../server/storage", () => ({ storage: storageMock }));
 vi.mock("../server/email", () => ({ sendAssignmentEmail: sendEmailMock }));
 
 import assignmentsRouter from "../server/routes/assignments";
+import { wireBatchReads } from "./helpers/assignment-batch-reads";
 
 // ─── Fixtures ─────────────────────────────────────────────────────────────────
 const authorUser = {
@@ -117,6 +118,7 @@ function asLearner(req: request.Test) { return req.set("x-test-user", "learner1"
 // ─── Default mock setup ───────────────────────────────────────────────────────
 beforeEach(() => {
   vi.resetAllMocks();
+  wireBatchReads(storageMock);
 
   // Per-id roles: author1 is the acting administrator (requester); every other
   // id defaults to a pure learner unless overridden in `rolesById` above. This
@@ -655,16 +657,12 @@ describe("Assignment link withheld for privileged recipients (D-3)", () => {
 
 // ─────────────────────────────────────────────────────────────────────────────
 describe("Token isolation for group assignments", () => {
-  it("each group member gets their own token without revoking others (revokeByAssignmentAndUser)", async () => {
-    // When notifyUser is called for 2 users in the same group,
-    // it must call revokeByAssignmentAndUser (not revokeByAssignment)
-    // so user1's token is not revoked when user2's notification is processed.
-
+  it("each group member gets their own token without revoking others", async () => {
     storageMock.getTest.mockResolvedValue(dbTest);
     storageMock.getGroup.mockResolvedValue(dbGroup);
     storageMock.getGroupUsers.mockResolvedValue([
-      { id: "learner1" },
-      { id: "learner2" },
+      learnerUser,
+      learner2,
     ]);
     storageMock.createTestAssignment.mockResolvedValue({
       ...dbAssignment, userId: null, groupId: "grp1",
@@ -677,12 +675,10 @@ describe("Token isolation for group assignments", () => {
     // Allow async notifyUser calls to settle
     await new Promise(r => setTimeout(r, 100));
 
-    // Must use per-user revoke, NOT the assignment-wide revoke
-    expect(storageMock.revokeAssignmentAccessTokensByAssignmentAndUser).toHaveBeenCalledTimes(2);
-    expect(storageMock.revokeAssignmentAccessTokensByAssignmentAndUser).toHaveBeenCalledWith("asgn1", "learner1");
-    expect(storageMock.revokeAssignmentAccessTokensByAssignmentAndUser).toHaveBeenCalledWith("asgn1", "learner2");
+    expect(storageMock.createAssignmentAccessToken.mock.calls.map(([link]) => link.userId)).toEqual(["learner1", "learner2"]);
 
-    // The assignment-wide revoke should NOT be called from notifyUser
+    // Nothing is revoked while a new assignment is mailed: no link of this assignment existed before.
+    expect(storageMock.revokeAssignmentAccessTokensByAssignmentAndUser).not.toHaveBeenCalled();
     expect(storageMock.revokeAssignmentAccessTokensByAssignment).not.toHaveBeenCalled();
   });
 });

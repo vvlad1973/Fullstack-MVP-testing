@@ -40,6 +40,10 @@ import {
 // eslint-disable-next-line import/first
 import { eq } from "drizzle-orm";
 // eslint-disable-next-line import/first
+import { attachMedia, MEDIA, seedMedia, usageRows } from "./media-fixture";
+// eslint-disable-next-line import/first
+import { reindexAllUsages } from "../../server/services/media/usage-index";
+// eslint-disable-next-line import/first
 import { buildTransferZip } from "../../server/services/test-transfer/export";
 // eslint-disable-next-line import/first
 import { buildTargetSnapshot } from "../../server/services/test-transfer/target";
@@ -222,6 +226,25 @@ describe("применение плана переноса", () => {
     await apply(pkg, buffer, options());
 
     expect(await harness.db.select().from(reportBlocks)).toMatchObject([{ block: "summary", enabled: true }]);
+  });
+
+  it("указатель файлов совпадает с тем, что записано: новое числится, удалённое — нет", async () => {
+    await seedTest(harness.db);
+    await seedMedia(harness.db);
+    await attachMedia(harness.db);
+    const { buffer, pkg } = await buildTransferZip(TEST_ID, { resolveRef: async () => null });
+    await divergeReceiver(harness.db);
+    await harness.db.update(questions).set({ mediaUrl: `/api/media/${MEDIA.page}` }).where(eq(questions.id, EXTRA_QUESTION_ID));
+    await harness.db.update(questions).set({ mediaUrl: null }).where(eq(questions.id, QUESTION_ID));
+    await reindexAllUsages();
+
+    await apply(pkg, buffer, options({ topics: { [TOPIC_ID]: "replace" } }));
+
+    const rows = await usageRows(harness.db);
+    expect(rows.some((row) => row.startsWith(`question ${QUESTION_ID} ${MEDIA.question}`))).toBe(true);
+    expect(rows.some((row) => row.includes(EXTRA_QUESTION_ID))).toBe(false);
+    await reindexAllUsages();
+    expect(await usageRows(harness.db)).toEqual(rows);
   });
 
   it("откатывает всё, если запись упала на середине", async () => {

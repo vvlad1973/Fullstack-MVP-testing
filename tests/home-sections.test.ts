@@ -25,7 +25,10 @@ const { storageMock } = vi.hoisted(() => ({
     getQuestionsByTopic: vi.fn(),
   },
 }));
-vi.mock("../server/storage", () => ({ storage: storageMock }));
+vi.mock("../server/storage", async () => {
+  const { testsListStorage } = await import("./helpers/publication-storage-mock");
+  return { storage: Object.assign(storageMock, testsListStorage(() => storageMock)) };
+});
 
 const { accessMock } = vi.hoisted(() => ({
   accessMock: {
@@ -43,9 +46,10 @@ vi.mock("../server/services/topic-access", async (original) => ({
   ...(await original<typeof import("../server/services/topic-access")>()),
   visibleTopicScope: accessMock.visibleTopicScope,
 }));
-vi.mock("../server/services/test-snapshot", async (original) => ({
-  ...(await original<typeof import("../server/services/test-snapshot")>()),
-  getPublicationState: accessMock.getPublicationState,
+vi.mock("../server/services/publication-digest", async (original) => ({
+  ...(await original<typeof import("../server/services/publication-digest")>()),
+  publicationStates: async (tests: Array<{ id: string }>) =>
+    new Map(await Promise.all(tests.map(async (t) => [t.id, await accessMock.getPublicationState(t.id)] as const))),
 }));
 
 import { buildAssigned, buildRecentResults } from "../server/services/home/assigned";

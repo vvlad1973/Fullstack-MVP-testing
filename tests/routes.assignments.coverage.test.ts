@@ -38,6 +38,7 @@ const { storageMock, sendEmailMock, decryptEmailMock, hashEmailMock } = vi.hoist
     getUser: vi.fn(),
     getGroup: vi.fn(),
     getGroupUsers: vi.fn(),
+    getGroupMemberships: vi.fn(),
     getTestGrantForUser: vi.fn(),
     // Token methods
     createAssignmentAccessToken: vi.fn(),
@@ -69,6 +70,7 @@ vi.mock("../server/utils/crypto", () => ({
 }));
 
 import assignmentsRouter from "../server/routes/assignments";
+import { wireBatchReads } from "./helpers/assignment-batch-reads";
 
 // ─── Fixtures ─────────────────────────────────────────────────────────────────
 const authorUser = {
@@ -143,6 +145,7 @@ const settle = () => new Promise((r) => setTimeout(r, 60));
 // ─── Default mock setup ───────────────────────────────────────────────────────
 beforeEach(() => {
   vi.resetAllMocks();
+  wireBatchReads(storageMock);
 
   // Per-id roles: author1 is the acting administrator (requester); every other
   // id defaults to a pure learner. `mayReceiveAssignmentLink` (D-3) resolves
@@ -333,7 +336,7 @@ describe("POST /api/tests/:id/assignments/bulk (errors + group members)", () => 
 
   it("notifies each member when bulk-assigning a group with members", async () => {
     storageMock.createTestAssignment.mockResolvedValue({ ...groupAssignment, id: "gasgn-bulk" });
-    storageMock.getGroupUsers.mockResolvedValue([{ id: "learner1" }, { id: "learner2" }]);
+    storageMock.getGroupUsers.mockResolvedValue([learnerUser, learner2]);
 
     const res = await asAuthor(request(makeApp())
       .post("/api/tests/test1/assignments/bulk")
@@ -538,11 +541,18 @@ describe("POST /api/assignments/:id/resend-group", () => {
 
 // ─── POST /assignments/:id/resend-user/:userId ────────────────────────────────
 describe("POST /api/assignments/:id/resend-user/:userId", () => {
+  beforeEach(() => {
+    storageMock.getAssignment.mockResolvedValue(groupAssignment);
+    // Everybody asked about is in the group of the assignment.
+    storageMock.getGroupMemberships.mockImplementation(async (ids: string[]) =>
+      ids.map((userId) => ({ userId, groupId: "grp1", groupName: "Group A" })));
+  });
+
   it("returns 404 (route body) when the assignment vanishes after the scope check", async () => {
     storageMock.getAssignment
-      .mockResolvedValueOnce(dbAssignment)
+      .mockResolvedValueOnce(groupAssignment)
       .mockResolvedValueOnce(undefined);
-    const res = await asAuthor(request(makeApp()).post("/api/assignments/asgn1/resend-user/learner2"));
+    const res = await asAuthor(request(makeApp()).post("/api/assignments/gasgn1/resend-user/learner2"));
     expect(res.status).toBe(404);
     expect(res.body.error).toMatch(/assignment not found/i);
   });
@@ -551,34 +561,34 @@ describe("POST /api/assignments/:id/resend-user/:userId", () => {
     storageMock.getTest
       .mockResolvedValueOnce(dbTest) // middleware
       .mockResolvedValueOnce(undefined); // handler
-    const res = await asAuthor(request(makeApp()).post("/api/assignments/asgn1/resend-user/learner2"));
+    const res = await asAuthor(request(makeApp()).post("/api/assignments/gasgn1/resend-user/learner2"));
     expect(res.status).toBe(404);
     expect(res.body.error).toMatch(/test not found/i);
   });
 
   it("returns 404 when the target user does not exist", async () => {
-    const res = await asAuthor(request(makeApp()).post("/api/assignments/asgn1/resend-user/ghost"));
+    const res = await asAuthor(request(makeApp()).post("/api/assignments/gasgn1/resend-user/ghost"));
     expect(res.status).toBe(404);
     expect(res.body.error).toMatch(/user not found/i);
   });
 
   it("resends to a plaintext-email user and returns success", async () => {
-    const res = await asAuthor(request(makeApp()).post("/api/assignments/asgn1/resend-user/learner2"));
+    const res = await asAuthor(request(makeApp()).post("/api/assignments/gasgn1/resend-user/learner2"));
     expect(res.status).toBe(200);
     expect(res.body.success).toBe(true);
-    expect(storageMock.revokeAssignmentAccessTokensByAssignmentAndUser).toHaveBeenCalledWith("asgn1", "learner2");
+    expect(storageMock.revokeAssignmentAccessTokensByAssignmentAndUser).toHaveBeenCalledWith("gasgn1", "learner2");
     expect(sendEmailMock).toHaveBeenCalledWith(expect.objectContaining({ to: "learner2@test.com" }));
   });
 
   it("decrypts an encrypted-email user and returns success", async () => {
     decryptEmailMock.mockResolvedValue("real@corp.com");
-    const res = await asAuthor(request(makeApp()).post("/api/assignments/asgn1/resend-user/enc1"));
+    const res = await asAuthor(request(makeApp()).post("/api/assignments/gasgn1/resend-user/enc1"));
     expect(res.status).toBe(200);
     expect(sendEmailMock).toHaveBeenCalledWith(expect.objectContaining({ to: "real@corp.com" }));
   });
 
   it("refuses explicitly when the target user has no email and keeps their link (BR-54-42)", async () => {
-    const res = await asAuthor(request(makeApp()).post("/api/assignments/asgn1/resend-user/noemail1"));
+    const res = await asAuthor(request(makeApp()).post("/api/assignments/gasgn1/resend-user/noemail1"));
     expect(res.status).toBe(400);
     expect(res.body).toEqual({ error: "Account has no email", field: "email" });
     expect(sendEmailMock).not.toHaveBeenCalled();
@@ -587,14 +597,14 @@ describe("POST /api/assignments/:id/resend-user/:userId", () => {
 
   it("returns 400 when the encrypted email cannot be decrypted", async () => {
     decryptEmailMock.mockRejectedValue(new Error("bad key"));
-    const res = await asAuthor(request(makeApp()).post("/api/assignments/asgn1/resend-user/enc1"));
+    const res = await asAuthor(request(makeApp()).post("/api/assignments/gasgn1/resend-user/enc1"));
     expect(res.status).toBe(400);
     expect(res.body.error).toMatch(/cannot decrypt/i);
   });
 
   it("returns 500 when token generation throws", async () => {
     storageMock.createAssignmentAccessToken.mockRejectedValue(new Error("DB error"));
-    const res = await asAuthor(request(makeApp()).post("/api/assignments/asgn1/resend-user/learner2"));
+    const res = await asAuthor(request(makeApp()).post("/api/assignments/gasgn1/resend-user/learner2"));
     expect(res.status).toBe(500);
     expect(res.body.error).toMatch(/failed to resend/i);
   });
@@ -602,7 +612,7 @@ describe("POST /api/assignments/:id/resend-user/:userId", () => {
   // D-3 (PLAN_MAGIC_LINK_SCOPE.md, Этап 3): a privileged recipient must not
   // receive a new passwordless link when resent individually.
   it("withholds the token and link for a privileged recipient (author+learner)", async () => {
-    const res = await asAuthor(request(makeApp()).post("/api/assignments/asgn1/resend-user/mixed1"));
+    const res = await asAuthor(request(makeApp()).post("/api/assignments/gasgn1/resend-user/mixed1"));
     expect(res.status).toBe(200);
     expect(res.body.success).toBe(true);
     expect(storageMock.createAssignmentAccessToken).not.toHaveBeenCalled();
@@ -624,6 +634,7 @@ describe("повторная отправка — срок назначения"
   beforeEach(() => {
     vi.useFakeTimers({ toFake: ["Date"], now: NOW });
     storageMock.getGroupUsers.mockResolvedValue([member]);
+    storageMock.getGroupMemberships.mockResolvedValue([{ userId: "learner1", groupId: "grp1", groupName: "Group A" }]);
   });
   afterEach(() => { vi.useRealTimers(); });
 

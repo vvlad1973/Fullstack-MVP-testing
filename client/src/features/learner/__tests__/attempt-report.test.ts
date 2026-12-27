@@ -202,4 +202,60 @@ describe("downloadAttemptReport", () => {
     (window as unknown as Record<string, unknown>).html2canvas = () => Promise.resolve();
     await expect(downloadAttemptReport(standardReport as never, render as never)).resolves.toBeTruthy();
   });
+
+  describe("повтор после неудачи (FIX-041)", () => {
+    const LIBS = ["html2canvas.min.js", "jspdf.umd.min.js"];
+    let fail: Set<string>;
+    let appended: string[];
+    let network: MutationObserver;
+
+    /** A network where the libraries named in `fail` do not arrive, and the rest define their globals. */
+    beforeEach(() => {
+      observer.disconnect();
+      fail = new Set();
+      appended = [];
+      delete (window as unknown as Record<string, unknown>).jspdf;
+      delete (window as unknown as Record<string, unknown>).html2canvas;
+      network = new MutationObserver((records) => {
+        for (const node of records.flatMap((rec) => [...rec.addedNodes])) {
+          if (!(node instanceof HTMLScriptElement)) continue;
+          const lib = node.src.split("/").pop()!;
+          appended.push(lib);
+          if (fail.has(lib)) {
+            node.dispatchEvent(new Event("error"));
+            continue;
+          }
+          if (lib === LIBS[0]) (window as unknown as Record<string, unknown>).html2canvas = () => Promise.resolve();
+          else (window as unknown as Record<string, unknown>).jspdf = { jsPDF: class {} };
+          node.dispatchEvent(new Event("load"));
+        }
+      });
+      network.observe(document.head, { childList: true });
+    });
+    afterEach(() => network.disconnect());
+
+    const download = async () => (await import("../attempt-report")).downloadAttemptReport(standardReport as never, render as never);
+
+    it("обе библиотеки не пришли — следующая попытка загружает их заново", async () => {
+      fail = new Set(LIBS);
+      await expect(download()).rejects.toThrow(/Не удалось загрузить/);
+      expect(document.head.querySelectorAll("script")).toHaveLength(0);
+      fail.clear();
+      await expect(download()).resolves.toBeTruthy();
+      expect(appended).toEqual([...LIBS, ...LIBS]);
+    });
+
+    it("не пришла одна — вторая повторно не грузится", async () => {
+      fail = new Set([LIBS[1]]);
+      await expect(download()).rejects.toThrow(/Не удалось загрузить/);
+      fail.clear();
+      await expect(download()).resolves.toBeTruthy();
+      expect(appended).toEqual([...LIBS, LIBS[1]]);
+    });
+
+    it("два скачивания разом ставят по одному тегу", async () => {
+      await Promise.all([download(), download()]);
+      expect(appended).toEqual(LIBS);
+    });
+  });
 });

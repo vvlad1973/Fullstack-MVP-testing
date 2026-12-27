@@ -17,7 +17,7 @@
  * ever widen access. The role still opens the action, exactly as for test grants.
  */
 
-import { ROLES, hasAuthoringRole, type FolderAccessLevel, type Role } from "@shared/access";
+import { NO_FOLDER_RIGHTS, ROLES, hasAuthoringRole, type FolderAccessLevel, type FolderRights, type Role } from "@shared/access";
 import { storage } from "../storage";
 import type { Test } from "@shared/schema";
 import { folderRightsForTest, folderRightsMap, testIdsByFolderRights } from "./test-folder-access";
@@ -27,6 +27,20 @@ import { folderRightsForTest, folderRightsMap, testIdsByFolderRights } from "./t
  * hold the row pass it, the others make the resolver look it up.
  */
 type TestRef = Pick<Test, "id" | "ownerId"> & { folderId?: string | null };
+
+/** Where the object-level checks below read the rights a person holds on a test. */
+interface TestRights {
+  workingGrant(testId: string, userId: string): Promise<{ accessLevel: string } | undefined>;
+  reviewGrant(testId: string, userId: string): Promise<unknown>;
+  folderRights(userId: string, test: TestRef): Promise<FolderRights>;
+}
+
+/** Rights read from the database at the moment of the check. */
+const liveRights: TestRights = {
+  workingGrant: (testId, userId) => storage.getTestGrantForUser(testId, userId),
+  reviewGrant: (testId, userId) => storage.getTestReviewGrant(testId, userId),
+  folderRights: folderRightsForTest,
+};
 
 function hasRole(roles: readonly Role[], role: Role): boolean {
   return roles.includes(role);
@@ -59,13 +73,14 @@ export async function canEditTest(
   roles: readonly Role[],
   userId: string,
   test: TestRef,
+  rights: TestRights = liveRights,
 ): Promise<boolean> {
   if (isAdminOrSuper(roles)) return true;
   if (hasAuthoringRole(roles)) {
     if (test.ownerId === userId) return true;
-    const grant = await storage.getTestGrantForUser(test.id, userId);
+    const grant = await rights.workingGrant(test.id, userId);
     if (grant?.accessLevel === "edit") return true;
-    return (await folderRightsForTest(userId, test)).edit;
+    return (await rights.folderRights(userId, test)).edit;
   }
   return false;
 }
@@ -75,11 +90,12 @@ export async function canDeleteTest(
   roles: readonly Role[],
   userId: string,
   test: TestRef,
+  rights: TestRights = liveRights,
 ): Promise<boolean> {
   if (isAdminOrSuper(roles)) return true;
   if (!hasAuthoringRole(roles)) return false;
   if (test.ownerId === userId) return true;
-  return (await folderRightsForTest(userId, test)).owner;
+  return (await rights.folderRights(userId, test)).owner;
 }
 
 /** Publishing, SCORM export and the debug run all follow the edit scope. */
@@ -101,13 +117,14 @@ export async function canReviewTest(
   roles: readonly Role[],
   userId: string,
   test: TestRef,
+  rights: TestRights = liveRights,
 ): Promise<boolean> {
-  if (await canEditTest(roles, userId, test)) return true;
+  if (await canEditTest(roles, userId, test, rights)) return true;
   // The review grant has its own slot, so a manager's `assign` beside it does not hide it.
-  if (await storage.getTestReviewGrant(test.id, userId)) return true;
+  if (await rights.reviewGrant(test.id, userId)) return true;
   // A folder grants no review of its own (review is granted on a test only); `edit` on a
   // folder of the chain, or owning one, still opens the review of every test below it.
-  return (await folderRightsForTest(userId, test)).review;
+  return (await rights.folderRights(userId, test)).review;
 }
 
 /**
@@ -120,15 +137,59 @@ export async function canAssignTest(
   roles: readonly Role[],
   userId: string,
   test: TestRef,
+  rights: TestRights = liveRights,
 ): Promise<boolean> {
   if (isAdminOrSuper(roles)) return true;
   if (hasRole(roles, ROLES.MANAGER)) {
-    if (hasAuthoringRole(roles) && (await canEditTest(roles, userId, test))) return true;
-    const grant = await storage.getTestGrantForUser(test.id, userId);
+    if (hasAuthoringRole(roles) && (await canEditTest(roles, userId, test, rights))) return true;
+    const grant = await rights.workingGrant(test.id, userId);
     if (grant?.accessLevel === "assign" || grant?.accessLevel === "edit") return true;
-    return (await folderRightsForTest(userId, test)).assign;
+    return (await rights.folderRights(userId, test)).assign;
   }
   return false;
+}
+
+/** What a person may do with one test of a list. */
+export interface TestRowRights {
+  canAssign: boolean;
+  canEdit: boolean;
+  canReview: boolean;
+  canDelete: boolean;
+}
+
+/**
+ * The same checks for every test of a list, over grants and folders read once.
+ *
+ * @param roles - the person's effective roles
+ * @param userId - the person
+ * @param tests - the rows of the list; `folderId` is taken from the row
+ * @returns test id -> rights
+ */
+export async function testRowRights(
+  roles: readonly Role[],
+  userId: string,
+  tests: ReadonlyArray<Pick<Test, "id" | "ownerId" | "folderId">>,
+): Promise<Map<string, TestRowRights>> {
+  // An administrator passes every check by role, so there is nothing to read for them.
+  const [grants, folders] = isAdminOrSuper(roles) || tests.length === 0
+    ? [[], new Map<string, FolderRights>()]
+    : await Promise.all([storage.getUserTestGrants(userId), folderRightsMap(userId)]);
+  const working = new Map(grants.filter((g) => g.accessLevel !== "review").map((g) => [g.testId, g]));
+  const review = new Set(grants.filter((g) => g.accessLevel === "review").map((g) => g.testId));
+  const rights: TestRights = {
+    workingGrant: async (testId) => working.get(testId),
+    reviewGrant: async (testId) => review.has(testId),
+    folderRights: async (_userId, test) => (test.folderId && folders.get(test.folderId)) || NO_FOLDER_RIGHTS,
+  };
+  return new Map(await Promise.all(tests.map(async (test) => {
+    const [canAssign, canEdit, canReview, canDelete] = await Promise.all([
+      canAssignTest(roles, userId, test, rights),
+      canEditTest(roles, userId, test, rights),
+      canReviewTest(roles, userId, test, rights),
+      canDeleteTest(roles, userId, test, rights),
+    ]);
+    return [test.id, { canAssign, canEdit, canReview, canDelete }] as const;
+  })));
 }
 
 /** Can read the test's analytics: author edit-scope or manager assign-scope. */

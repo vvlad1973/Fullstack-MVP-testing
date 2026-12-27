@@ -49,28 +49,28 @@ describe("HomeRoute — выбор оболочки", () => {
     expect(screen.getByTestId("home-body")).toBeInTheDocument();
   });
 
-  it("даёт автору авторскую оболочку с боковым меню", () => {
+  it("даёт автору авторскую оболочку с боковым меню", async () => {
     grant("attempts.self.read", "tests.read", "topics.manage");
 
     render(<HomeRoute />);
 
-    expect(screen.getByTestId("shell-author")).toBeInTheDocument();
+    expect(await screen.findByTestId("shell-author")).toBeInTheDocument();
   });
 
-  it("даёт менеджеру авторскую оболочку — ему доступны пользователи", () => {
+  it("даёт менеджеру авторскую оболочку — ему доступны пользователи", async () => {
     grant("attempts.self.read", "users.read");
 
     render(<HomeRoute />);
 
-    expect(screen.getByTestId("shell-author")).toBeInTheDocument();
+    expect(await screen.findByTestId("shell-author")).toBeInTheDocument();
   });
 
-  it("одного авторского права достаточно для авторской оболочки", () => {
+  it("одного авторского права достаточно для авторской оболочки", async () => {
     grant("logs.read");
 
     render(<HomeRoute />);
 
-    expect(screen.getByTestId("shell-author")).toBeInTheDocument();
+    expect(await screen.findByTestId("shell-author")).toBeInTheDocument();
   });
 
   it("учётная запись без единого права всё равно получает страницу, а не пустоту", () => {

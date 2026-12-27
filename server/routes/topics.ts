@@ -8,7 +8,7 @@
  * `422 grantee_not_staff`, in the single and in the bulk routes alike.
  */
 import { Router } from "express";
-import { logger } from "../logger";
+import { audit, logger } from "../logger";
 import { storage } from "../storage";
 import { topicCoursesFromFeedback, topicEventsFromFeedback } from "@shared/topics/recommendations";
 import { requirePermission } from "../middleware/auth";
@@ -547,6 +547,7 @@ router.post("/bulk-owner", requirePermission("topics.owner.change"), async (req,
       const topic = await storage.getTopic(id);
       if (!topic) continue;
       await storage.setTopicOwner(id, ownerId);
+      audit.ownerChange("topic", id, topic.ownerId ?? null, ownerId);
       updatedCount++;
     }
     res.json({ success: true, updatedCount });
@@ -584,6 +585,7 @@ router.post("/bulk-grant", requirePermission("topics.access.grant"), async (req,
         continue;
       }
       await storage.upsertTopicGrant({ topicId: id, granteeId, accessLevel, grantedBy: userId || null });
+      audit.accessGrant("topic", id, granteeId, accessLevel);
       grantedCount++;
     }
     logger.info(`Bulk topic grant: ${grantedCount} topics -> user:${granteeId} ${accessLevel} by ${userId || "?"}`);
@@ -627,6 +629,7 @@ router.post("/bulk-revoke", requirePermission("topics.access.grant"), async (req
           continue;
         }
         await storage.setTopicGrantState(grant.id, "revoked_in_use");
+        audit.accessRevoke("topic", id, granteeId, grant.accessLevel);
         revokedCount++;
       }
       return res.json({ mode: "soft", success: true, revokedCount, skipped });
@@ -638,6 +641,7 @@ router.post("/bulk-revoke", requirePermission("topics.access.grant"), async (req
     }
     const forced = isForcedByAdmin(req);
     const revocable: Array<{ grantId: string; topicId: string; name: string }> = [];
+    const levels = new Map<string, string>();
     const blocked: Array<{ topicId: string; name: string; dependents: Awaited<ReturnType<typeof dependentTestsForGrant>> }> = [];
     for (const id of ids) {
       const topic = await storage.getTopic(id);
@@ -658,12 +662,16 @@ router.post("/bulk-revoke", requirePermission("topics.access.grant"), async (req
         continue;
       }
       revocable.push({ grantId: grant.id, topicId: id, name: topic.name });
+      levels.set(grant.id, grant.accessLevel);
     }
     const resolutions = ["replace_sections", "unpublish", "change_owner", "materialize_snapshot"];
     if (isDryRun(req)) {
       return res.json({ dryRun: true, mode: "hard", revocable, blocked, skipped, resolutions });
     }
-    for (const r of revocable) await storage.removeTopicGrant(r.grantId);
+    for (const r of revocable) {
+      await storage.removeTopicGrant(r.grantId);
+      audit.accessRevoke("topic", r.topicId, granteeId, levels.get(r.grantId) ?? null);
+    }
     logger.info(`Bulk hard-revoke: ${revocable.length} grants of user:${granteeId} by ${userId || "?"} (force=${forced}, blocked=${blocked.length})`);
     res.json({ mode: "hard", success: true, revokedCount: revocable.length, revoked: revocable, blocked, skipped, resolutions });
   } catch (error) {
@@ -772,6 +780,7 @@ router.post("/:id/access", requirePermission("topics.access.grant"), async (req,
       accessLevel,
       grantedBy: req.currentUser?.id ?? null,
     });
+    audit.accessGrant("topic", topic.id, granteeId, accessLevel);
     logger.info(
       `Topic grant: ${topic.id} -> user:${granteeId} ${accessLevel} by ${req.currentUser?.id ?? "?"}`,
     );
@@ -806,6 +815,7 @@ router.delete("/:id/access/:grantId", requirePermission("topics.access.grant"), 
     if (req.query.mode !== "hard") {
       // Soft revoke: keep the row, flip to revoked_in_use.
       await storage.setTopicGrantState(grant.id, "revoked_in_use");
+      audit.accessRevoke("topic", topic.id, grant.granteeId, grant.accessLevel);
       logger.info(
         `Topic grant soft-revoked: ${grant.id} on ${topic.id} by ${req.currentUser?.id ?? "?"}`,
       );
@@ -832,6 +842,7 @@ router.delete("/:id/access/:grantId", requirePermission("topics.access.grant"), 
       });
     }
     await storage.removeTopicGrant(grant.id);
+    audit.accessRevoke("topic", topic.id, grant.granteeId, grant.accessLevel);
     logger.info(
       `Topic grant hard-revoked: ${grant.id} on ${topic.id} by ${req.currentUser?.id ?? "?"} ` +
         `(force=${forced}, dependents=${dependents.length})`,
@@ -881,6 +892,7 @@ router.patch("/:id/owner", requirePermission("topics.owner.change"), async (req,
       if (!(await userMayHoldContentAccess(owner))) return res.status(422).json(NOT_CONTENT_ACCESS_HOLDER);
     }
     await storage.setTopicOwner(topic.id, ownerId);
+    audit.ownerChange("topic", topic.id, topic.ownerId ?? null, ownerId);
     res.json({ topicId: topic.id, ownerId });
   } catch (error) {
     logger.error("Set topic owner error: " + (error as Error).message);

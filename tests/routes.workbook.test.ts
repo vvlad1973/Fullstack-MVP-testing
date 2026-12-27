@@ -49,6 +49,7 @@ const { storageMock, testSettingsMock } = vi.hoisted(() => ({
   testSettingsMock: { create: vi.fn(), save: vi.fn() },
 }));
 
+vi.mock("../server/db", () => ({ db: {}, runInTransaction: (work: () => Promise<unknown>) => work() }));
 vi.mock("../server/storage", () => ({ storage: storageMock }));
 vi.mock("../server/services/test-settings", () => ({ testSettingsService: testSettingsMock }));
 vi.mock("../server/logger", () => ({

@@ -10,6 +10,8 @@ import { config, appBaseUrl } from "../config";
 import { FailureLimiter } from "../utils/failure-limiter";
 import { hashEmail } from "../utils/crypto";
 import type { User } from "@shared/schema";
+import { endUserSessions } from "../services/user-sessions";
+import { refusedPassword } from "../utils/password-refusal";
 import { ACCOUNT_REFUSED, OPEN_SESSION_GRACE_MS, accountRefusal } from "../services/account-access";
 import "../middleware/magic-scope";
 
@@ -86,8 +88,8 @@ router.post("/login", async (req, res) => {
       throw error;
     }
     if (!user) {
-      logger.warn(`Failed login attempt: ${email} from ${ip}`, "auth");
-      audit.login(email, false, ip);
+      logger.warn(`Failed login attempt: ${maskEmail(email)} from ${ip}`, "auth");
+      audit.login({ maskedEmail: maskEmail(email) }, false, ip);
       return res.status(401).json({ error: "Invalid credentials" });
     }
     attempt.release();
@@ -95,22 +97,24 @@ router.post("/login", async (req, res) => {
     // The reason is named only here, behind a correct password: an outsider learns nothing from it.
     const refusal = accountRefusal(user, new Date());
     if (refusal) {
-      logger.warn(`Login refused - account ${refusal}: ${email} from ${ip}`, "auth");
+      logger.warn(`Login refused - account ${refusal}: ${user.id} from ${ip}`, "auth");
       return res.status(403).json(ACCOUNT_REFUSED[refusal]);
     }
 
     await storage.updateUserLastLogin(user.id);
-    logger.info(`User logged in: ${email} from ${ip}`, "auth");
-    audit.login(email, true, ip);
+    logger.info(`User logged in: ${user.id} from ${ip}`, "auth");
+    audit.login({ targetUserId: user.id }, true, ip);
 
     // Подтягиваем userId в контекст запроса сразу после логина
     const ctx = requestContext.getStore();
     if (ctx) ctx.userId = user.id;
 
+    // The sign-in opens its own session: an id known before the password was presented gives
+    // nothing afterwards, and the mark of a magic-link session stays behind with the old one.
+    await new Promise<void>((resolve, reject) =>
+      req.session.regenerate((err) => (err ? reject(err) : resolve())),
+    );
     req.session.userId = user.id;
-    // A full authentication supersedes a magic-link session: dropping the mark is
-    // what "log in with a password to leave the test" actually means.
-    delete req.session.magic;
 
     // Явно сохраняем сессию перед ответом — гарантирует что сессия в store
     // до того как браузер отправит следующий запрос с cookie
@@ -147,8 +151,7 @@ router.post("/login", async (req, res) => {
 router.post("/logout", async (req, res) => {
   const userId = req.session.userId;
   if (userId) {
-    const user = await storage.getUser(userId).catch(() => null);
-    logger.info(`User logged out: ${user?.email ?? userId}`, "auth");
+    logger.info(`User logged out: ${userId}`, "auth");
   }
   audit.logout();
   req.session.destroy(() => {
@@ -163,9 +166,8 @@ router.post("/change-password", requireAuth, async (req, res) => {
     if (!currentPassword || !newPassword) {
       return res.status(400).json({ error: "Current password and new password required" });
     }
-    if (newPassword.length < 6) {
-      return res.status(400).json({ error: "Password must be at least 6 characters" });
-    }
+    const refusal = refusedPassword(newPassword);
+    if (refusal) return res.status(400).json(refusal);
 
     const user = req.currentUser!;
 
@@ -181,6 +183,7 @@ router.post("/change-password", requireAuth, async (req, res) => {
 
     await storage.updateUserPassword(user.id, newPassword);
     audit.passwordChange(user.id);
+    await endUserSessions(req.sessionStore, user.id, req.sessionID);
     res.json({ success: true });
   } catch (error) {
     logger.error("Change password error: " + (error as Error).message, "auth");
@@ -346,9 +349,8 @@ router.post("/reset-password", async (req, res) => {
       return res.status(400).json({ error: "Token and new password required" });
     }
 
-    if (newPassword.length < 6) {
-      return res.status(400).json({ error: "Password must be at least 6 characters" });
-    }
+    const refusal = refusedPassword(newPassword);
+    if (refusal) return res.status(400).json(refusal);
 
     const tokenHash = crypto.createHash("sha256").update(token).digest("hex");
     const resetToken = await storage.getPasswordResetToken(tokenHash);
@@ -365,17 +367,13 @@ router.post("/reset-password", async (req, res) => {
       return res.status(400).json({ error: "Token has expired" });
     }
 
-    // Обновляем пароль
-    await storage.updateUserPassword(resetToken.userId, newPassword);
-
-    // Помечаем токен как использованный
-    await storage.markTokenAsUsed(resetToken.id);
-
-    // Активируем пользователя если был pending
-    const user = await storage.getUser(resetToken.userId);
-    if (user && user.status === "pending") {
-      await storage.updateUser(resetToken.userId, { status: "active" });
+    // The checks above only choose the text. The link is redeemed here, in one transaction: of two
+    // simultaneous requests one gets through.
+    const redeemed = await storage.consumePasswordResetToken(tokenHash, newPassword, new Date());
+    if (!redeemed) {
+      return res.status(400).json({ error: "Invalid or expired token" });
     }
+    await endUserSessions(req.sessionStore, redeemed.userId);
 
     logger.info(`Password reset completed for user: ${resetToken.userId}`, "auth");
     res.json({ success: true, message: "Password has been reset successfully" });
@@ -396,20 +394,28 @@ router.post("/complete-first-login", requireAuth, async (req, res) => {
       return res.status(400).json({ error: "First login already completed" });
     }
 
-    // Обновляем пароль если передан
+    // Everything is checked before anything is written.
+    if (user.mustChangePassword && !newPassword) {
+      return res.status(400).json({ error: "New password required", code: "password_required" });
+    }
     if (newPassword) {
-      if (newPassword.length < 6) {
-        return res.status(400).json({ error: "Password must be at least 6 characters" });
-      }
-      await storage.updateUserPassword(userId, newPassword);
+      const refusal = refusedPassword(newPassword);
+      if (refusal) return res.status(400).json(refusal);
+    }
+    if (!user.gdprConsent && gdprConsent !== true) {
+      return res.status(400).json({ error: "Consent required", code: "consent_required" });
     }
 
-    // Обновляем GDPR согласие
+    if (newPassword) {
+      await storage.updateUserPassword(userId, newPassword);
+      await endUserSessions(req.sessionStore, userId, req.sessionID);
+    }
+
     const updates: any = {
       mustChangePassword: false,
     };
 
-    if (gdprConsent) {
+    if (!user.gdprConsent) {
       updates.gdprConsent = true;
       updates.gdprConsentAt = new Date();
     }

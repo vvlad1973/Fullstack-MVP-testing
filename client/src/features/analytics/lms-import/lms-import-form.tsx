@@ -556,7 +556,7 @@ export function LmsImportForm({ file: hostFile, inspect: hostInspect, presetTest
         <Checkbox
           size="s"
           label="Обезличить участников"
-          description="ФИО и организация не сохраняются: участник получает подпись «Участник» и код."
+          description="ФИО и организация не сохраняются: участник получает подпись «Участник» и код. Подразделение, должность и связь с учётной записью остаются."
           checked={anonymize}
           onChange={(e) => {
             setAnonymize(e.target.checked);

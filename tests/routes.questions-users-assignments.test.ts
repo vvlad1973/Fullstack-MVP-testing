@@ -36,7 +36,10 @@ const { storageMock } = vi.hoisted(() => ({
   }
 }));
 
-vi.mock("../server/storage", () => ({ storage: storageMock }));
+vi.mock("../server/storage", async () => {
+  const { peopleStorage } = await import("./helpers/people-storage-mock");
+  return { storage: Object.assign(storageMock, { ...peopleStorage(() => storageMock as any), ...storageMock }) };
+});
 vi.mock("../server/middleware/upload", () => ({
   memoryUpload: { single: () => (_req: any, _res: any, next: any) => next() },
   rejectBase64MediaUrl: () => false,
@@ -50,6 +53,7 @@ vi.mock("../server/middleware/upload", () => ({
 import questionsRouter from "../server/routes/questions";
 import usersRouter from "../server/routes/users";
 import assignmentsRouter from "../server/routes/assignments";
+import { wireBatchReads } from "./helpers/assignment-batch-reads";
 
 // ─── App factory ──────────────────────────────────────────────────────────────
 const authorUser = {
@@ -272,20 +276,20 @@ describe("Users routes", () => {
     storageMock.createUser.mockResolvedValue(dbUser);
     storageMock.getUserGroups.mockResolvedValue([]);
     const res = await asAuthor(request(app).post("/api/users")
-      .send({ email: "new@test.com", password: "pass123", name: "New User" }));
+      .send({ email: "new@test.com", password: "pass1234", name: "New User" }));
     expect(res.status).toBe(201);
     expect(storageMock.createUser).toHaveBeenCalled();
   });
 
   it("POST / — returns 400 when email missing", async () => {
-    const res = await asAuthor(request(app).post("/api/users").send({ password: "pass123" }));
+    const res = await asAuthor(request(app).post("/api/users").send({ password: "pass1234" }));
     expect(res.status).toBe(400);
   });
 
   it("POST / — returns 400 when email already exists", async () => {
     storageMock.getUserByEmail.mockResolvedValue(dbUser);
     const res = await asAuthor(request(app).post("/api/users")
-      .send({ email: "user@test.com", password: "pass123" }));
+      .send({ email: "user@test.com", password: "pass1234" }));
     expect(res.status).toBe(400);
     expect(res.body.error).toMatch(/already exists/);
   });
@@ -296,7 +300,7 @@ describe("Users routes", () => {
     storageMock.setUserGroups.mockResolvedValue(undefined);
     storageMock.getUserGroups.mockResolvedValue([]);
     await asAuthor(request(app).post("/api/users")
-      .send({ email: "new@test.com", password: "pass123", groupIds: ["g1"] }));
+      .send({ email: "new@test.com", password: "pass1234", groupIds: ["g1"] }));
     expect(storageMock.setUserGroups).toHaveBeenCalledWith("u1", ["g1"]);
   });
 
@@ -339,10 +343,10 @@ describe("Users routes", () => {
     storageMock.updateUserPassword.mockResolvedValue(undefined);
     storageMock.updateUser.mockResolvedValue(undefined);
     const res = await asAuthor(request(app).post("/api/users/u1/reset-password")
-      .send({ newPassword: "newpass123" }));
+      .send({ newPassword: "newpass1234" }));
     expect(res.status).toBe(200);
     expect(res.body.success).toBe(true);
-    expect(storageMock.updateUserPassword).toHaveBeenCalledWith("u1", "newpass123");
+    expect(storageMock.updateUserPassword).toHaveBeenCalledWith("u1", "newpass1234");
   });
 
   it("POST /:id/reset-password — returns 400 when password missing", async () => {
@@ -468,6 +472,7 @@ describe("Assignments routes", () => {
   let app: express.Express;
   beforeEach(() => {
     vi.clearAllMocks();
+    wireBatchReads(storageMock);
     storageMock.getUser.mockResolvedValue(authorUser);
     storageMock.getTest.mockResolvedValue(dbTest);
     storageMock.getAssignment.mockResolvedValue({ id: "asgn1", testId: "test1" });

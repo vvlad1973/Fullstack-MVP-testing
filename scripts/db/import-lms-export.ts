@@ -2,9 +2,9 @@
  * @module scripts/db/import-lms-export
  * @description Загрузка выгрузки отчёта LMS из файла, без интерфейса (PRD-54, инкремент 1).
  *
- * Зовёт ТОТ ЖЕ `runImport`, что и HTTP-эндпоинт: у скрипта нет своей копии логики, иначе прогон
- * доказывал бы работоспособность скрипта, а не продукта. Пока интерфейса нет, он же остаётся
- * рабочим инструментом для заливок.
+ * Зовёт ТОТ ЖЕ импорт, что и HTTP-эндпоинт, и так же одной транзакцией (`importExport`): у скрипта
+ * нет своей копии логики, иначе прогон доказывал бы работоспособность скрипта, а не продукта. Пока
+ * интерфейса нет, он же остаётся рабочим инструментом для заливок.
  *
  * Запуск:
  *   npx tsx scripts/db/import-lms-export.ts <файл.xlsx> --user <userId> [--group <groupId>]
@@ -24,7 +24,7 @@ import { loadEnv } from "../../server/config-loader.mjs";
 import { storage } from "../../server/storage";
 import { looksLikeLmsExport, parseLmsExport } from "../../shared/lms-export/parse";
 import { resolveTestByQuestionIds } from "../../server/services/lms-test-resolver";
-import { runImport } from "../../server/services/lms-export-import";
+import { importExport } from "../../server/services/lms-export-import";
 
 /** Есть ли флаг в аргументах. */
 function flag(name: string): boolean {
@@ -92,7 +92,7 @@ async function main(): Promise<void> {
     ` | external_id в файле: ${book.hasExternalId ? "да" : "нет, вычисляется"}` +
     ` | связывание: ${flag("link-users") ? "вкл" : "выкл"}`);
 
-  const result = await runImport(
+  const result = await importExport(
     book,
     {
       anonymize: config.analytics.lmsImport.anonymizeParticipants,

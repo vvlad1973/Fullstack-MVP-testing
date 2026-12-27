@@ -37,6 +37,12 @@ import {
   reportBlocks,
 } from "@shared/schema";
 // eslint-disable-next-line import/first
+import { attachMedia, MEDIA, seedMedia, usageRows } from "./media-fixture";
+// eslint-disable-next-line import/first
+import { storage } from "../../server/storage";
+// eslint-disable-next-line import/first
+import { reindexAllUsages } from "../../server/services/media/usage-index";
+// eslint-disable-next-line import/first
 import { buildTransferZip } from "../../server/services/test-transfer/export";
 // eslint-disable-next-line import/first
 import { importTestPackage } from "../../server/services/test-transfer/import";
@@ -237,6 +243,50 @@ describe("перенос теста в ЧИСТУЮ базу", () => {
     expect(content!.test.ownerId).toBe(IMPORTER_ID);
     expect(content!.topics[0].ownerId).toBe(IMPORTER_ID);
     expect(report.testId).not.toBe(TEST_ID);
+  });
+
+  it("файлы перенесённого теста числятся используемыми, и пересборка указателя ничего не меняет", async () => {
+    await seedSourceTest(harness.db);
+    await seedMedia(harness.db);
+    await attachMedia(harness.db);
+    const { buffer } = await buildTransferZip(TEST_ID, { resolveRef: async () => null });
+    await harness.reset();
+    await seedMedia(harness.db);
+
+    await importTestPackage(buffer, { ownerId: IMPORTER_ID });
+
+    const rows = await usageRows(harness.db);
+    expect(new Set(rows.map((row) => row.split(" ")[2]))).toEqual(new Set(Object.values(MEDIA)));
+    await reindexAllUsages();
+    expect(await usageRows(harness.db)).toEqual(rows);
+  });
+
+  it("битая ссылка не снимает с учёта соседние файлы того же вопроса", async () => {
+    await seedSourceTest(harness.db);
+    await seedMedia(harness.db);
+    await attachMedia(harness.db);
+    await harness.db.update(questions).set({
+      dataJson: { options: ["а", { text: "б", image: "/api/media/00000000-0000-4000-8000-000000000000" }] },
+    });
+    const { buffer } = await buildTransferZip(TEST_ID, { resolveRef: async () => null });
+    await harness.reset();
+    await seedMedia(harness.db);
+
+    await importTestPackage(buffer, { ownerId: IMPORTER_ID });
+    const files = (await usageRows(harness.db)).filter((row) => row.startsWith("question ")).map((row) => row.split(" ")[2]);
+    expect(files).toEqual([MEDIA.question]);
+  });
+
+  it("сбой указателя перенос не отменяет", async () => {
+    await seedSourceTest(harness.db);
+    const { buffer } = await buildTransferZip(TEST_ID, { resolveRef: async () => null });
+    await harness.reset();
+    const failing = vi.spyOn(storage, "replaceMediaUsages").mockRejectedValue(new Error("index is down"));
+
+    const report = await importTestPackage(buffer, { ownerId: IMPORTER_ID });
+    expect(failing).toHaveBeenCalled();
+    failing.mockRestore();
+    expect((await harness.db.select().from(tests)).map((test) => test.id)).toEqual([report.testId]);
   });
 
   it("откатывает импорт целиком, если запись не удалась", async () => {

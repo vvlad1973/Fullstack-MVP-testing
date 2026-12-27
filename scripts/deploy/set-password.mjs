@@ -47,8 +47,20 @@ if (!DATABASE_URL) {
 }
 
 const password = Buffer.from(PASSWORD_B64, "base64").toString("utf8");
-if (!password) {
-  console.error("ERROR: decoded password is empty.");
+// Copy of shared/users/password-policy.ts: this script runs alone inside the container.
+// password-policy:start
+function passwordRefusal(value) {
+  if (value.length < 8) return "too_short";
+  return /^[\x21-\x7e]+$/.test(value) ? null : "bad_characters";
+}
+// password-policy:end
+const refusal = passwordRefusal(password);
+if (refusal) {
+  console.error(
+    refusal === "too_short"
+      ? "ERROR: the password must be at least 8 characters long."
+      : "ERROR: the password may contain only Latin letters, digits and signs, without spaces.",
+  );
   process.exit(1);
 }
 

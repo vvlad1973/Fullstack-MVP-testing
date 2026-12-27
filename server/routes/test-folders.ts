@@ -32,7 +32,7 @@ import {
   type FolderAccessLevel,
   type Role,
 } from "@shared/access";
-import { logger } from "../logger";
+import { audit, logger } from "../logger";
 import { storage } from "../storage";
 import { requirePermission } from "../middleware/auth";
 import { clearAssetAccessCache } from "../services/media/asset-access";
@@ -386,6 +386,7 @@ router.patch("/:id/owner", requirePermission("tests.owner.change"), async (req, 
       if (!(await userMayHoldContentAccess(owner))) return res.status(422).json(NOT_CONTENT_ACCESS_HOLDER);
     }
     await storage.setTestFolderOwner(folder.id, ownerId ?? null);
+    audit.ownerChange("testFolder", folder.id, folder.ownerId ?? null, ownerId ?? null);
     res.json({ folderId: folder.id, ownerId: ownerId ?? null });
   } catch (error) {
     logger.error("Change test folder owner error: " + (error as Error).message);
@@ -413,6 +414,7 @@ router.put("/:id/access", requirePermission("folders.manage"), async (req, res) 
       accessLevel: accessLevel as FolderAccessLevel,
       grantedBy: userId || null,
     });
+    audit.accessGrant("testFolder", folder.id, granteeId, accessLevel as FolderAccessLevel);
     res.json(grant);
   } catch (error) {
     logger.error("Grant test folder access error: " + (error as Error).message);
@@ -427,8 +429,11 @@ router.delete("/:id/access/:userId", requirePermission("folders.manage"), async 
     const folder = await folderOr404(res, req.params.id);
     if (!folder) return;
     if (!allowOr403(res, await canManageFolder(roles, userId, folder.id))) return;
+    const grant = (await storage.getTestFolderGrants())
+      .find((g) => g.folderId === folder.id && g.userId === req.params.userId);
     const removed = await storage.removeTestFolderGrant(folder.id, req.params.userId);
     if (!removed) return res.status(404).json({ error: "Grant not found" });
+    audit.accessRevoke("testFolder", folder.id, req.params.userId, grant?.accessLevel ?? null);
     res.status(204).end();
   } catch (error) {
     logger.error("Revoke test folder access error: " + (error as Error).message);

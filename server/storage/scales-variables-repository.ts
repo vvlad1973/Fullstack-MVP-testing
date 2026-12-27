@@ -223,6 +223,16 @@ export class ScalesVariablesRepository {
   }
 
   /**
+   * Price overrides of several tests in one query.
+   *
+   * @param testIds tests
+   */
+  async getTestQuestionScoringByTests(testIds: string[]): Promise<TestQuestionScoring[]> {
+    if (testIds.length === 0) return [];
+    return db.select().from(testQuestionScoring).where(inArray(testQuestionScoring.testId, testIds));
+  }
+
+  /**
    * Insert or update the single override row of one question in one test.
    * All value columns are replaced as a unit — a null/undefined value clears
    * that link of the chain.

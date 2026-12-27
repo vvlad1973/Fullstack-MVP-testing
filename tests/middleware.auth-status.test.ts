@@ -72,6 +72,47 @@ describe("auth guards refuse blocked statuses", () => {
     });
   }
 
+  describe("until the first sign-in is completed", () => {
+    /** The guards as the application mounts them: one route inside `/api/auth`, one outside. */
+    function api(magic = false) {
+      const app = express();
+      app.use(session({ secret: "test", resave: false, saveUninitialized: false }));
+      app.use((req: any, _res: any, next: any) => {
+        req.session.userId = "u1";
+        if (magic) req.session.magic = { assignmentId: "a1", testId: "t1", purpose: "attempt" };
+        next();
+      });
+      const auth = express.Router();
+      auth.get("/anything", requireAuth, (_req, res) => res.json({ ok: true }));
+      app.use("/api/auth", auth);
+      const users = express.Router();
+      users.get("/", requirePermission("users.read"), (_req, res) => res.json({ ok: true }));
+      app.use("/api/users", users);
+      app.use("/api/authors", users);
+      return app;
+    }
+
+    for (const [name, state] of [
+      ["the password is temporary", { mustChangePassword: true, gdprConsent: true }],
+      ["the consent is missing", { mustChangePassword: false, gdprConsent: false }],
+    ] as const) {
+      it(`${name}: only /api/auth answers`, async () => {
+        storageMock.getUser.mockResolvedValue({ ...baseUser, ...state });
+        for (const path of ["/api/users", "/api/authors"]) {
+          const res = await request(api()).get(path);
+          expect(res.status).toBe(403);
+          expect(res.body.code).toBe("first_login_required");
+        }
+        expect((await request(api()).get("/api/auth/anything")).status).toBe(200);
+      });
+
+      it(`${name}: a session opened by a link is not asked`, async () => {
+        storageMock.getUser.mockResolvedValue({ ...baseUser, ...state });
+        expect((await request(api(true)).get("/api/users")).status).toBe(200);
+      });
+    }
+  });
+
   it("requireAuth: a session whose user no longer exists is anonymous", async () => {
     storageMock.getUser.mockResolvedValue(undefined);
     expect((await request(makeApp()).get("/auth")).status).toBe(401);

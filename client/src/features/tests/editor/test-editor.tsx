@@ -614,6 +614,7 @@ export function TestEditorView(props: TestEditorViewProps): React.JSX.Element | 
     }
     if (design.isDirty) {
       await design.save();
+      editor.countOwnWrite();
     }
     // Commit the «Структура» draft AFTER the design — so a template switch is
     // persisted first and the content pages validate/persist against it. On a
@@ -971,8 +972,8 @@ export function TestEditorView(props: TestEditorViewProps): React.JSX.Element | 
                 // Сбой на ДОЗАПИСИ: сам тест уже создан, повтор допишет остальное в
                 // него же и второго теста не создаст. Без этой строки автор читает
                 // «не удалось сохранить» и не знает, что тест уже есть.
-                editor.mode === "create" && editor.getCreatedId()
-                  ? `Тест создан, но часть настроек дописать не удалось: ${editor.saveError.message}. Нажмите «Сохранить» ещё раз — повтор дополнит этот же тест.`
+                editor.mode === "create" && editor.saveError.partial
+                  ? `Тест создан. ${editor.saveError.message}`
                   : editor.saveError.message
               }
               onClose={editor.dismissSaveError}

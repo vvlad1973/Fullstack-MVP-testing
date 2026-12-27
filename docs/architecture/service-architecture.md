@@ -98,7 +98,7 @@ folders; общие хелперы — `shared.ts`). Транзакции мно
 | Groups | `getGroups`, `createGroup`, `updateGroup`, `deleteGroup` | Управление группами |
 | User-Group | `getUserGroups`, `getGroupUsers`, `addUserToGroup`, `setUserGroups` | Связи M:N |
 | Test Assignments | `getTestAssignments`, `createTestAssignment`, `getAssignedTestsForUser` | Назначение тестов |
-| Password Reset | `createPasswordResetToken`, `getPasswordResetToken`, `markTokenAsUsed`, `getRecentTokensCount` | Токены сброса пароля |
+| Password Reset | `createPasswordResetToken`, `getPasswordResetToken`, `consumePasswordResetToken`, `getRecentTokensCount` | Токены сброса пароля; токен гасится вместе с записью пароля, поэтому срабатывает один раз |
 | Folders | `getFolders`, `createFolder`, `updateFolder`, `deleteFolder` | Папки для тем |
 | Topics | `getTopics`, `createTopic`, `deleteTopic`, `duplicateTopicWithQuestions` | Темы вопросов (рекомендации теперь в `topics.feedback_json`, не в отдельных таблицах) |
 | User Roles | `getUserRoles`, `setUserRoles`, `addUserRole` | Мультироль пользователя (PRD-13; `user_roles`) |
@@ -138,13 +138,20 @@ folders; общие хелперы — `shared.ts`). Транзакции мно
 | Функция | Описание |
 | --- | --- |
 | `checkDatabaseHealth()` | Проверка через `SELECT 1` |
-| `getDatabaseStatus()` | Статус пула: размер, idle, waiting |
 | `withRetry(operation, maxRetries, delayMs)` | Повтор операций с exponential backoff |
 | `closeDatabaseConnection()` | Graceful shutdown |
 | `waitForDatabase()` | Ожидание доступности БД при старте |
 
 **Паттерн:** Singleton -- один пул и один экземпляр ORM на процесс.
 Graceful shutdown при SIGTERM/SIGINT.
+
+`runInTransaction(work)` передаёт транзакцию всем вызовам `db` внутри `work`
+([transaction-context.ts](../../server/transaction-context.ts)). Импорт книги, вопросов и выгрузки LMS
+идёт в одной транзакции: сбой не оставляет записанной половины. Строка вопроса, которую отвергла база,
+откатывается одна (`inSavepoint`), остальные продолжаются.
+
+`GET /api/health` ([health.ts](../../server/health.ts)) отвечает `200`, когда отвечает база, иначе `503`;
+других сведений в ответе нет, входа он не требует.
 
 ---
 
@@ -165,6 +172,9 @@ Graceful shutdown при SIGTERM/SIGINT.
 - Все письма уходят через одну функцию `deliver`: она сверяет адрес со списком `email.allowedRecipients` из настроек
   экземпляра. `null` — без ограничений, пустой список — не писать никому. На стенде и при разработке список задан
 - Без SMTP письмо не отправляется, в журнале остаётся предупреждение. Ссылка попадает в журнал только при разработке
+- Письма назначений идут через очередь `server/services/mail-queue.ts`: одновременно не больше пяти, повторная отправка
+  впереди массовой рассылки. Исход хранится у ссылки (`assignment_access_tokens.delivery`: `queued`, `sent`, `failed`;
+  `NULL` — неизвестен). Очередь живёт в памяти: при запуске сервера оставшиеся `queued` становятся `failed`
 - HTML и plain-text версии письма
 - Зависимости: `nodemailer`, переменные `SMTP_*`
 
@@ -426,7 +436,10 @@ SCORM-пакета: `scoring/` (цена ответа PRD-10 + эффектив�
 | Аутентификация | Express-session, scrypt (PRD-9; legacy bcrypt через ленивый rehash при логине), 24h TTL |
 | Авторизация | Ролевая модель PRD-13 (5 ролей, мультироль, `requirePermission`) + объектные области (владелец/гранты теста и темы) |
 | Email | AES шифрование в БД, SHA-256 хеш для поиска |
-| Сброс пароля | HMAC-SHA256 токены, 30 мин TTL, rate limit 3/час |
+| Сброс пароля | HMAC-SHA256 токены, 30 мин TTL, rate limit 3/час, одно применение |
+| Сеансы | Вход открывает новый сеанс; смена пароля закрывает остальные, сброс и удаление — все (`user-sessions.ts`) |
+| Первый вход | До своего пароля и согласия API отвечает `403 first_login_required` |
+| Ошибки | Клиент получает номер запроса, текст внутренней ошибки остаётся в журнале (`error-response.ts`) |
 | Загрузка файлов | Whitelist MIME, лимит 200MB, блокировка base64 URL |
 | SCORM | Secret key per package |
 | XML | Экранирование спецсимволов в manifest |

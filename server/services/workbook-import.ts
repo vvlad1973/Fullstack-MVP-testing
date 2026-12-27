@@ -98,6 +98,7 @@ import {
 import { normalizeDesignParams, normalizeReportBranch } from "./design-fields";
 import { supportsThemes } from "@shared/template/themes";
 import { logger } from "../logger";
+import { inSavepoint } from "../transaction-context";
 import {
   testSettingsService,
   type SectionPayload,
@@ -526,7 +527,7 @@ async function saveOrCollect(
   errors: string[],
 ): Promise<void> {
   try {
-    await testSettingsService.save(testId, payload);
+    await inSavepoint(() => testSettingsService.save(testId, payload));
   } catch (error) {
     if (error instanceof FlowPolicyValidationError) {
       for (const v of error.violations) errors.push(`Настройки теста: ${v.message}`);

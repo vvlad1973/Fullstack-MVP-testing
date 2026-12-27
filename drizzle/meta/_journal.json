@@ -568,6 +568,34 @@
       "when": 1798317648136,
       "tag": "0080_purge_orphan_media_usages",
       "breakpoints": true
+    },
+    {
+      "idx": 81,
+      "version": "7",
+      "when": 1798356634310,
+      "tag": "0081_snapshot_digest",
+      "breakpoints": true
+    },
+    {
+      "idx": 82,
+      "version": "7",
+      "when": 1798357948632,
+      "tag": "0082_scorm_answer_event",
+      "breakpoints": true
+    },
+    {
+      "idx": 83,
+      "version": "7",
+      "when": 1798362959962,
+      "tag": "0083_one_open_attempt",
+      "breakpoints": true
+    },
+    {
+      "idx": 84,
+      "version": "7",
+      "when": 1798364064512,
+      "tag": "0084_assignment_mail_delivery",
+      "breakpoints": true
     }
   ]
 }

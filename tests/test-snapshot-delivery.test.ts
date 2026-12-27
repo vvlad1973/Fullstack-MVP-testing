@@ -38,7 +38,10 @@ const { storageMock } = vi.hoisted(() => ({
   },
 }));
 
-vi.mock("../server/storage", () => ({ storage: storageMock }));
+vi.mock("../server/storage", async () => {
+  const { publicationStorage } = await import("./helpers/publication-storage-mock");
+  return { storage: Object.assign(storageMock, { ...publicationStorage(() => storageMock as any), ...storageMock }) };
+});
 
 import {
   buildSnapshotContent,
@@ -190,6 +193,10 @@ describe("exportSourceForTest — SCORM from snapshot (FR-16)", () => {
 });
 
 describe("getPublicationState — drift detection (FR-12)", () => {
+  beforeEach(() => {
+    storageMock.getSnapshot.mockImplementation(() => storageMock.getLatestSnapshot("t1"));
+  });
+
   it("reports plain published when nothing diverged", async () => {
     const frozen = await buildSnapshotContent("t1"); // captured at version 3
     storageMock.getLatestSnapshot.mockResolvedValue({ id: "snap-1", version: 1, contentJson: frozen });

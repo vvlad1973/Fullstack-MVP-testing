@@ -37,7 +37,10 @@ const { storageMock, sendEmailMock } = vi.hoisted(() => ({
   sendEmailMock: vi.fn(),
 }));
 
-vi.mock("../server/storage", () => ({ storage: storageMock }));
+vi.mock("../server/storage", async () => {
+  const { peopleStorage } = await import("./helpers/people-storage-mock");
+  return { storage: Object.assign(storageMock, { ...peopleStorage(() => storageMock as any), ...storageMock }) };
+});
 vi.mock("../server/email", () => ({
   sendInviteEmail: sendEmailMock,
   sendPasswordResetEmail: sendEmailMock,

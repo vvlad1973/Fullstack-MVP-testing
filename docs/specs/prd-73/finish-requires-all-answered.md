@@ -138,7 +138,7 @@ requireAllAnsweredToFinish: boolean("require_all_answered_to_finish").notNull().
 
 Миграция — штатным трактом `drizzle-kit generate --name=prd73_require_all_answered_to_finish`
 (аддитивная, `predev` применит её сам). Бэкфилл не нужен: `false` означает сегодняшнее поведение.
-Снимок схемы pglite `tests/it/schema.sql` обновляется тем же заходом.
+Отдельный снимок схемы для тестов не нужен: pglite поднимается по миграциям.
 
 ### 5.2 Проброс по образцу `allowFreeSectionNavigation`
 

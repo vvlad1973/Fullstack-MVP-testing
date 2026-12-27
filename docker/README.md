@@ -119,6 +119,38 @@ a key installed there are no prompts at all.
    is the version written to `releases.log`; images of versions that are not on the list
    are removed
 
+### Who can reach the port
+
+The port is published on every address of the server unless told otherwise:
+
+```batch
+scripts\deploy\deploy-prod.bat vvlad1973@192.168.1.200 --bind 127.0.0.1
+```
+
+`127.0.0.1` leaves the application to nginx on the same server; do not choose it when the
+proxy stands on another machine or people open the port directly. The address is kept in
+`TB_BIND_IP`, so later deploys need no option. A deploy with `--domain`, which sets nginx up
+on this server, chooses `127.0.0.1` itself; `--bind` has the last word.
+
+### Who can reach the database
+
+When PostgreSQL runs on the server itself, the deploy lets the containers of the instance
+into **its** database under **its** role, and nowhere else:
+
+```text
+host  "<database>"  "<role>"  <subnet of the instance>  md5
+```
+
+Earlier deploys wrote `host all all <subnet> md5`; that line is replaced in place, lines of
+other subnets are not touched. `pg_hba.conf` is copied beside itself first, as
+`pg_hba.conf.before-<project>-<time>`. If the database does not answer with the narrow line,
+the file is put back and the deploy goes on with a warning.
+
+### Health check
+
+The container is healthy while `GET /api/health` answers `200`, which means that the database
+answers too; otherwise the answer is `503`. Docker does not restart an unhealthy container.
+
 ### Database initialization
 
 | Case | What happens |
@@ -307,8 +339,10 @@ behind.
 
 ```text
 docker/
-  .dockerignore               - excludes .env, config/ and uploads/ from the image
   Dockerfile                  - image definition (nodejs user, gosu, entrypoint)
+  Dockerfile.dockerignore     - excludes .env, config/ and uploads/ from the image; the build
+                                context is the repository root, and docker reads this name
+                                only when it stands beside the Dockerfile
   entrypoint.sh               - privilege drop + config check + app start
   config/
     deploy.env.example        - deploy config template
@@ -348,6 +382,7 @@ scripts/deploy/                 - deploy tooling (moved out of docker/, see belo
 | `TB_PROJECT` | Container and hostname |
 | `TB_IMAGE` | Image to run, `<project>:<version>`; changed by `rollback.sh` |
 | `TB_PORT` | Published and internal port |
+| `TB_BIND_IP` | Address the port is published on; empty means every address of the server |
 | `TB_NODE_ENV` | `production` or `test` |
 | `TB_CONFIG_FILE` | Config file the app loads |
 | `TB_LOG_DIR`, `TB_DATA_DIR` | Host paths for logs and uploads |

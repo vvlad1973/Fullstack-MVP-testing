@@ -10,10 +10,9 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 
 const { storageMock, dbMock, scopeMock } = vi.hoisted(() => ({
   storageMock: {
-    getAllAssignments: vi.fn(),
-    getAttemptsByUserAndTest: vi.fn(),
-    getUsers: vi.fn(),
-    getAllAttempts: vi.fn(),
+    getAssignmentStarts: vi.fn(),
+    countUsersCreatedSince: vi.fn(),
+    getFinishedOutcomes: vi.fn(),
   },
   dbMock: { rows: [] as Array<{ name: string }>, where: vi.fn() },
   scopeMock: { readableTestScope: vi.fn() },
@@ -44,17 +43,16 @@ const daysAhead = (n: number) => new Date(Date.now() + n * DAY);
 
 beforeEach(() => {
   vi.clearAllMocks();
-  storageMock.getAllAssignments.mockResolvedValue([]);
-  storageMock.getAttemptsByUserAndTest.mockResolvedValue([]);
-  storageMock.getUsers.mockResolvedValue([]);
-  storageMock.getAllAttempts.mockResolvedValue([]);
+  storageMock.getAssignmentStarts.mockResolvedValue([]);
+  storageMock.countUsersCreatedSince.mockResolvedValue(0);
+  storageMock.getFinishedOutcomes.mockResolvedValue([]);
   scopeMock.readableTestScope.mockResolvedValue({ all: true, ids: new Set() });
   dbMock.rows = [];
 });
 
 describe("buildPeople", () => {
   it("counts an assignment without a due date as active", async () => {
-    storageMock.getAllAssignments.mockResolvedValue([
+    storageMock.getAssignmentStarts.mockResolvedValue([
       { id: "a1", testId: "t1", userId: "u1", groupId: null, dueDate: null },
     ]);
 
@@ -64,7 +62,7 @@ describe("buildPeople", () => {
   });
 
   it("drops an assignment whose due date has passed", async () => {
-    storageMock.getAllAssignments.mockResolvedValue([
+    storageMock.getAssignmentStarts.mockResolvedValue([
       { id: "a1", testId: "t1", userId: "u1", groupId: null, dueDate: daysAgo(1) },
       { id: "a2", testId: "t2", userId: "u2", groupId: null, dueDate: daysAhead(1) },
     ]);
@@ -79,7 +77,7 @@ describe("buildPeople", () => {
     const today = new Date("2026-09-14T00:00:00Z");
     const yesterday = new Date("2026-09-13T00:00:00Z");
     vi.useFakeTimers({ toFake: ["Date"], now: new Date(2026, 8, 14, 12) });
-    storageMock.getAllAssignments.mockResolvedValue([
+    storageMock.getAssignmentStarts.mockResolvedValue([
       { id: "a1", testId: "t1", userId: "u1", groupId: null, dueDate: today },
       { id: "a2", testId: "t2", userId: "u2", groupId: null, dueDate: yesterday },
     ]);
@@ -92,124 +90,80 @@ describe("buildPeople", () => {
   });
 
   it("counts «not started» only for personal assignments, never for group ones", async () => {
-    storageMock.getAllAssignments.mockResolvedValue([
-      { id: "a1", testId: "t1", userId: "u1", groupId: null, dueDate: null },
+    storageMock.getAssignmentStarts.mockResolvedValue([
+      { userId: "u1", dueDate: null, started: false },
+      { userId: "u2", dueDate: null, started: true },
       // A group assignment carries a NULL userId and must not be counted.
-      { id: "a2", testId: "t2", userId: null, groupId: "g1", dueDate: null },
+      { userId: null, dueDate: null, started: false },
     ]);
-    storageMock.getAttemptsByUserAndTest.mockResolvedValue([]);
 
-    const result = await buildPeople();
-
-    expect(result.notStarted).toBe(1);
-    expect(storageMock.getAttemptsByUserAndTest).toHaveBeenCalledTimes(1);
-    expect(storageMock.getAttemptsByUserAndTest).toHaveBeenCalledWith("u1", "t1");
+    expect((await buildPeople()).notStarted).toBe(1);
   });
 
-  it("does not count an assignment the learner has already attempted", async () => {
-    storageMock.getAllAssignments.mockResolvedValue([
-      { id: "a1", testId: "t1", userId: "u1", groupId: null, dueDate: null },
-    ]);
-    storageMock.getAttemptsByUserAndTest.mockResolvedValue([{ id: "att1" }]);
+  it("asks for the accounts of the last seven days", async () => {
+    storageMock.countUsersCreatedSince.mockResolvedValue(2);
 
-    const result = await buildPeople();
+    expect((await buildPeople()).newUsers7d).toBe(2);
 
-    expect(result.notStarted).toBe(0);
-  });
-
-  it("counts only users created within the last seven days", async () => {
-    storageMock.getUsers.mockResolvedValue([
-      { id: "u1", createdAt: daysAgo(1) },
-      { id: "u2", createdAt: daysAgo(6) },
-      { id: "u3", createdAt: daysAgo(30) },
-    ]);
-
-    const result = await buildPeople();
-
-    expect(result.newUsers7d).toBe(2);
+    const [since] = storageMock.countUsersCreatedSince.mock.calls[0];
+    expect(Math.round((Date.now() - since.getTime()) / DAY)).toBe(7);
   });
 });
 
+// Which attempts are counted (window, scope, finished only) is decided by the query and is pinned on the
+// real schema in `tests/it/people-lists-queries.it.test.ts`.
 describe("buildSummary", () => {
-  const attempt = (over: Record<string, unknown> = {}) => ({
-    id: "att1",
-    userId: "u1",
-    testId: "t1",
-    finishedAt: daysAgo(1),
-    resultJson: { overallPercent: 80, overallPassed: true },
-    ...over,
-  });
+  const outcome = (over: Record<string, unknown> = {}) =>
+    ({ userId: "u1", mode: null, overallPassed: true, overallPercent: 80, ...over });
 
   it("returns zeros instead of dividing by zero on an empty selection", async () => {
-    storageMock.getAllAttempts.mockResolvedValue([]);
-
-    const result = await buildSummary("u1", ["administrator"]);
-
-    expect(result).toEqual({ attempts30d: 0, passRate: 0, avgPercent: 0, activeUsers: 0 });
+    expect(await buildSummary("u1", ["administrator"]))
+      .toEqual({ attempts30d: 0, passRate: 0, avgPercent: 0, activeUsers: 0 });
   });
 
-  it("ignores unfinished attempts and anything older than the window", async () => {
-    storageMock.getAllAttempts.mockResolvedValue([
-      attempt({ id: "in-window" }),
-      attempt({ id: "unfinished", finishedAt: null }),
-      attempt({ id: "too-old", finishedAt: daysAgo(31) }),
-    ]);
-
-    const result = await buildSummary("u1", ["administrator"]);
-
-    expect(result.attempts30d).toBe(1);
-  });
-
-  it("keeps only attempts of tests inside the caller's scope", async () => {
+  it("asks for thirty days of the caller's tests, and of every test only for who sees them all", async () => {
+    await buildSummary("u1", ["administrator"]);
     scopeMock.readableTestScope.mockResolvedValue({ all: false, ids: new Set(["t1"]) });
-    storageMock.getAllAttempts.mockResolvedValue([
-      attempt({ id: "mine", testId: "t1" }),
-      attempt({ id: "someone-elses", testId: "t2" }),
-      attempt({ id: "orphan", testId: null }),
-    ]);
+    await buildSummary("u1", ["author"]);
 
-    const result = await buildSummary("u1", ["author"]);
-
-    expect(result.attempts30d).toBe(1);
+    const [[since, everyTest], [, ownTests]] = storageMock.getFinishedOutcomes.mock.calls;
+    expect(Math.round((Date.now() - since.getTime()) / DAY)).toBe(30);
+    expect(everyTest).toBeNull();
+    expect(ownTests).toEqual(["t1"]);
   });
 
   it("rounds the pass rate and the average percent to whole percents", async () => {
-    storageMock.getAllAttempts.mockResolvedValue([
-      attempt({ id: "a", userId: "u1", resultJson: { overallPercent: 80, overallPassed: true } }),
-      attempt({ id: "b", userId: "u2", resultJson: { overallPercent: 70, overallPassed: false } }),
-      attempt({ id: "c", userId: "u2", resultJson: { overallPercent: 61, overallPassed: false } }),
+    storageMock.getFinishedOutcomes.mockResolvedValue([
+      outcome(),
+      outcome({ userId: "u2", overallPercent: 70, overallPassed: false }),
+      outcome({ userId: "u2", overallPercent: 61, overallPassed: false }),
     ]);
 
-    const result = await buildSummary("u1", ["administrator"]);
-
-    expect(result.passRate).toBe(33);
-    expect(result.avgPercent).toBe(70);
-    expect(result.activeUsers).toBe(2);
+    expect(await buildSummary("u1", ["administrator"]))
+      .toEqual({ attempts30d: 3, passRate: 33, avgPercent: 70, activeUsers: 2 });
   });
 
   it("treats an attempt without a result as zero percent instead of failing", async () => {
-    storageMock.getAllAttempts.mockResolvedValue([attempt({ resultJson: null })]);
+    storageMock.getFinishedOutcomes.mockResolvedValue([outcome({ overallPassed: null, overallPercent: null })]);
 
-    const result = await buildSummary("u1", ["administrator"]);
-
-    expect(result.attempts30d).toBe(1);
-    expect(result.avgPercent).toBe(0);
-    expect(result.passRate).toBe(0);
+    expect(await buildSummary("u1", ["administrator"]))
+      .toEqual({ attempts30d: 1, passRate: 0, avgPercent: 0, activeUsers: 1 });
   });
 });
 
 describe("buildSummary — adaptive attempts", () => {
-  const run = (id: string, resultJson: unknown) => ({ id, userId: "u1", testId: "t1", finishedAt: daysAgo(1), resultJson });
-  const adaptive = run("ad", { mode: "adaptive", overallPassed: false, topicResults: [] });
+  const adaptive = { userId: "u1", mode: "adaptive", overallPassed: false, overallPercent: null };
 
   it("counts as an attempt but neither as a failure nor as a zero percent", async () => {
-    storageMock.getAllAttempts.mockResolvedValue([adaptive, run("st", { overallPercent: 80, overallPassed: true })]);
+    storageMock.getFinishedOutcomes.mockResolvedValue([
+      adaptive, { userId: "u1", mode: null, overallPassed: true, overallPercent: 80 },
+    ]);
     expect(await buildSummary("u1", ["administrator"]))
       .toEqual({ attempts30d: 2, passRate: 100, avgPercent: 80, activeUsers: 1 });
   });
 
   it("alone gives no pass rate and no average at all", async () => {
-    storageMock.getAllAttempts.mockResolvedValue([adaptive]);
+    storageMock.getFinishedOutcomes.mockResolvedValue([adaptive]);
     expect(await buildSummary("u1", ["administrator"]))
       .toEqual({ attempts30d: 1, passRate: null, avgPercent: null, activeUsers: 1 });
   });

@@ -102,6 +102,7 @@ import { generateScormPackage } from "../../../../../server/scorm-exporter";
 import {
   A, B, FLOWS, click, fixture, openSco, page, settle, sharedRuntimeBundle, type FixtureOptions,
 } from "../../../../../tests/helpers/adaptive-package";
+import { screenTemplatesBody } from "./screen-templates-mock";
 import TakeTestPage from "../take-test";
 
 const app = express();
@@ -117,7 +118,7 @@ async function appFetch(input: string, init?: any) {
     const t = db.data.test;
     return reply(200, [{ ...t, sections: db.data.sections, inProgressAttemptId: null, completedAttempts: 0 }]);
   }
-  if (url.includes("/screen-template/")) return reply(200, { layout: "<div></div>", css: "", design: {} });
+  if (url.includes("/screen-templates")) return reply(200, screenTemplatesBody(url, () => ({ layout: "<div></div>", design: {} })));
   const res = init?.method === "POST"
     ? await request(app).post(url).send(init.body ? JSON.parse(init.body) : {})
     : await request(app).get(url);

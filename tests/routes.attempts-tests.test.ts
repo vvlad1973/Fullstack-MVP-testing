@@ -56,7 +56,14 @@ const { storageMock, serviceMock } = vi.hoisted(() => ({
   }
 }));
 
-vi.mock("../server/storage", () => ({ storage: storageMock }));
+vi.mock("../server/storage", async () => {
+  const { publicationStorage, testsListStorage } = await import("./helpers/publication-storage-mock");
+  return {
+    storage: Object.assign(storageMock, {
+      ...publicationStorage(() => storageMock as any), ...testsListStorage(() => storageMock as any), ...storageMock,
+    }),
+  };
+});
 // testsRouter pulls in TestSettingsService -> server/db, which throws at import
 // unless DATABASE_URL is set. Stub db (and the service) so the router imports
 // without a live database, mirroring tests/routes.tests.test.ts.

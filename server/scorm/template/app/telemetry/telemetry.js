@@ -548,6 +548,9 @@ var Telemetry = (function() {
       if (!config || !config.enabled) return;
 
       send('/api/scorm-telemetry/answer', {
+        // Numbered here, before the retry buffer: when the response is lost, the repeat carries the same number
+        // and the server stores the answer once.
+        eventId: generateSessionId(),
         questionId: questionData.questionId,
         questionPrompt: questionData.questionPrompt,
         questionType: questionData.questionType,

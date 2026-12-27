@@ -15,6 +15,8 @@
 import { createHash } from "crypto";
 import { storage } from "../storage";
 import { logger } from "../logger";
+import { inSavepoint } from "../transaction-context";
+import { pgErrorCode } from "../utils/pg-error";
 import { syncEntityUsages } from "./media/usage-index";
 import { normalizeTags } from "@shared/tags";
 import { hasOptionList, hasFixedOptionOrder, isMeasurementOnly, distributesBudget } from "@shared/questions/question-type";
@@ -133,6 +135,9 @@ function unitCountOf(type: QuestionType, dataJson: any): number {
  * Import question rows. Uses {@link storage} directly; writes are skipped when
  * `dryRun` is set (counts are still computed). Errors are aggregated per row as
  * `Строка N: причина` (N is the 1-based sheet row, header = row 1).
+ *
+ * A writing import must run inside `runInTransaction` (every route does): each row has a savepoint of its own, so
+ * a row the database refuses is taken back together with the topic it created, and the next rows go on.
  */
 export async function importQuestionRows(
   rows: Record<string, unknown>[],
@@ -191,13 +196,16 @@ export async function importQuestionRows(
     const row = rows[i];
     const rowNum = i + 2;
 
-    try {
+    /** Topic this row created: when the row is taken back, the topic goes with it. */
+    let newTopicKey: string | null = null;
+
+    const importRow = async (): Promise<void> => {
       // Тема — создаём если не существует.
       const topicNameRaw = String(row["Тема"] || "").replace(/[\s ​﻿]+/g, " ").trim();
       const topicNameKey = normalizeName(topicNameRaw);
       if (!topicNameKey) {
         result.errors.push(`Строка ${rowNum}: не указана тема`);
-        continue;
+        return;
       }
       let topic = topicByName.get(topicNameKey);
       if (!topic) {
@@ -210,6 +218,7 @@ export async function importQuestionRows(
           topic = await storage.createTopic({ name: topicNameRaw, createdBy: actor?.id ?? null });
         }
         topicByName.set(topicNameKey, topic);
+        newTopicKey = topicNameKey;
       }
 
       // Тип вопроса.
@@ -219,11 +228,11 @@ export async function importQuestionRows(
       // и переносится он только своим архивом. Строка называет это прямо, а не «неизвестный тип».
       if (rawType === "simulation" || rawType === "сценарий") {
         result.warnings.push(`Строка ${rowNum}: вопрос «Сценарий» переносится архивом .scenario.zip, а не книгой — строка пропущена`);
-        continue;
+        return;
       }
       if (!type) {
         result.errors.push(`Строка ${rowNum}: неизвестный тип "${row["Тип вопроса"] || row["Тип"]}"`);
-        continue;
+        return;
       }
 
       // Вопрос, который строка обновляет. Нужен ДО разбора текстов: ячейка, совпадающая с
@@ -246,7 +255,7 @@ export async function importQuestionRows(
         : cellText(row["Текст вопроса"] || row["Вопрос"], existing?.promptFormat === "markdown" ? existing.prompt : undefined);
       if (!prompt) {
         result.errors.push(`Строка ${rowNum}: пустой вопрос`);
-        continue;
+        return;
       }
 
       // Варианты и правильные ответы. «Варианты» is the ancient name of the
@@ -272,7 +281,7 @@ export async function importQuestionRows(
               ? `Строка ${rowNum}: нужно минимум 2 градации шкалы`
               : `Строка ${rowNum}: нужно минимум 2 варианта ответа`,
           );
-          continue;
+          return;
         }
         dataJson = { options };
 
@@ -286,7 +295,7 @@ export async function importQuestionRows(
               `Строка ${rowNum}: у распределения баллов нет правильного ответа — ` +
                 `колонка «Номера правильных ответов» должна быть пустой`,
             );
-            continue;
+            return;
           }
           const budgetRaw = String(row["Бюджет распределения"] ?? "").trim();
           const budget = Number(budgetRaw);
@@ -294,7 +303,7 @@ export async function importQuestionRows(
             result.errors.push(
               `Строка ${rowNum}: укажите «Бюджет распределения» — целое от 1 до 1000, получено "${budgetRaw}"`,
             );
-            continue;
+            return;
           }
           const minRaw = String(row["Минимум на вариант"] ?? "").trim();
           const maxRaw = String(row["Максимум на вариант"] ?? "").trim();
@@ -302,13 +311,13 @@ export async function importQuestionRows(
           const maxPerOption = maxRaw === "" ? budget : Number(maxRaw);
           if (!Number.isInteger(minPerOption) || minPerOption < 0 || !Number.isInteger(maxPerOption)) {
             result.errors.push(`Строка ${rowNum}: минимум и максимум на вариант — целые неотрицательные числа`);
-            continue;
+            return;
           }
           if (minPerOption > maxPerOption || maxPerOption > budget) {
             result.errors.push(
               `Строка ${rowNum}: домен варианта должен укладываться в 0 <= минимум <= максимум <= бюджет`,
             );
-            continue;
+            return;
           }
           const spec = { options, budget, minPerOption, maxPerOption };
           const feasibility = isAllocationFeasible(spec);
@@ -319,7 +328,7 @@ export async function importQuestionRows(
                   ? `распределение невыполнимо — минимумы требуют ${feasibility.required} баллов, а бюджет ${feasibility.available}`
                   : `распределение невыполнимо — нужно распределить ${feasibility.required} баллов, а максимумы дают только ${feasibility.available}`),
             );
-            continue;
+            return;
           }
           dataJson = spec;
           correctJson = {};
@@ -337,12 +346,12 @@ export async function importQuestionRows(
                 `Строка ${rowNum}: у шкалы правильная градация одна или её нет вовсе; ` +
                   `указано несколько номеров "${correctStr}"`,
               );
-              continue;
+              return;
             }
             const idx = parseInt(nums[0], 10) - 1;
             if (isNaN(idx) || idx < 0 || idx >= options.length) {
               result.errors.push(`Строка ${rowNum}: некорректный номер правильной градации "${correctStr}"`);
-              continue;
+              return;
             }
             correctJson = { correctIndex: idx };
           }
@@ -351,14 +360,14 @@ export async function importQuestionRows(
           const idx = /^\d+$/.test(correctStr) ? parseInt(correctStr, 10) - 1 : NaN;
           if (isNaN(idx) || idx < 0 || idx >= options.length) {
             result.errors.push(`Строка ${rowNum}: некорректный номер правильного ответа "${correctStr}"`);
-            continue;
+            return;
           }
           correctJson = { correctIndex: idx };
         } else {
           const tokens = correctStr.split(/[,.;#\s]+/).filter(Boolean);
           if (tokens.length === 0) {
             result.errors.push(`Строка ${rowNum}: не указаны правильные ответы`);
-            continue;
+            return;
           }
           // Strict: a token with stray characters ("1/3", "2)", "a") is an error, not a number to guess.
           const badToken = tokens.find((t) => !/^\d+$/.test(t));
@@ -367,12 +376,12 @@ export async function importQuestionRows(
               `Строка ${rowNum}: в номерах правильных ответов посторонние символы "${correctStr}" ` +
                 `(допустимы цифры и разделители , ; # . пробел)`,
             );
-            continue;
+            return;
           }
           const indices = tokens.map((t) => parseInt(t, 10) - 1);
           if (indices.some((n) => n < 0 || n >= options.length)) {
             result.errors.push(`Строка ${rowNum}: номера правильных ответов выходят за пределы`);
-            continue;
+            return;
           }
           correctJson = { correctIndices: indices };
         }
@@ -389,7 +398,7 @@ export async function importQuestionRows(
 
           if (left.length < 2 || right.length < 2) {
             result.errors.push(`Строка ${rowNum}: нужно минимум 2 пары для сопоставления`);
-            continue;
+            return;
           }
 
           const tokens = correctStr.split(/[,;]+/).map((t) => t.trim()).filter(Boolean);
@@ -403,7 +412,7 @@ export async function importQuestionRows(
             }
             pairs.push({ left: l, right: r });
           }
-          if (pairError) continue;
+          if (pairError) return;
           if (pairs.length === 0) {
             pairs = left.map((_, idx) => ({ left: idx, right: idx }));
           }
@@ -428,7 +437,7 @@ export async function importQuestionRows(
 
           if (left.length < 2) {
             result.errors.push(`Строка ${rowNum}: нужно минимум 2 пары для сопоставления`);
-            continue;
+            return;
           }
 
           pairs = left.map((_, idx) => ({ left: idx, right: idx }));
@@ -445,7 +454,7 @@ export async function importQuestionRows(
             `Строка ${rowNum}: в тексте задания с пропусками нет ни одного пропуска — ` +
               `пропуск записывается двойными фигурными скобками, например {{city}}`,
           );
-          continue;
+          return;
         }
         const parsed = parseRulesCell(correctStr, {
           type,
@@ -456,7 +465,7 @@ export async function importQuestionRows(
         });
         if (parsed.errors.length > 0) {
           for (const error of parsed.errors) result.errors.push(`Строка ${rowNum}: ${error}`);
-          continue;
+          return;
         }
         correctJson = type === "blanks" ? { blanks: parsed.blanks ?? [] } : (parsed.set ?? {});
 
@@ -464,7 +473,7 @@ export async function importQuestionRows(
         const maxLength = maxLengthRaw === "" ? undefined : parseInt(maxLengthRaw, 10);
         if (maxLengthRaw !== "" && (!Number.isFinite(maxLength) || (maxLength as number) < 1)) {
           result.errors.push(`Строка ${rowNum}: «Предел длины» — целое число больше нуля, получено "${maxLengthRaw}"`);
-          continue;
+          return;
         }
         const placeholder = cellText(row["Подсказка в поле"], storedData.placeholder).trim();
         const requiredRaw = String(row["Ответ обязателен"] ?? "").trim().toLowerCase();
@@ -483,7 +492,7 @@ export async function importQuestionRows(
 
         if (items.length < 2) {
           result.errors.push(`Строка ${rowNum}: нужно минимум 2 элемента для ранжирования`);
-          continue;
+          return;
         }
 
         dataJson = { items };
@@ -499,7 +508,7 @@ export async function importQuestionRows(
             new Set(order).size === items.length;
           if (!valid) {
             result.errors.push(`Строка ${rowNum}: некорректный порядок ранжирования "${correctStr}"`);
-            continue;
+            return;
           }
           correctJson = { correctOrder: order };
         } else {
@@ -545,7 +554,7 @@ export async function importQuestionRows(
       const difficulty: number | null = difficultyCell === "" ? null : parseIntCell(difficultyCell, 50);
       if (difficulty !== null && (difficulty < 0 || difficulty > 100)) {
         result.errors.push(`Строка ${rowNum}: сложность вне диапазона 0..100 ("${row["Сложность"]}")`);
-        continue;
+        return;
       }
 
       // PRD-30 FR-01/FR-15: «Индекс в теме». Пустая ячейка = «не задано» (NULL),
@@ -555,7 +564,7 @@ export async function importQuestionRows(
       const parsedOrderIndex = orderIndexRaw === "" ? null : Number(orderIndexRaw);
       if (parsedOrderIndex !== null && !Number.isInteger(parsedOrderIndex)) {
         result.errors.push(`Строка ${rowNum}: «Индекс в теме» должен быть целым ("${row["Индекс в теме"]}")`);
-        continue;
+        return;
       }
       const orderIndex = parsedOrderIndex;
 
@@ -630,7 +639,7 @@ export async function importQuestionRows(
               result.errors.push(
                 `Строка ${rowNum}: изменять вопрос можно только в управляемой вами теме`,
               );
-              continue;
+              return;
             }
           }
           // PRD-15 FR-05 (E-10): re-tagging, difficulty change or a topic move
@@ -664,7 +673,7 @@ export async function importQuestionRows(
               result.errors.push(
                 `Строка ${rowNum}: изменение нарушает выдачу опубликованных тестов: ${titles}`,
               );
-              continue;
+              return;
             }
           }
           // PRD-14 Ф1 (FR-11): обязательные поля всегда; опциональные — по наличию колонки.
@@ -715,7 +724,7 @@ export async function importQuestionRows(
           }
           result.updated++;
           recordAlias(row, { id: rowId, type, unitCount, contentHash, measurementOnly: isMeasurementOnly({ type, correctJson }) });
-          continue;
+          return;
         }
       }
 
@@ -740,7 +749,7 @@ export async function importQuestionRows(
             });
           }
         }
-        continue;
+        return;
       }
 
       // Создаём вопрос.
@@ -780,8 +789,16 @@ export async function importQuestionRows(
       existingHashes.add(contentHash);
       result.created++;
       recordAlias(row, { id: newId, type, unitCount, contentHash, measurementOnly: isMeasurementOnly({ type, correctJson }) });
+    };
+
+    try {
+      await inSavepoint(importRow);
     } catch (err) {
-      result.errors.push(`Строка ${rowNum}: ${(err as Error).message}`);
+      if (newTopicKey !== null) topicByName.delete(newTopicKey);
+      // The text of a database error is the query with its values — a matter for the log, not for the author.
+      const refused = pgErrorCode(err) !== undefined;
+      if (refused) logger.error(`Import строка ${rowNum}: ${(err as Error).message}`, "questions");
+      result.errors.push(`Строка ${rowNum}: ${refused ? "не удалось записать — проверьте значения ячеек" : (err as Error).message}`);
     }
   }
 

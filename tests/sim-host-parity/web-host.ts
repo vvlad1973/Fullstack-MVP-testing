@@ -20,6 +20,7 @@ import express from "express";
 import session from "express-session";
 import request from "supertest";
 import { act, cleanup, render, waitFor } from "@testing-library/react";
+import { screenTemplatesBody } from "../../client/src/pages/learner/__tests__/screen-templates-mock";
 
 /** What the web currently shows, as the doubles saw it. */
 export interface WebScreen {
@@ -52,8 +53,8 @@ export const ScreenDoubles = {
 };
 
 /** Screen templates are not compared; the layout only names its screen for the doubles. */
-const layoutFor = (url: string) => ({
-  layout: `<!--screen:${url.split("/screen-template/")[1]}--><div data-slot="page-content"></div>`,
+const layoutFor = (screen: string) => ({
+  layout: `<!--screen:${screen}--><div data-slot="page-content"></div>`,
   css: "",
   theme: { background: "#fff", foreground: "#111" },
   cssVars: {},
@@ -145,7 +146,7 @@ export class WebHost {
       const url = String(input);
       const method = (init?.method ?? "GET").toUpperCase();
       this.requests.push(`${method} ${url}`);
-      if (url.includes("/screen-template/")) return respond(200, layoutFor(url));
+      if (url.includes("/screen-templates")) return respond(200, screenTemplatesBody(url, layoutFor));
       this.inFlight += 1;
       try {
         let req = method === "POST" ? request(app).post(url) : request(app).get(url);

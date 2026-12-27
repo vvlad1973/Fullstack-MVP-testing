@@ -1,4 +1,5 @@
 import { QueryClient, QueryFunction } from "@tanstack/react-query";
+import { noticeFirstLoginRefusal } from "./first-login-signal";
 import { isScopeRefusalBody, raiseScopeViolation } from "./magic-scope";
 
 async function throwIfResNotOk(res: Response) {
@@ -8,6 +9,7 @@ async function throwIfResNotOk(res: Response) {
     // prevents this; when it does not, the learner is sent to the login form
     // rather than left with a bare 403.
     if (res.status === 403 && isScopeRefusalBody(text)) raiseScopeViolation();
+    if (res.status === 403) noticeFirstLoginRefusal(text);
     throw new Error(`${res.status}: ${text}`);
   }
 }

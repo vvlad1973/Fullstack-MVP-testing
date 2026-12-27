@@ -17,7 +17,7 @@ import { Router } from "express";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { storage } from "../storage";
-import { requireAuth, requirePermission } from "../middleware/auth";
+import { requirePermission } from "../middleware/auth";
 import { requireTestScope } from "../middleware/test-scope";
 import { syncEntityUsages } from "../services/media/usage-index";
 import { logger } from "../logger";
@@ -92,7 +92,8 @@ async function resolveBuiltinPreviewPath(id: string): Promise<string | null> {
  * (designSettingsJson.params) as manifest.params[].default overrides so the
  * page renders in the same colours/fonts/branding the learner would see.
  */
-router.get("/:id/content-pages/:pageId/preview-page", requireAuth, async (req, res) => {
+// The capability comes first: `read` alone admits a learner the test is assigned to.
+router.get("/:id/content-pages/:pageId/preview-page", requirePermission("tests.read"), requireTestScope("read"), async (req, res) => {
   try {
     const { id: testId, pageId } = req.params;
 

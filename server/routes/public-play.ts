@@ -11,7 +11,6 @@
  */
 import { Router, type Request, type Response, type NextFunction } from "express";
 import { storage } from "../storage";
-import { publishedSnapshotOf } from "../services/test-snapshot";
 import {
   getPublicPackage,
   LIVE_PACKAGE_TTL_MS,
@@ -66,7 +65,9 @@ async function resolve(token: string): Promise<{ testId: string; pkg: PublicPack
     if (!scormPackage?.isActive) return null;
     telemetry = { packageId: scormPackage.id, secretKey: scormPackage.secretKey };
   }
-  const snapshot = await publishedSnapshotOf(link.testId);
+  // The version is only NAMED here: this runs for every file of the package, and the content of a
+  // version weighs as much as the whole test. The package is built from it once, in the cache.
+  const [snapshot] = await storage.getSnapshotVersions(link.testId);
   const pkg = snapshot
     ? await getPublicPackage(link.testId, `snap:${snapshot.id}`, telemetry ? { telemetry } : undefined)
     : await getPublicPackage(link.testId, `live:${new Date(test.updatedAt).getTime()}`, {

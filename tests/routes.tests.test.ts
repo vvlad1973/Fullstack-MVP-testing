@@ -93,7 +93,10 @@ const { storageMock, serviceMock, dbRows } = vi.hoisted(() => ({
   },
 }));
 
-vi.mock("../server/storage", () => ({ storage: storageMock }));
+vi.mock("../server/storage", async () => {
+  const { publicationStorage, testsListStorage } = await import("./helpers/publication-storage-mock");
+  return { storage: Object.assign(storageMock, { ...publicationStorage(() => storageMock as any), ...testsListStorage(() => storageMock as any), ...storageMock }) };
+});
 vi.mock("../server/db", () => ({
   db: { select: () => ({ from: () => ({ where: () => Promise.resolve(dbRows.current) }) }) },
 }));

@@ -80,6 +80,7 @@ Guard действует только на `/api/*`. Всё вне `/api` про
 | POST | `/api/auth/logout` | |
 | GET | `/api/learner/tests` | Ответ урезается до одного `magic.testId` |
 | GET | `/api/tests/:id/screen-template/:screen` | |
+| GET | `/api/tests/:id/screen-templates` | |
 | POST | `/api/tests/:testId/attempts/start` | |
 | POST | `/api/tests/:testId/attempts/start-adaptive` | |
 | GET | `/api/tests/:testId/resume` | |

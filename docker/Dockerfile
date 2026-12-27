@@ -44,7 +44,7 @@ COPY package*.json ./
 # so neither the CLI nor drizzle.config.ts is needed at runtime.
 RUN npm ci --omit=dev && npm cache clean --force
 
-# Copy compiled application artifacts (source excluded via .dockerignore)
+# Copy compiled application artifacts (source excluded via Dockerfile.dockerignore)
 COPY --chown=nodejs:nodejs dist ./dist
 COPY --chown=nodejs:nodejs shared ./shared
 

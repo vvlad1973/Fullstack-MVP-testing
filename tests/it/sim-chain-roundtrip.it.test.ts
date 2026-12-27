@@ -20,6 +20,7 @@ vi.mock("../../server/db", () => ({
     if (!h.current) throw new Error("harness not initialized");
     return h.current.db;
   },
+  runInTransaction: (work: () => Promise<unknown>) => work(),
 }));
 // The route's access gates are not under test here: the chain is.
 vi.mock("../../server/middleware/auth", () => ({

@@ -45,6 +45,7 @@ import { scenarioEntryKey } from "./sections/composition-items";
 import { saveResultVariables } from "./result-variables-api";
 import { saveScales, saveMeasurements } from "./scales-api";
 import { saveQuestionOverrides } from "./scoring-api";
+import { SaveRequestError } from "./save-request";
 import { putDesign } from "./use-design-settings";
 import { reportClientError } from "@/lib/report-error";
 import type {
@@ -152,7 +153,12 @@ export type UseTestEditorResult = {
    * 5xx). Lets the Drawer keep itself open and show a banner instead of
    * silently closing — the previous "swallow" behaviour masked real bugs.
    */
-  saveError: { status: number; message: string } | null;
+  saveError: {
+    status: number;
+    message: string;
+    /** The test row is written, something saved after it is not; `message` names both. */
+    partial?: boolean;
+  } | null;
   /**
    * PRD-15 FR-05: чем текущее состояние теста мешает выдаче — прочитано после
    * последнего успешного сохранения. Пустой список = помех нет. Предупреждение,
@@ -187,6 +193,11 @@ export type UseTestEditorResult = {
    * is populated for the UI.
    */
   save: () => Promise<boolean>;
+  /**
+   * A write of this same drawer that raised the version of the test past the hook: the design is saved
+   * by its own request. Uncounted, the next save would conflict with the author's own change.
+   */
+  countOwnWrite: () => void;
   /** Revert the draft to the last saved snapshot. */
   reset: () => void;
   /** Resolve the 409 conflict by reloading from server (drops draft). */
@@ -371,6 +382,53 @@ async function resolveScaleKeyToId(
   return new Map(
     persisted.filter((s) => s.id && s.key).map((s) => [s.key as string, s.id as string]),
   );
+}
+
+/** What one save works with: the author's draft and what is stored on the server. */
+interface SaveInput {
+  draft: TestEditorModel;
+  snapshot: TestEditorModel;
+}
+
+/** One resource saved after the test row, named the way the author reads it. */
+interface SavePart {
+  name: string;
+  run: () => Promise<unknown>;
+}
+
+/** «шкалы, показатели и вклады вопросов». */
+function listOf(names: readonly string[]): string {
+  return names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} и ${names[names.length - 1]}`;
+}
+
+/** The test row is written, one of the resources after it is not. */
+class PartialSaveError extends Error {
+  /**
+   * @param done - Parts written after the settings.
+   * @param missing - The part that failed and those that were not started.
+   * @param cause - What the failed part threw.
+   */
+  constructor(done: readonly string[], missing: readonly string[], readonly cause: unknown) {
+    const reason = cause instanceof SaveRequestError
+      ? `${cause.reason ? `${cause.reason} ` : ""}(HTTP ${cause.status})`
+      : (cause as Error)?.message ?? "";
+    super(
+      `Сохранено не всё: ${listOf(["настройки", ...done])} записаны, ${listOf(missing)} — нет. ` +
+        `Нажмите «Сохранить» ещё раз.${reason ? ` Причина: ${reason}` : ""}`,
+    );
+    this.name = "PartialSaveError";
+  }
+}
+
+/** Gives the draft's new scales and variables the ids they got on the server, matched by key and name. */
+function adoptStoredIds(draft: TestEditorModel, stored: TestEditorModel): TestEditorModel {
+  const scaleId = new Map(stored.scales.map((s) => [s.key, s.id]));
+  const variableId = new Map(stored.resultVariables.map((v) => [v.name, v.id]));
+  return {
+    ...draft,
+    scales: draft.scales.map((s) => (s.id ? s : { ...s, id: scaleId.get(s.key) })),
+    resultVariables: draft.resultVariables.map((v) => (v.id ? v : { ...v, id: variableId.get(v.name) })),
+  };
 }
 
 /** Custom error wrapping a non-2xx PUT response so the caller can branch on status. */
@@ -631,7 +689,7 @@ export function useTestEditor(
    * past — without this the Drawer would close on a failed save and the user
    * would think the change was persisted.
    */
-  const [saveError, setSaveError] = useState<{ status: number; message: string } | null>(null);
+  const [saveError, setSaveError] = useState<UseTestEditorResult["saveError"]>(null);
   const [createdId, setCreatedId] = useState<string | null>(null);
   const createdIdRef = useRef<string | null>(null);
 
@@ -648,111 +706,116 @@ export function useTestEditor(
     createdIdRef.current = null;
   }, [sessionKey]);
 
+  /**
+   * A save that stopped halfway leaves the server ahead of the editor: the settings are written, some
+   * scales exist. Until the test is read again the next save would send an old version and create the
+   * same scales twice, so the reading is owed here — with the version our own writes brought it to.
+   */
+  const owedRereadRef = useRef<{ testId: string; ownVersion: number } | null>(null);
+  useEffect(() => { owedRereadRef.current = null; }, [sessionKey]);
+
+  /**
+   * Reads the test after a partial save: the snapshot becomes what is really stored, the author's draft
+   * stays, and its rows that did reach the server get their ids.
+   *
+   * A version above our own means another author saved meanwhile. The editor then keeps OUR version on
+   * purpose: the next save is refused by the server, and the author gets the conflict dialog instead of
+   * overwriting somebody silently.
+   */
+  const reread = useCallback(async (owed: { testId: string; ownVersion: number }, current: TestEditorModel) => {
+    const data = await fetchTest(owed.testId);
+    const stored = apiToEditorModel(data);
+    const version = Math.min(stored.version ?? owed.ownVersion, owed.ownVersion);
+    const next: SaveInput = {
+      snapshot: { ...stored, version },
+      draft: adoptStoredIds({ ...current, version }, stored),
+    };
+    owedRereadRef.current = null;
+    setSnapshot(next.snapshot);
+    setDraft((now) => (now ? adoptStoredIds({ ...now, version }, stored) : now));
+    queryClient.setQueryData(["/api/tests", owed.testId], data);
+    return next;
+  }, [queryClient]);
+
+  // The draft and the snapshot come as an ARGUMENT: a state set a moment ago (a conflict resolved, a
+  // version taken from the server) is not in the closure of the render this function belongs to.
   const mutation = useMutation({
-    mutationFn: async () => {
-      if (!draft) throw new Error("save: editor is not ready");
+    mutationFn: async (input: SaveInput) => {
+      const { draft, snapshot } = owedRereadRef.current
+        ? await reread(owedRereadRef.current, input.draft)
+        : input;
       const fullPayload = buildSavePayload(draft);
-      const snapVars = snapshot?.resultVariables ?? [];
-      const snapScales = snapshot?.scales ?? [];
-      const snapMeas = snapshot?.measurements ?? [];
-      const snapOverrides = snapshot?.scoring.questionOverrides ?? [];
-      // PRD-2/PRD-5: result variables, scales and measurements are separate CRUD
-      // resources. Persist the test first, then reconcile each. Measurements
-      // reference scales by stable key, so they run AFTER scales and resolve
-      // key→id from the persisted scales (re-read when a scale was just created).
-      if (isEdit) {
-        if (!editTestId) throw new Error("save: edit mode without testId");
-        const saved = await putTest(editTestId, fullPayload);
-        // Awaited on purpose: the Drawer closes the moment `save()` resolves, and the
-        // findings have to be in hand BEFORE that, or nobody is left to show them.
-        await refreshFeasibility(editTestId);
-        const varsChanged = !shallowEqualJson(draft.resultVariables, snapVars);
-        const scalesChanged = !shallowEqualJson(draft.scales, snapScales);
-        const measChanged = !shallowEqualJson(draft.measurements, snapMeas);
-        const overridesChanged = !shallowEqualJson(draft.scoring.questionOverrides, snapOverrides);
-        if (varsChanged) await saveResultVariables(editTestId, draft.resultVariables, snapVars);
-        if (scalesChanged) await saveScales(editTestId, draft.scales, snapScales);
-        if (measChanged) {
-          const keyToId = await resolveScaleKeyToId(editTestId, draft.scales, scalesChanged);
-          await saveMeasurements(editTestId, draft.measurements, snapMeas, keyToId);
-        }
-        // PRD-15 block D: per-question scoring overrides reconcile like the other
-        // draft-managed CRUD resources. Each PUT/DELETE bumps the test version.
-        if (overridesChanged) {
-          await saveQuestionOverrides(editTestId, draft.scoring.questionOverrides, snapOverrides);
-        }
-        if (varsChanged || scalesChanged || measChanged || overridesChanged) {
-          return fetchTest(editTestId);
-        }
-        return {
-          ...(saved as Record<string, unknown>),
-          resultVariables: draft.resultVariables,
-          scales: draft.scales,
-          measurements: draft.measurements,
-          questionScoring: draft.scoring.questionOverrides,
-        };
-      }
-      // ── Создание ────────────────────────────────────────────────────────────
-      //
-      // ПОВТОР ПОСЛЕ СБОЯ. Тест создаётся одним `POST`, а всё, что автор набрал до
-      // создания, дописывается следом отдельными запросами. Упади любой из них —
-      // мутация падает целиком, ящик остаётся открытым с ошибкой, а тест В БАЗЕ УЖЕ
-      // ЕСТЬ. Пока повтор шёл тем же путём, второе «Сохранить» создавало ВТОРОЙ тест,
-      // и автор получал дубль вместо исправления.
-      //
-      // Поэтому идентификатор запоминается СРАЗУ после успешного `POST`, до любой
-      // дозаписи: пока он есть, создание больше не повторяется — тело уходит `PUT`'ом
-      // по этому идентификатору, а дозапись прогоняется заново. Ссылка обнуляется при
-      // смене сеанса редактора (закрыли ящик — следующее создание начинается чисто).
-      const retryId = createdIdRef.current;
-      let created: unknown;
-      let newId: string | undefined;
-      if (retryId) {
-        // Версия читается перед записью: у теста, которого ещё никто не видел,
-        // разойтись ей не с кем, а правки, сделанные ПОСЛЕ неудачной попытки, так не
-        // теряются (иначе повтор молча откатил бы их к состоянию первой попытки).
-        const current = (await fetchTest(retryId)) as { version?: number };
-        created = await putTest(retryId, {
-          ...fullPayload,
-          expectedVersion: current.version ?? fullPayload.expectedVersion,
+
+      // The test row first. A test created by an earlier attempt is not created again: `POST` gave it an
+      // id, and from then on this is an ordinary save of an existing test.
+      const targetId = isEdit ? editTestId : createdIdRef.current;
+      if (isEdit && !editTestId) throw new Error("save: edit mode without testId");
+      const saved = (targetId ? await putTest(targetId, fullPayload) : await postTest(fullPayload)) as {
+        id?: string; version?: number;
+      } | null;
+      const testId = targetId ?? saved?.id;
+      if (!testId) return saved;
+      if (!isEdit) createdIdRef.current = testId;
+      // Awaited on purpose: the Drawer closes the moment `save()` resolves, and the
+      // findings have to be in hand BEFORE that, or nobody is left to show them.
+      if (isEdit) await refreshFeasibility(testId);
+
+      // PRD-2/PRD-5: variables, scales, contributions and prices are resources of their own, each
+      // reconciled against what is stored. Contributions name scales by key, so they go AFTER scales.
+      let ownVersion = saved?.version ?? draft.version ?? 1;
+      const changed = <T,>(pick: (model: TestEditorModel) => T) => !shallowEqualJson(pick(draft), pick(snapshot));
+      const scalesChanged = changed((m) => m.scales);
+      const parts: SavePart[] = [];
+      if (changed((m) => m.resultVariables)) {
+        parts.push({
+          name: "показатели",
+          run: () => saveResultVariables(testId, draft.resultVariables, snapshot.resultVariables),
         });
-        newId = retryId;
-      } else {
-        created = await postTest(fullPayload);
-        newId = (created as { id?: string } | null)?.id;
-        if (newId) createdIdRef.current = newId;
       }
-      // Черновик не требует сохранения, чтобы его настроить: всё, что автор набрал до
-      // создания, дописывается СРАЗУ ПОСЛЕ INSERT — теми же маршрутами, какими это
-      // правится у существующего теста. Показатели, шкалы и измерения жили так всегда;
-      // переопределения оценки и оформление встали в тот же ряд.
-      const designOverrides =
-        draft.design && hasDesignOverrides(draft.design) ? draft.design : null;
-      const overrides = draft.scoring.questionOverrides;
-      const hasChildren =
-        draft.resultVariables.length > 0 ||
-        draft.scales.length > 0 ||
-        draft.measurements.length > 0 ||
-        overrides.length > 0 ||
-        designOverrides !== null;
-      if (newId && hasChildren) {
-        // Снимок пустой и на повторе: дозапись идёт по тем же маршрутам, что у
-        // существующего теста, и они перезаписывают своё состояние целиком —
-        // повторный прогон приводит к тому же результату, что удачный первый.
-        if (draft.resultVariables.length > 0) await saveResultVariables(newId, draft.resultVariables, []);
-        if (draft.scales.length > 0) await saveScales(newId, draft.scales, []);
-        if (draft.measurements.length > 0) {
-          const keyToId = await resolveScaleKeyToId(newId, draft.scales, true);
-          await saveMeasurements(newId, draft.measurements, [], keyToId);
+      if (scalesChanged) {
+        parts.push({ name: "шкалы", run: () => saveScales(testId, draft.scales, snapshot.scales) });
+      }
+      if (changed((m) => m.measurements)) {
+        parts.push({
+          name: "вклады вопросов",
+          run: async () => {
+            const keyToId = await resolveScaleKeyToId(testId, draft.scales, scalesChanged);
+            await saveMeasurements(testId, draft.measurements, snapshot.measurements, keyToId);
+          },
+        });
+      }
+      // PRD-15 block D: per-question scoring overrides. Each PUT/DELETE bumps the test version.
+      if (changed((m) => m.scoring.questionOverrides)) {
+        parts.push({
+          name: "цены вопросов",
+          run: () => saveQuestionOverrides(
+            testId, draft.scoring.questionOverrides, snapshot.scoring.questionOverrides, () => { ownVersion += 1; },
+          ),
+        });
+      }
+      // The design typed before the test existed; an existing test saves it by its own draft.
+      const design = !isEdit && draft.design && hasDesignOverrides(draft.design) ? draft.design : null;
+      if (design) parts.push({ name: "оформление", run: () => putDesign(testId, design).then(() => { ownVersion += 1; }) });
+
+      for (let i = 0; i < parts.length; i++) {
+        try {
+          await parts[i].run();
+        } catch (cause) {
+          const owed = { testId, ownVersion };
+          owedRereadRef.current = owed;
+          // Failing here is not the news: the next save reads the test again before it writes.
+          await reread(owed, draft).catch(() => undefined);
+          throw new PartialSaveError(parts.slice(0, i).map((p) => p.name), parts.slice(i).map((p) => p.name), cause);
         }
-        // PRD-15 блок D: цена и градация отдельных вопросов. Снимок пустой — у только
-        // что созданного теста переопределений нет, поэтому сверять не с чем.
-        if (overrides.length > 0) await saveQuestionOverrides(newId, overrides, []);
-        if (designOverrides) await putDesign(newId, designOverrides);
-        return fetchTest(newId);
+      }
+      if (parts.length > 0) {
+        owedRereadRef.current = { testId, ownVersion };
+        const stored = await fetchTest(testId);
+        owedRereadRef.current = null;
+        return stored;
       }
       return {
-        ...(created as Record<string, unknown>),
+        ...saved,
         resultVariables: draft.resultVariables,
         scales: draft.scales,
         measurements: draft.measurements,
@@ -780,7 +843,11 @@ export function useTestEditor(
       queryClient.invalidateQueries({ queryKey: ["/api/tests"] });
     },
     onError: (err) => {
-      reportSaveFailure(isEdit ? editTestId : createdIdRef.current, err);
+      reportSaveFailure(isEdit ? editTestId : createdIdRef.current, err instanceof PartialSaveError ? err.cause : err);
+      if (err instanceof PartialSaveError) {
+        setSaveError({ status: 0, message: err.message, partial: true });
+        return;
+      }
       if (err instanceof SaveHttpError) {
         if (err.status === 409 && isConflictBody(err.body)) {
           setConflict({
@@ -808,17 +875,23 @@ export function useTestEditor(
   );
 
   const save = useCallback(async (): Promise<boolean> => {
-    if (!draft || !options) return false;
+    if (!draft || !snapshot || !options) return false;
     if (isEdit && !editTestId) return false;
     if (validation.errors.length > 0) return false;
     try {
-      await mutation.mutateAsync();
+      await mutation.mutateAsync({ draft, snapshot });
       return true;
     } catch {
       // Surfaced via `conflict` / `saveError` state.
       return false;
     }
-  }, [draft, options, isEdit, editTestId, validation.errors.length, mutation]);
+  }, [draft, snapshot, options, isEdit, editTestId, validation.errors.length, mutation]);
+
+  const countOwnWrite = useCallback(() => {
+    const raise = (model: TestEditorModel | null) => (model ? { ...model, version: (model.version ?? 0) + 1 } : model);
+    setSnapshot(raise);
+    setDraft(raise);
+  }, []);
 
   const reset = useCallback(() => {
     if (snapshot) setDraft(snapshot);
@@ -835,15 +908,16 @@ export function useTestEditor(
   }, [queryClient, isEdit, editTestId, query]);
 
   const resolveConflictOverwrite = useCallback(async () => {
-    if (!conflict || !draft) return;
+    if (!conflict || !draft || !snapshot) return;
     setConflict(null);
     const overridden: TestEditorModel = { ...draft, version: conflict.currentVersion };
+    const stored: TestEditorModel = { ...snapshot, version: conflict.currentVersion };
     setDraft(overridden);
-    setSnapshot((prev) => (prev ? { ...prev, version: conflict.currentVersion } : prev));
-    await mutation.mutateAsync().catch(() => {
+    setSnapshot(stored);
+    await mutation.mutateAsync({ draft: overridden, snapshot: stored }).catch(() => {
       /* state already updated by onError if it fails again */
     });
-  }, [conflict, draft, mutation]);
+  }, [conflict, draft, snapshot, mutation]);
 
   const dismissConflict = useCallback(() => {
     setConflict(null);
@@ -884,6 +958,7 @@ export function useTestEditor(
     getCreatedId: () => createdIdRef.current,
     updateModel,
     save,
+    countOwnWrite,
     reset,
     resolveConflictReload,
     resolveConflictOverwrite,

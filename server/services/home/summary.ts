@@ -10,7 +10,6 @@
 import { storage } from "../../storage";
 import { readableTestScope } from "../test-access";
 import type { Role } from "@shared/access";
-import type { AttemptResult } from "@shared/schema";
 import { modePronouncesVerdict } from "@shared/scoring/pass-rule";
 
 /** Reporting window, in days (FR-12). */
@@ -30,14 +29,8 @@ export async function buildSummary(
   roles: readonly Role[],
 ): Promise<{ attempts30d: number; passRate: number | null; avgPercent: number | null; activeUsers: number }> {
   const scope = await readableTestScope(roles, userId);
-  const cutoff = Date.now() - WINDOW_DAYS * 24 * 60 * 60 * 1000;
-
-  const all = await storage.getAllAttempts();
-  const relevant = all.filter((a) => {
-    if (a.finishedAt === null) return false;
-    if (new Date(a.finishedAt).getTime() < cutoff) return false;
-    return scope.all || (a.testId !== null && scope.ids.has(a.testId));
-  });
+  const since = new Date(Date.now() - WINDOW_DAYS * 24 * 60 * 60 * 1000);
+  const relevant = await storage.getFinishedOutcomes(since, scope.all ? null : [...scope.ids]);
 
   if (relevant.length === 0) {
     return { attempts30d: 0, passRate: 0, avgPercent: 0, activeUsers: 0 };
@@ -50,11 +43,10 @@ export async function buildSummary(
   let percentSum = 0;
   const users = new Set<string>();
   for (const attempt of relevant) {
-    const result = attempt.resultJson as AttemptResult | null;
-    if (modePronouncesVerdict((result as { mode?: string } | null)?.mode)) {
+    if (modePronouncesVerdict(attempt.mode as string | null)) {
       judged += 1;
-      if (result?.overallPassed) passed += 1;
-      percentSum += typeof result?.overallPercent === "number" ? result.overallPercent : 0;
+      if (attempt.overallPassed) passed += 1;
+      percentSum += typeof attempt.overallPercent === "number" ? attempt.overallPercent : 0;
     }
     if (attempt.userId) users.add(attempt.userId);
   }

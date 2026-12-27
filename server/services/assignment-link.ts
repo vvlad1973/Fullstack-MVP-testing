@@ -16,12 +16,18 @@
  * never imported the helper it should have consulted. Centralizing the
  * decision here means a future sixth call site gets the gate "for free" by
  * construction, rather than by remembering to copy it correctly again.
+ *
+ * Issuing and sending are two steps. {@link issueAssignmentLetter} stores the link with its letter
+ * marked `queued`; {@link sendAssignmentLetter} takes it through the mail queue and records whether it
+ * left. A mailing answers after the first step and sends in the background; a resend waits for both,
+ * which is what {@link deliverAssignmentLink} does.
  */
 import { createHash, randomBytes } from "crypto";
 import { logger } from "../logger";
 import { appBaseUrl } from "../config";
 import { storage } from "../storage";
 import { sendAssignmentEmail } from "../email";
+import { mailQueue } from "./mail-queue";
 import { mayReceiveAssignmentLink } from "./access";
 import { endOfCalendarDay } from "../utils/calendar-day";
 import type { TestAssignment, User } from "@shared/schema";
@@ -130,12 +136,24 @@ export interface DeliverAssignmentLinkResult {
   delivered: boolean;
 }
 
+/** A letter ready to be sent (see {@link issueAssignmentLetter}). */
+export interface AssignmentLetter {
+  /** Whom it goes to: named in the log instead of the address. */
+  userId: string;
+  /** The link it carries; absent when the link was withheld. */
+  magicLink?: string;
+  /** Hash the link is stored under, to record the outcome with it; absent together with the link. */
+  tokenHash?: string;
+  /** What is handed to the mail module. */
+  message: Parameters<typeof sendAssignmentEmail>[0];
+}
+
 /**
  * Decide whether the recipient may receive a passwordless assignment link
  * ({@link mayReceiveAssignmentLink}, D-3), then either:
  *
- * - mint a token and send the letter WITH `magicLink` (`/access/<token>`); or
- * - send the letter WITHOUT one — it falls back to the ordinary login page
+ * - mint a token and prepare the letter WITH `magicLink` (`/access/<token>`); or
+ * - prepare the letter WITHOUT one — it falls back to the ordinary login page
  *   and says nothing about why the quick link is absent (`server/email.ts`).
  *
  * A withheld recipient is normal operation, not an error: logged as info,
@@ -143,14 +161,12 @@ export interface DeliverAssignmentLinkResult {
  * beforehand (decrypt errors are handled by the caller, since the desired
  * response — 400, skip, silent return — differs by call site).
  *
- * The result reports what happened per recipient: whether a link was issued,
- * the link itself (see {@link DeliverAssignmentLinkResult.magicLink}) and
- * whether the transport accepted the letter, so a bulk run can tally failures
- * and offer the operator a one-time export of the links it just minted.
+ * Nothing is sent here: a stored link is marked `queued` until {@link sendAssignmentLetter} is done.
+ *
+ * @param opts The recipient, the assignment and the term of the link.
+ * @returns The letter, or `null` when the account has no address.
  */
-export async function deliverAssignmentLink(
-  opts: DeliverAssignmentLinkOptions,
-): Promise<DeliverAssignmentLinkResult> {
+export async function issueAssignmentLetter(opts: DeliverAssignmentLinkOptions): Promise<AssignmentLetter | null> {
   const {
     user, email, assignmentId, testId, testTitle, testDescription, testDescriptionFormat, dueDate, expiresAt,
   } = opts;
@@ -160,24 +176,25 @@ export async function deliverAssignmentLink(
   // be a live credential that no one was meant to hold.
   if (!email) {
     logger.info(`Assignment link not sent: user ${user.id} has no email, test "${testTitle}"`, "assignments");
-    return { issued: false, delivered: false };
+    return null;
   }
+
+  const message = {
+    to: email,
+    userName: user.name || undefined,
+    testId,
+    testTitle,
+    testDescription,
+    testDescriptionFormat,
+    dueDate,
+  };
 
   if (!(await mayReceiveAssignmentLink(user))) {
     logger.info(
       `Assignment link withheld (privileged account) for user ${user.id}, test "${testTitle}"`,
       "assignments",
     );
-    const delivered = await sendAssignmentEmail({
-      to: email,
-      userName: user.name || undefined,
-      testId,
-      testTitle,
-      testDescription,
-      testDescriptionFormat,
-      dueDate,
-    });
-    return { issued: false, delivered };
+    return { userId: user.id, message };
   }
 
   if (revokeExisting) {
@@ -192,6 +209,7 @@ export async function deliverAssignmentLink(
     testId,
     tokenHash,
     expiresAt,
+    delivery: "queued",
   });
 
   const magicLink = `${appBaseUrl()}/access/${raw}`;
@@ -200,17 +218,70 @@ export async function deliverAssignmentLink(
     "assignments",
   );
 
-  const delivered = await sendAssignmentEmail({
-    to: email,
-    userName: user.name || undefined,
-    testId,
-    testTitle,
-    testDescription,
-    testDescriptionFormat,
-    dueDate,
-    magicLink,
-    linkExpiresAt: expiresAt,
-  });
+  return { userId: user.id, magicLink, tokenHash, message: { ...message, magicLink, linkExpiresAt: expiresAt } };
+}
 
-  return { issued: true, magicLink, delivered };
+/**
+ * Take a letter through the mail queue and record the outcome with its link. A letter without a link
+ * has nowhere to keep the outcome, so its failure is seen in the log only.
+ *
+ * @param letter The letter from {@link issueAssignmentLetter}.
+ * @param options `urgent` — somebody waits for the answer.
+ * @returns Whether the mail server took the letter.
+ * @throws MailQueueStoppedError when the server is stopping; the link stays `queued` until the next start.
+ */
+export async function sendAssignmentLetter(
+  letter: AssignmentLetter,
+  options: { urgent?: boolean } = {},
+): Promise<boolean> {
+  return mailQueue.run(async () => {
+    let delivered = false;
+    let reason = "the mail server did not take it";
+    try {
+      delivered = await sendAssignmentEmail(letter.message);
+    } catch (error) {
+      reason = (error as Error).message;
+    }
+    if (!delivered) {
+      logger.warn(`Assignment letter not sent to user ${letter.userId}, test "${letter.message.testTitle}": ${reason}`, "assignments");
+    }
+    if (letter.tokenHash) {
+      try {
+        await storage.setAssignmentLinkDelivery(letter.tokenHash, delivered ? "sent" : "failed");
+      } catch (error) {
+        // The letter has left or not regardless of whether that could be written down.
+        logger.error(`Outcome of the letter to user ${letter.userId} was not recorded: ${(error as Error).message}`, "assignments");
+      }
+    }
+    return delivered;
+  }, options);
+}
+
+/**
+ * Mark the letters the previous run of the server left waiting as not sent. Runs before the server
+ * takes requests, so it never touches a letter of this run.
+ */
+export async function failLettersLeftWaiting(): Promise<void> {
+  const count = await storage.failQueuedAssignmentLinks();
+  if (count > 0) logger.warn(`Assignment letters not sent before the last stop: ${count}`, "assignments");
+}
+
+/**
+ * Issue a link and send its letter at once, waiting for the outcome.
+ *
+ * The result reports what happened per recipient: whether a link was issued,
+ * the link itself (see {@link DeliverAssignmentLinkResult.magicLink}) and
+ * whether the transport accepted the letter, so a bulk run can tally failures
+ * and offer the operator a one-time export of the links it just minted.
+ *
+ * @param opts The recipient, the assignment and the term of the link.
+ */
+export async function deliverAssignmentLink(
+  opts: DeliverAssignmentLinkOptions,
+): Promise<DeliverAssignmentLinkResult> {
+  const letter = await issueAssignmentLetter(opts);
+  if (!letter) return { issued: false, delivered: false };
+  const delivered = await sendAssignmentLetter(letter, { urgent: true });
+  if (!letter.magicLink) return { issued: false, delivered };
+  return { issued: true, magicLink: letter.magicLink, delivered };
 }

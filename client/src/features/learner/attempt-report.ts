@@ -31,48 +31,37 @@ declare global {
   }
 }
 
-/** In-flight/settled loader promise — the libraries load at most once per document. */
-let libsPromise: Promise<void> | null = null;
+/** Libraries loaded or on their way, by address: each one is put into the document once. */
+const loading = new Map<string, Promise<void>>();
 
-/** Load one classic script and resolve when it has executed. */
+/**
+ * Load one classic script and resolve when it has executed. One that failed leaves no trace — neither a
+ * tag nor an entry: a dead `script` never fires again, and a retry waiting for it would wait for ever.
+ */
 function loadScript(src: string): Promise<void> {
-  return new Promise((resolve, reject) => {
-    const existing = document.querySelector<HTMLScriptElement>(`script[data-report-lib="${src}"]`);
-    if (existing) {
-      if (existing.dataset.loaded === "1") return resolve();
-      existing.addEventListener("load", () => resolve());
-      existing.addEventListener("error", () => reject(new Error(`Не удалось загрузить ${src}`)));
-      return;
-    }
+  const known = loading.get(src);
+  if (known) return known;
+  const loaded = new Promise<void>((resolve, reject) => {
     const el = document.createElement("script");
     el.src = src;
     el.async = true;
     el.dataset.reportLib = src;
-    el.addEventListener("load", () => {
-      el.dataset.loaded = "1";
-      resolve();
+    el.addEventListener("load", () => resolve());
+    el.addEventListener("error", () => {
+      el.remove();
+      loading.delete(src);
+      reject(new Error(`Не удалось загрузить ${src}`));
     });
-    el.addEventListener("error", () => reject(new Error(`Не удалось загрузить ${src}`)));
     document.head.appendChild(el);
   });
+  loading.set(src, loaded);
+  return loaded;
 }
 
 /** Ensure `window.jspdf` / `window.html2canvas` are present (idempotent). */
 async function ensureLibs(): Promise<void> {
   if (window.jspdf?.jsPDF && window.html2canvas) return;
-  if (!libsPromise) {
-    libsPromise = Promise.all([
-      loadScript(`${LIB_BASE}html2canvas.min.js`),
-      loadScript(`${LIB_BASE}jspdf.umd.min.js`),
-    ])
-      .then(() => undefined)
-      .catch((e) => {
-        // A failed load must not poison later attempts — the learner can retry.
-        libsPromise = null;
-        throw e;
-      });
-  }
-  return libsPromise;
+  await Promise.all([loadScript(`${LIB_BASE}html2canvas.min.js`), loadScript(`${LIB_BASE}jspdf.umd.min.js`)]);
 }
 
 /** Report input as the results endpoint delivers it (standard or adaptive shape). */

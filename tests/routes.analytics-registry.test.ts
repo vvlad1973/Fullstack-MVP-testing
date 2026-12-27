@@ -24,8 +24,9 @@ const { storageMock } = vi.hoisted(() => ({
     getUserTestGrants: vi.fn().mockResolvedValue([]),
     selectObservations: vi.fn(),
     selectAttemptOrder: vi.fn(),
-    getGroup: vi.fn(),
-    getUserGroups: vi.fn(),
+    getGroupsByIds: vi.fn(),
+    getGroupMemberships: vi.fn(),
+    getTestTitles: vi.fn(),
     // План оргструктуры: хранящиеся написания оргполей и свёрнутый справочник значений.
     selectOrgSpellings: vi.fn(),
     getOrgValues: vi.fn(),
@@ -69,8 +70,10 @@ beforeEach(() => {
   vi.clearAllMocks();
   storageMock.selectObservations.mockImplementation(observationsDouble(storageMock as never));
   storageMock.selectAttemptOrder.mockResolvedValue([]);
-  storageMock.getGroup.mockResolvedValue(undefined);
-  storageMock.getUserGroups.mockResolvedValue([]);
+  storageMock.getGroupsByIds.mockResolvedValue([]);
+  storageMock.getGroupMemberships.mockResolvedValue([]);
+  storageMock.getTestTitles.mockImplementation(async (ids: string[]) =>
+    new Map(ids.filter(id => id === TEST.id).map(id => [id, TEST.title])));
   storageMock.getUserRoles.mockResolvedValue(["administrator"]);
   storageMock.getUser.mockResolvedValue({ id: "u1", name: "Морозова Анна", email: "a@b.c" });
   storageMock.getTest.mockResolvedValue(TEST);
@@ -260,13 +263,81 @@ describe("GET /api/analytics/registry", () => {
   });
 
   it("перечисляет группы участника по алфавиту: первая — ключ сортировки", async () => {
-    storageMock.getUserGroups.mockResolvedValue([{ name: "Розница" }, { name: "Бухгалтерия" }]);
+    storageMock.getGroupMemberships.mockResolvedValue([
+      { userId: "u1", groupId: "g1", groupName: "Розница" },
+      { userId: "u1", groupId: "g2", groupName: "Бухгалтерия" },
+      { userId: "u2", groupId: "g3", groupName: "Аптека" },
+    ]);
 
     const res = await ask();
 
     expect(res.body.rows.find((row: { id: string }) => row.id === "web-1").groups)
       .toEqual(["Бухгалтерия", "Розница"]);
   });
+
+  it.each([1, 25, 200])("порция из %i строк читает справочники одним запросом каждый", async (count) => {
+    storageMock.getAllScormAttempts.mockResolvedValue([]);
+    storageMock.getAllAttempts.mockResolvedValue(Array.from({ length: count }, (_, i) => ({
+      id: `web-${i}`, testId: `test${i}`, userId: `u${i}`,
+      startedAt: new Date("2026-09-11T14:00:00Z"), finishedAt: new Date("2026-09-11T14:20:00Z"),
+      variantJson: {}, answersJson: {},
+      resultJson: { overallPercent: 78, overallPassed: true, totalPossiblePoints: 20, totalEarnedPoints: 16 },
+    })));
+    storageMock.getGroupMemberships.mockImplementation(async (ids: string[]) =>
+      ids.map(id => ({ userId: id, groupId: `g-${id}`, groupName: `Группа ${id}` })));
+    storageMock.getTestTitles.mockImplementation(async (ids: string[]) => new Map(ids.map(id => [id, `Тест ${id}`])));
+
+    const res = await ask("?limit=200");
+
+    expect(res.body.rows).toHaveLength(count);
+    const row = res.body.rows.find((r: { id: string }) => r.id === "web-0");
+    expect(row).toMatchObject({ testTitle: "Тест test0", groups: ["Группа u0"] });
+    for (const read of ["getGroupMemberships", "getTestTitles", "selectAttemptOrder"] as const) {
+      expect(storageMock[read]).toHaveBeenCalledTimes(1);
+    }
+    expect(storageMock.getGroupsByIds.mock.calls.length).toBeLessThanOrEqual(1);
+  });
+
+  it("называет группу, с которой прохождение приехало из выгрузки, и не спрашивает членство", async () => {
+    storageMock.getAllAttempts.mockResolvedValue([]);
+    storageMock.getAllScormAttempts.mockResolvedValue([{
+      id: "lms-1", testId: "test1", packageId: null, origin: "import",
+      userId: "u1", participantKey: "7f3a9c21", groupId: "g9", lmsUserName: null,
+      startedAt: new Date("2026-09-10T09:00:00Z"), finishedAt: new Date("2026-09-10T09:30:00Z"),
+      resultPercent: 64, resultPassed: false, maxPoints: 20, totalPoints: 13,
+    }]);
+    storageMock.getGroupsByIds.mockResolvedValue([{ id: "g9", name: "Поток 9" }]);
+
+    const res = await ask();
+
+    expect(res.body.rows[0].groups).toEqual(["Поток 9"]);
+    expect(storageMock.getGroupsByIds).toHaveBeenCalledWith(["g9"]);
+    expect(storageMock.getGroupMemberships.mock.calls.flatMap(([ids]) => ids)).toEqual([]);
+  });
+
+  it("без размера и начала порции отдаёт 25 строк с начала", async () => {
+    const res = await ask();
+
+    expect(res.body).toMatchObject({ limit: 25, offset: 0 });
+  });
+
+  it("размер сверх предела уменьшает до предела, как и раньше", async () => {
+    const res = await ask("?limit=1000&offset=0");
+
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({ limit: 200, offset: 0 });
+  });
+
+  it.each(["limit=-5", "limit=0", "limit=1.5", "limit=abc", "limit=", "limit=1&limit=2", "offset=-1", "offset=x"])(
+    "отказывает на негодное %s, не читая прохождений",
+    async (query) => {
+      const res = await ask(`?${query}`);
+
+      expect(res.status).toBe(400);
+      expect(res.body.field).toBe(query.split("=")[0]);
+      expect(storageMock.selectObservations).not.toHaveBeenCalled();
+    },
+  );
 
   it("отдаёт общее число рядом с порцией", async () => {
     const res = await ask("?limit=1");

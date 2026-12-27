@@ -44,7 +44,7 @@ vi.mock("../server/services/test-access", () => accessMock);
 vi.mock("../server/services/review-anchor", () => anchorMock);
 vi.mock("../server/logger", () => ({
   logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
-  audit: { participantLinksExported: vi.fn() },
+  audit: { participantLinksExported: vi.fn(), accessRevoke: vi.fn() },
 }));
 vi.mock("../server/scorm/build-export-data", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),

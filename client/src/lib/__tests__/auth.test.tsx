@@ -11,7 +11,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, render, renderHook, waitFor } from "@testing-library/react";
 import { ROLES } from "@shared/access";
 import { AuthProvider, useAuth, type LoginResult } from "../auth";
-import { queryClient } from "../queryClient";
+import { apiRequest, queryClient } from "../queryClient";
 
 type Handler = (url: string, init?: RequestInit) => {
   status?: number;
@@ -301,5 +301,105 @@ describe("useAuth guard", () => {
     }
     expect(() => render(<Consumer />)).toThrow(/must be used within an AuthProvider/);
     errSpy.mockRestore();
+  });
+});
+
+describe("coming back to the tab", () => {
+  const me = (user: unknown, status = 200) => () => ({ status, body: { user } });
+  const kate = { id: "u1", name: "Кейт", roles: [ROLES.AUTHOR] };
+
+  /** The tab becomes visible again; waits for the check to settle. */
+  async function comeBack() {
+    await act(async () => {
+      document.dispatchEvent(new Event("visibilitychange"));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+  }
+
+  it("shows the other person who signed in and drops what the former one had read", async () => {
+    handler = me(kate);
+    const { result } = await renderAuth();
+    queryClient.setQueryData(["/api/tests"], ["чужое"]);
+
+    handler = me({ id: "u2", name: "Боб", roles: [ROLES.LEARNER] });
+    await comeBack();
+    expect(result.current.user?.id).toBe("u2");
+    expect(queryClient.getQueryData(["/api/tests"])).toBeUndefined();
+  });
+
+  it("changes nothing for the same person", async () => {
+    handler = me(kate);
+    const { result } = await renderAuth();
+    queryClient.setQueryData(["/api/tests"], ["своё"]);
+    const before = result.current;
+
+    handler = me({ ...kate });
+    await comeBack();
+    expect(result.current).toBe(before);
+    expect(queryClient.getQueryData(["/api/tests"])).toEqual(["своё"]);
+  });
+
+  it("goes anonymous on 401 and stays as it was on a failure of the server or of the network", async () => {
+    handler = me(kate);
+    const { result } = await renderAuth();
+
+    handler = me(null, 502);
+    await comeBack();
+    expect(result.current.user?.id).toBe("u1");
+
+    (globalThis.fetch as unknown as ReturnType<typeof vi.fn>).mockRejectedValueOnce(new Error("offline"));
+    await comeBack();
+    expect(result.current.user?.id).toBe("u1");
+
+    handler = me(null, 401);
+    await comeBack();
+    expect(result.current.user).toBeNull();
+  });
+
+  it("asks once at a time and does not ask while the tab is hidden", async () => {
+    handler = me(kate);
+    await renderAuth();
+    const fetchMock = globalThis.fetch as unknown as ReturnType<typeof vi.fn>;
+    fetchMock.mockClear();
+    await act(async () => {
+      document.dispatchEvent(new Event("visibilitychange"));
+      document.dispatchEvent(new Event("visibilitychange"));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    const hidden = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+    await comeBack();
+    hidden.mockRestore();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("an answer that was on its way does not undo a sign-in", async () => {
+    handler = me(null, 401);
+    const { result } = await renderAuth();
+    const fetchMock = globalThis.fetch as unknown as ReturnType<typeof vi.fn>;
+    let answer!: (value: unknown) => void;
+    fetchMock.mockImplementationOnce(() => new Promise((resolve) => { answer = resolve; }));
+    document.dispatchEvent(new Event("visibilitychange"));
+
+    handler = () => ({ status: 200, body: { user: kate } });
+    await act(async () => { await result.current.login("k@e.test", "pw"); });
+    await act(async () => { answer(jsonResponse(401, {})); });
+    expect(result.current.user?.id).toBe("u1");
+  });
+});
+
+describe("the server asks to complete the first sign-in", () => {
+  it("reads the user again, so the first sign-in screen opens", async () => {
+    handler = () => ({ status: 200, body: { user: { id: "u1", mustChangePassword: false } } });
+    const { result } = await renderAuth();
+    handler = (url) => url.endsWith("/me")
+      ? { status: 200, body: { user: { id: "u1", mustChangePassword: true } } }
+      : { status: 403, body: { code: "first_login_required" } };
+    await act(async () => {
+      await apiRequest("GET", "/api/tests").catch(() => {});
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(result.current.user?.mustChangePassword).toBe(true);
   });
 });

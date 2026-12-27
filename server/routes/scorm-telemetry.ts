@@ -141,6 +141,19 @@ function readVariableValues(raw: unknown): Record<string, string> | null {
   return Object.keys(out).length > 0 ? out : null;
 }
 
+/** Longest event number the column holds. */
+const EVENT_ID_MAX = 64;
+
+/**
+ * Number of an answer given by the package (FIX-026): a repeated request carries the same one and is stored once.
+ *
+ * A number that cannot be stored is dropped, not refused: the package stops its telemetry for good on a 4xx, and
+ * an answer without a number is only unprotected from repeats, as in every package built earlier.
+ */
+function readEventId(raw: unknown): string | null {
+  return typeof raw === "string" && raw.trim() !== "" && raw.length <= EVENT_ID_MAX ? raw : null;
+}
+
 // ============================================
 // Rate limiting (in-memory)
 // ============================================
@@ -363,6 +376,7 @@ router.post("/scorm-telemetry/answer", async (req: Request, res: Response) => {
       // потому что ноль означал бы «ответил мгновенно».
       latencyMs: typeof data.latencyMs === "number" && data.latencyMs > 0 ? Math.round(data.latencyMs) : null,
       answeredAt: new Date(),
+      eventId: readEventId(data.eventId),
     });
     
     await storage.updateScormAttempt(attempt.id, { lastActivityAt: new Date() });

@@ -72,6 +72,15 @@ export class QuestionsRepository {
       .orderBy(sql`${questions.orderIndex} ASC NULLS LAST`, questions.id);
   }
 
+  /** The pools of the given topics as publications compare them: which questions, with what content. */
+  async getPoolHashes(topicIds: string[]): Promise<Array<{ id: string; topicId: string; contentHash: string | null }>> {
+    if (topicIds.length === 0) return [];
+    return db
+      .select({ id: questions.id, topicId: questions.topicId, contentHash: questions.contentHash })
+      .from(questions)
+      .where(inArray(questions.topicId, topicIds));
+  }
+
   /**
    * The grading TRAITS of every question in the given topics — the two columns
    * {@link module:shared/questions/question-type isMeasurementOnly} reads, and

@@ -123,7 +123,7 @@ describe("request context propagation", () => {
 
 describe("audit trail", () => {
   it("writes an audit line to disk and mirrors it to the ring buffer", () => {
-    audit.login("a@x.test", true, "127.0.0.1");
+    audit.login({ targetUserId: "u1" }, true, "127.0.0.1");
     expect(fs.appendFileSync).toHaveBeenCalledTimes(1);
     const line = (fs.appendFileSync as unknown as ReturnType<typeof vi.fn>).mock.calls[0][1] as string;
     expect(line).toContain("auth.login");
@@ -135,7 +135,7 @@ describe("audit trail", () => {
     audit.logout();
     audit.passwordChange("u1");
     audit.passwordReset("u1");
-    audit.userCreate("b@x.test", "author");
+    audit.userCreate("u1", "author");
     audit.userDeactivate("u1");
     audit.userActivate("u1");
     audit.bulkImport(1, 2, 3);

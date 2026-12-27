@@ -59,6 +59,7 @@ vi.mock("../template-content-screen", () => ({
   ),
 }));
 
+import { screenTemplatesBody } from "./screen-templates-mock";
 import TakeTestPage from "../take-test";
 
 const TPL = () => ({
@@ -154,7 +155,7 @@ function installFetch(attempt: Record<string, unknown>) {
   const fn = vi.fn(async (url: string) => {
     const u = String(url);
     if (u === "/api/learner/tests") return jsonRes([learnerTest]);
-    if (u.includes("/screen-template/")) return jsonRes(TPL());
+    if (u.includes("/screen-templates")) return jsonRes(screenTemplatesBody(u, TPL));
     if (u.includes("/attempts/start")) return jsonRes(attempt);
     if (u.includes("/resume")) return jsonRes({ hasInProgress: false });
     return jsonRes({});
@@ -249,7 +250,7 @@ describe("web router hub — возобновление прогона", () => {
     const fn = vi.fn(async (url: string) => {
       const u = String(url);
       if (u === "/api/learner/tests") return jsonRes([{ ...learnerTest, inProgressAttemptId: "attempt-1" }]);
-      if (u.includes("/screen-template/")) return jsonRes(TPL());
+      if (u.includes("/screen-templates")) return jsonRes(screenTemplatesBody(u, TPL));
       if (u.includes("/resume")) {
         return jsonRes({
           hasInProgress: true,

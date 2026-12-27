@@ -13,7 +13,7 @@ import request from "supertest";
 import express from "express";
 import session from "express-session";
 
-const { storageMock, publishedSnapshotOfMock, getPublicPackageMock } = vi.hoisted(() => ({
+const { storageMock, getPublicPackageMock } = vi.hoisted(() => ({
   storageMock: {
     getUser: vi.fn(),
     getTest: vi.fn(),
@@ -27,8 +27,10 @@ const { storageMock, publishedSnapshotOfMock, getPublicPackageMock } = vi.hoiste
     getGroup: vi.fn(),
     createGroup: vi.fn(),
     getScormPackage: vi.fn(),
+    getSnapshotVersions: vi.fn(),
+    getLatestSnapshot: vi.fn(),
+    getSnapshot: vi.fn(),
   },
-  publishedSnapshotOfMock: vi.fn(),
   getPublicPackageMock: vi.fn(),
 }));
 
@@ -37,7 +39,6 @@ vi.mock("../server/storage", () => ({ storage: storageMock }));
 vi.mock("../server/logger", () => ({
   logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
 }));
-vi.mock("../server/services/test-snapshot", () => ({ publishedSnapshotOf: publishedSnapshotOfMock }));
 vi.mock("../server/scorm/debug-player/public-package-cache", () => ({
   getPublicPackage: getPublicPackageMock,
   LIVE_PACKAGE_TTL_MS: 10 * 60 * 1000,
@@ -78,7 +79,7 @@ beforeEach(() => {
   storageMock.removeTestPublicLink.mockResolvedValue(undefined);
   storageMock.getGroups.mockResolvedValue([{ id: "g2", name: "Яблоки" }, { id: "g1", name: "Демо 23.12" }]);
   storageMock.getGroup.mockImplementation(async (id: string) => (id === "g1" ? { id: "g1", name: "Демо 23.12" } : undefined));
-  publishedSnapshotOfMock.mockResolvedValue({ id: "snap-1" });
+  storageMock.getSnapshotVersions.mockResolvedValue([{ id: "snap-1", version: 1 }]);
 });
 
 describe("author API /api/tests/:id/public-link", () => {
@@ -156,7 +157,7 @@ describe("author API /api/tests/:id/public-link", () => {
   });
 
   it("issues a link for a test published before snapshots (no snapshot)", async () => {
-    publishedSnapshotOfMock.mockResolvedValue(null);
+    storageMock.getSnapshotVersions.mockResolvedValue([]);
     const res = await request(makeApp()).post("/api/tests/test-1/public-link").send({ groupId: "g1" });
     expect(res.status).toBe(200);
     expect(storageMock.replaceTestPublicLink).toHaveBeenCalled();
@@ -256,6 +257,22 @@ describe("anonymous play /p/:token", () => {
     expect(getPublicPackageMock).toHaveBeenCalledWith("test-1", "snap:snap-1", undefined);
   });
 
+  it("serves the page and every file without reading the content of the version (FIX-013)", async () => {
+    storageMock.getLatestSnapshot.mockResolvedValue({ id: "snap-1", contentJson: {} });
+    for (const path of ["", "/play/index.html", "/play/index.html"]) {
+      expect((await request(makeApp(false)).get(`/p/${TOKEN}${path}`)).status).toBe(200);
+    }
+    expect(storageMock.getLatestSnapshot).not.toHaveBeenCalled();
+    expect(storageMock.getSnapshot).not.toHaveBeenCalled();
+  });
+
+  it("serves the new version right after a republication", async () => {
+    await request(makeApp(false)).get(`/p/${TOKEN}/play/index.html`);
+    storageMock.getSnapshotVersions.mockResolvedValue([{ id: "snap-2", version: 2 }, { id: "snap-1", version: 1 }]);
+    await request(makeApp(false)).get(`/p/${TOKEN}/play/index.html`);
+    expect(getPublicPackageMock.mock.calls.map((call) => call[1])).toEqual(["snap:snap-1", "snap:snap-2"]);
+  });
+
   it("builds a link with a package with its telemetry identity and the browser's learner id", async () => {
     storageMock.getTestPublicLinkByToken.mockResolvedValue({ testId: "test-1", token: TOKEN, packageId: "p1" });
     storageMock.getScormPackage.mockResolvedValue({ id: "p1", secretKey: "k1", isActive: true });
@@ -275,7 +292,7 @@ describe("anonymous play /p/:token", () => {
   });
 
   it("serves a published test without a snapshot from live content with a TTL", async () => {
-    publishedSnapshotOfMock.mockResolvedValue(null);
+    storageMock.getSnapshotVersions.mockResolvedValue([]);
     const res = await request(makeApp(false)).get(`/p/${TOKEN}`);
     expect(res.status).toBe(200);
     expect(getPublicPackageMock).toHaveBeenCalledWith(

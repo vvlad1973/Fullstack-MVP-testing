@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import {
   Users,
@@ -12,6 +12,7 @@ import {
   ChevronDown,
   ChevronRight,
   FileSpreadsheet,
+  MailX,
 } from "lucide-react";
 import {
   Banner,
@@ -58,7 +59,17 @@ interface Group {
 interface AssignedGroup extends Group {
   /** Members whose access link works now — the «Активна» rows of the expanded group. */
   activeLinkCount: number;
+  /** Of those links: the letter is still on its way. */
+  queuedMailCount: number;
+  /** Of those links: the letter was not sent. */
+  failedMailCount: number;
 }
+
+/**
+ * What became of the letter with a working link. `null` — nothing is known: the link does not work,
+ * or it was handed out before the state was kept.
+ */
+type LinkDelivery = "queued" | "sent" | "failed" | null;
 
 interface Assignment {
   id: string;
@@ -73,6 +84,8 @@ interface Assignment {
   groupMemberIds?: string[];
   tokenStatus?: "active" | "expired" | "revoked" | "none";
   tokenId?: string | null;
+  /** The letter of a person; the letters of a group are counted in `group`. */
+  delivery?: LinkDelivery;
 }
 
 interface GroupUser {
@@ -82,7 +95,14 @@ interface GroupUser {
   name: string | null;
   status: string;
   tokenStatus: "active" | "revoked" | "none";
+  delivery?: LinkDelivery;
 }
+
+/** How often the window reads the state again while letters are on their way, ms. */
+const MAIL_POLL_MS = 3000;
+
+/** The interval of the next reading: only while a letter of the list is still on its way. */
+const pollWhile = (waiting: boolean | undefined): number | false => (waiting ? MAIL_POLL_MS : false);
 
 type AssignTab = "current" | "users" | "groups" | "bulk";
 
@@ -101,6 +121,11 @@ function tokenStatusTag(status?: string) {
     default:
       return <Tag variant="outline">Нет</Tag>;
   }
+}
+
+/** The mark of a working link whose letter was not sent. */
+function MailFailedTag({ size, children }: { size?: "s"; children: ReactNode }) {
+  return <Tag size={size} tone="warning" icon={<MailX size={12} />}>{children}</Tag>;
 }
 
 /** One member row inside an expanded group assignment (resend / revoke link). */
@@ -147,6 +172,7 @@ function GroupUserRow({ user, assignmentId, testId }: { user: GroupUser; assignm
         {user.name && <Text tone="muted">{user.name}</Text>}
       </Cluster>
       <Cluster gap={2} wrap={false}>
+        {user.delivery === "failed" && <MailFailedTag size="s">Письмо не отправлено</MailFailedTag>}
         <Tag size="s" tone={user.tokenStatus === "active" ? "success" : "neutral"}>
           {user.tokenStatus === "active" ? "Активна" : user.tokenStatus === "revoked" ? "Отозвана" : "Нет ссылки"}
         </Tag>
@@ -182,6 +208,7 @@ function GroupUserRow({ user, assignmentId, testId }: { user: GroupUser; assignm
 function GroupUsersPanel({ assignmentId, testId }: { assignmentId: string; testId: string }) {
   const { data: groupUsers = [], isLoading } = useQuery<GroupUser[]>({
     queryKey: [`/api/assignments/${assignmentId}/group-users`],
+    refetchInterval: (query) => pollWhile(query.state.data?.some((u) => u.delivery === "queued")),
   });
 
   if (isLoading) {
@@ -266,6 +293,8 @@ export function AssignTestDialog({
   const { data: assignments = [], isLoading: assignmentsLoading } = useQuery<Assignment[]>({
     queryKey: [`/api/tests/${testId}/assignments`],
     enabled: open && !isReview,
+    refetchInterval: (query) =>
+      pollWhile(query.state.data?.some((a) => a.delivery === "queued" || (a.group?.queuedMailCount ?? 0) > 0)),
   });
 
   /**
@@ -574,9 +603,17 @@ export function AssignTestDialog({
       header: "Статус ссылки",
       render: (a) =>
         a.groupId ? (
-          <Tag variant="outline" icon={<UsersRound size={12} />}>{linksLabel(a.group?.activeLinkCount ?? 0)}</Tag>
+          <Stack gap={1} align="start">
+            <Tag variant="outline" icon={<UsersRound size={12} />}>{linksLabel(a.group?.activeLinkCount ?? 0)}</Tag>
+            {(a.group?.failedMailCount ?? 0) > 0 && (
+              <MailFailedTag>Писем не отправлено: {a.group?.failedMailCount}</MailFailedTag>
+            )}
+          </Stack>
         ) : (
-          tokenStatusTag(a.tokenStatus)
+          <Stack gap={1} align="start">
+            {tokenStatusTag(a.tokenStatus)}
+            {a.delivery === "failed" && <MailFailedTag>Письмо не отправлено</MailFailedTag>}
+          </Stack>
         ),
     },
     {

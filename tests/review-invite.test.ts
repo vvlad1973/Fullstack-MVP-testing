@@ -33,7 +33,7 @@ vi.mock("../server/superadmin", async () => {
   const { hashEmail } = await vi.importActual<typeof import("../server/utils/crypto")>("../server/utils/crypto");
   return { isSuperadminEmailHash: (h: string) => h === hashEmail("root@x.test"), superadminEmails: () => [] };
 });
-vi.mock("../server/logger", () => ({ logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } }));
+vi.mock("../server/logger", () => ({ logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() }, audit: { accessGrant: vi.fn() } }));
 
 import { inviteReviewers } from "../server/services/review-invite";
 

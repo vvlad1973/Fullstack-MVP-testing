@@ -33,7 +33,7 @@ beforeEach(() => {
   vi.stubGlobal("fetch", vi.fn(async (url: string) => {
     const u = String(url);
     if (u === "/api/users") return json([self, petrov]);
-    if (u.endsWith("/deletion-preview")) {
+    if (u.includes("/deletion-preview")) {
       return json({
         user: { id: "t1", name: "Петров Иван", email: "i.petrov@x.ru" },
         counts: {

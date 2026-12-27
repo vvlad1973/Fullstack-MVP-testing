@@ -32,7 +32,10 @@ const { storageMock } = vi.hoisted(() => ({
   },
 }));
 
-vi.mock("../server/storage", () => ({ storage: storageMock }));
+vi.mock("../server/storage", async () => {
+  const { peopleStorage } = await import("./helpers/people-storage-mock");
+  return { storage: Object.assign(storageMock, { ...peopleStorage(() => storageMock as any), ...storageMock }) };
+});
 vi.mock("../server/email", () => ({ sendInviteEmail: vi.fn(), sendPasswordResetEmail: vi.fn() }));
 vi.mock("../server/superadmin", () => ({ isSuperadminEmailHash: () => false, superadminEmails: () => [] }));
 

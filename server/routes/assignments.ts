@@ -19,14 +19,19 @@ import {
 } from "../services/participants-invite";
 import {
   deliverAssignmentLink,
+  issueAssignmentLetter,
   resendTokenExpiry,
   // Срок жизни magic link считается там же, где ссылка выпускается.
   resolveAssignmentTokenExpiry as resolveTokenExpiry,
+  sendAssignmentLetter,
+  type AssignmentLetter,
+  type DeliverAssignmentLinkOptions,
   type DeliverAssignmentLinkResult,
   type ResendTerm,
 } from "../services/assignment-link";
 import { calendarDayOf, InvalidDayError, parseDay } from "../utils/calendar-day";
-import type { RichTextFormat } from "@shared/template/rich-text";
+import { groupBy } from "../utils/group-by";
+import type { AssignmentAccessToken, Test, TestAssignment, User } from "@shared/schema";
 import { isDeletedUser } from "@shared/users/deleted-user";
 
 const router = Router();
@@ -92,49 +97,106 @@ function resendAnswer(outcome: DeliverAssignmentLinkResult, term: ResendTerm) {
   };
 }
 
-// ─── Отправить письмо пользователю ───────────────────────────────────────────
-async function notifyUser(opts: {
-  userId: string;
-  assignmentId: string;
-  testId: string;
-  testTitle: string;
-  testDescription?: string | null;
-  /** PRD-59: format of `testDescription`; absent = plain. */
-  testDescriptionFormat?: RichTextFormat | null;
-  dueDate?: Date | null;
-  expiresAt: Date;
-}) {
-  const user = await storage.getUser(opts.userId);
-  // PRD-54 BR-54-42: an account without email has nowhere to receive the letter.
-  if (!user || !user.email) return;
+// ─── Письма назначения ───────────────────────────────────────────────────────
 
-  // email зашифрован — расшифровываем
-  let email = "";
+/** A person as the letters need them. */
+type Recipient = Pick<User, "id" | "name" | "emailHash" | "email">;
+
+/** What all letters of one assignment have in common. */
+type LetterBase = Omit<DeliverAssignmentLinkOptions, "user" | "email">;
+
+/**
+ * The common part of the letters of an assignment.
+ *
+ * @param assignment The assignment.
+ * @param test Its test.
+ * @param expiresAt When the new links stop working.
+ */
+function letterBase(
+  assignment: Pick<TestAssignment, "id" | "testId" | "dueDate">,
+  test: Pick<Test, "title" | "description" | "descriptionFormat">,
+  expiresAt: Date,
+): LetterBase {
+  return {
+    assignmentId: assignment.id,
+    testId: assignment.testId,
+    testTitle: test.title,
+    testDescription: test.description,
+    testDescriptionFormat: test.descriptionFormat,
+    dueDate: assignment.dueDate,
+    expiresAt,
+  };
+}
+
+/**
+ * The address of a person in plain text.
+ *
+ * @returns `null` when the account has none (PRD-54 BR-54-42) or it cannot be read.
+ */
+async function addressOf(user: Pick<User, "id" | "email">): Promise<string | null> {
+  if (!user.email) return null;
+  if (user.email.includes("@")) return user.email;
   try {
-    email = await (user.email ? (user.email.includes("@") ? user.email : "") : "");
-    if (!email) {
-      const { decryptEmail } = await import("../utils/crypto");
-      email = await decryptEmail(user.email);
-    }
+    const { decryptEmail } = await import("../utils/crypto");
+    return (await decryptEmail(user.email)) || null;
   } catch {
-    logger.warn(`Could not decrypt email for user ${opts.userId}`);
-    return;
+    logger.warn(`Could not decrypt email for user ${user.id}`);
+    return null;
   }
+}
 
-  if (!email) return;
+/** How many links are issued side by side: enough to be quick, too few to take the whole database pool. */
+const ISSUE_BATCH = 5;
 
-  // Decides may-issue-or-withhold (D-3) and delivers the letter either way.
-  await deliverAssignmentLink({
-    user,
-    email,
-    assignmentId: opts.assignmentId,
-    testId: opts.testId,
-    testTitle: opts.testTitle,
-    testDescription: opts.testDescription,
-    testDescriptionFormat: opts.testDescriptionFormat,
-    dueDate: opts.dueDate,
-    expiresAt: opts.expiresAt,
-  });
+/**
+ * Issue the links of an assignment and prepare the letters. A failure of one person is written to the
+ * log and does not stop the others.
+ *
+ * @param base The common part of the letters.
+ * @param recipients The people.
+ * @returns The letters; a person without an address, or whose link was not issued, has none.
+ */
+async function issueLetters(base: LetterBase, recipients: Recipient[]): Promise<AssignmentLetter[]> {
+  const letters: AssignmentLetter[] = [];
+  for (let from = 0; from < recipients.length; from += ISSUE_BATCH) {
+    const batch = await Promise.all(recipients.slice(from, from + ISSUE_BATCH).map(async (user) => {
+      try {
+        return await issueAssignmentLetter({ ...base, user, email: await addressOf(user) });
+      } catch (error) {
+        logger.error(`Assignment link error for user ${user.id}: ${(error as Error).message}`, "assignments");
+        return null;
+      }
+    }));
+    letters.push(...batch.filter((letter): letter is AssignmentLetter => letter !== null));
+  }
+  return letters;
+}
+
+/**
+ * Issue the links of a NEW assignment and send the letters in the background. By the time this
+ * returns the links are stored, so the window that reloads its list right away already shows them.
+ *
+ * @param base The common part of the letters.
+ * @param recipients The people.
+ */
+async function mailNewAssignment(base: LetterBase, recipients: Recipient[]): Promise<void> {
+  // A new assignment has no earlier links, there is nothing to revoke.
+  for (const letter of await issueLetters({ ...base, revokeExisting: false }, recipients)) {
+    sendAssignmentLetter(letter).catch((error) => logger.error("Assignment email error: " + (error as Error).message));
+  }
+}
+
+// ─── Состояние ссылок ────────────────────────────────────────────────────────
+
+/** The working links among those given; of several links of one person the newest one counts. */
+function workingLinks(tokens: AssignmentAccessToken[], now: Date): Map<string, AssignmentAccessToken> {
+  const working = new Map<string, AssignmentAccessToken>();
+  for (const token of tokens) {
+    if (token.revokedAt || token.expiresAt <= now) continue;
+    const known = working.get(token.userId);
+    if (!known || token.createdAt > known.createdAt) working.set(token.userId, token);
+  }
+  return working;
 }
 
 // ─── GET /api/tests/:id/assignments ──────────────────────────────────────────
@@ -144,51 +206,65 @@ router.get("/tests/:id/assignments", requirePermission("assignments.manage"), re
     if (!test) return res.status(404).json({ error: "Test not found" });
 
     const assignments = await storage.getTestAssignments(req.params.id);
+    const idsOf = (key: "userId" | "groupId") => [...new Set(assignments.flatMap((a) => a[key] ?? []))];
+    const groupIds = idsOf("groupId");
+    // One query per kind of row, however many assignments the test has.
+    const [people, groups, members, tokens] = await Promise.all([
+      storage.getUsersByIds(idsOf("userId")),
+      storage.getGroupsByIds(groupIds),
+      storage.getGroupMembers(groupIds),
+      storage.getAssignmentAccessTokensByAssignments(assignments.map((a) => a.id)),
+    ]);
+    const userById = new Map(people.map((user) => [user.id, user]));
+    const groupById = new Map(groups.map((group) => [group.id, group]));
+    const membersOf = groupBy(members, (member) => member.groupId);
+    const tokensOf = groupBy(tokens, (token) => token.assignmentId!);
+    const now = new Date();
 
-    const enrichedAssignments = await Promise.all(
-      assignments.map(async (assignment) => {
-        let user = null;
-        let group = null;
+    const enrichedAssignments = assignments.map((assignment) => {
+      const stored = assignment.userId ? userById.get(assignment.userId) : undefined;
+      // The assignment of a deleted user stays as history (it still counts in analytics), but
+      // the person is no longer listed among the assigned (design 2026-12-23, section 5).
+      if (stored && isDeletedUser(stored)) return null;
+      let user = null;
+      if (stored) {
+        const { passwordHash, ...safeUser } = stored;
+        user = safeUser;
+      }
 
-        if (assignment.userId) {
-          const u = await storage.getUser(assignment.userId);
-          // The assignment of a deleted user stays as history (it still counts in analytics), but
-          // the person is no longer listed among the assigned (design 2026-12-23, section 5).
-          if (u && isDeletedUser(u)) return null;
-          if (u) {
-            const { passwordHash, ...safeUser } = u;
-            user = safeUser;
-          }
-        }
+      const own = tokensOf.get(assignment.id) ?? [];
+      const working = workingLinks(own, now);
+      const activeToken = [...working.values()][0];
 
-        // Статус токена (берём последний активный)
-        const tokens = await storage.getAssignmentAccessTokensByAssignment(assignment.id);
-        const activeTokens = tokens.filter(t => !t.revokedAt && t.expiresAt > new Date());
-        const activeToken = activeTokens[0];
+      let group = null;
+      let groupMemberIds: string[] = [];
+      if (assignment.groupId) {
+        groupMemberIds = (membersOf.get(assignment.groupId) ?? []).map((member) => member.id);
+        // Строка группы: сколько в ней людей и у скольких из них ссылка работает — по тому же
+        // правилу, что «Активна» в раскрытой строке. Вышедший из группы там не показан и здесь не считается.
+        const links = groupMemberIds.flatMap((id) => working.get(id) ?? []);
+        const row = groupById.get(assignment.groupId);
+        group = row ? {
+          ...row,
+          userCount: groupMemberIds.length,
+          activeLinkCount: links.length,
+          queuedMailCount: links.filter((link) => link.delivery === "queued").length,
+          failedMailCount: links.filter((link) => link.delivery === "failed").length,
+        } : null;
+      }
 
-        let groupMemberIds: string[] = [];
-        if (assignment.groupId) {
-          const row = await storage.getGroup(assignment.groupId);
-          const members = await storage.getGroupUsers(assignment.groupId);
-          groupMemberIds = members.map(m => m.id);
-          // Строка группы: сколько в ней людей и у скольких из них ссылка работает — по тому же
-          // правилу, что «Активна» в раскрытой строке. Вышедший из группы там не показан и здесь не считается.
-          const linked = new Set(activeTokens.map(t => t.userId));
-          group = row && {
-            ...row,
-            userCount: members.length,
-            activeLinkCount: members.filter(m => linked.has(m.id)).length,
-          };
-        }
+      const tokenStatus = activeToken ? "active"
+        : own.some((t) => !t.revokedAt) ? "expired"
+        : own.length > 0 ? "revoked"
+        : "none";
 
-        const tokenStatus = activeToken ? "active"
-          : tokens.some(t => !t.revokedAt && t.expiresAt <= new Date()) ? "expired"
-          : tokens.some(t => t.revokedAt) ? "revoked"
-          : "none";
-
-        return { ...assignment, user, group, groupMemberIds, tokenStatus, tokenId: activeToken?.id ?? null };
-      })
-    );
+      return {
+        ...assignment, user, group, groupMemberIds, tokenStatus,
+        tokenId: activeToken?.id ?? null,
+        // The letter of a group is counted per member, in `group`.
+        delivery: assignment.userId ? activeToken?.delivery ?? null : null,
+      };
+    });
 
     res.json(enrichedAssignments.filter(Boolean));
   } catch (error) {
@@ -215,9 +291,11 @@ router.post("/tests/:id/assignments", requirePermission("assignments.manage"), r
 
     const expiresAt = resolveTokenExpiry(linkExpiresAt, dueDate);
 
+    let recipients: Recipient[] = [];
     if (userId) {
       const user = await storage.getUser(userId);
       if (!user || isDeletedUser(user)) return res.status(404).json({ error: "User not found" });
+      recipients = [user];
     }
 
     if (groupId) {
@@ -234,35 +312,8 @@ router.post("/tests/:id/assignments", requirePermission("assignments.manage"), r
       assignedBy: req.session.userId!,
     });
 
-    // Отправляем письма
-    if (userId) {
-      notifyUser({
-        userId,
-        assignmentId: assignment.id,
-        testId: req.params.id,
-        testTitle: test.title,
-        testDescription: test.description,
-        testDescriptionFormat: test.descriptionFormat,
-        dueDate,
-        expiresAt,
-      }).catch(e => logger.error("Assignment email error: " + e.message));
-    }
-
-    if (groupId) {
-      const groupUsers = await storage.getGroupUsers(groupId);
-      for (const u of groupUsers) {
-        notifyUser({
-          userId: u.id,
-          assignmentId: assignment.id,
-          testId: req.params.id,
-          testTitle: test.title,
-          testDescription: test.description,
-          testDescriptionFormat: test.descriptionFormat,
-          dueDate,
-          expiresAt,
-        }).catch(e => logger.error("Assignment email error: " + e.message));
-      }
-    }
+    if (groupId) recipients = [...recipients, ...(await storage.getGroupUsers(groupId))];
+    await mailNewAssignment({ ...letterBase(assignment, test, expiresAt), testId: req.params.id, dueDate }, recipients);
 
     res.status(201).json(assignment);
   } catch (error) {
@@ -289,57 +340,25 @@ router.post("/tests/:id/assignments/bulk", requirePermission("assignments.manage
 
     const expiresAt = resolveTokenExpiry(linkExpiresAt, dueDate);
 
-    const assignments: any[] = [];
+    const assignments: TestAssignment[] = [];
+    const assign = async (target: { userId: string | null; groupId: string | null }, recipients: Recipient[]) => {
+      const assignment = await storage.createTestAssignment({
+        testId: req.params.id, ...target, dueDate, linkExpiresAt, assignedBy: req.session.userId!,
+      });
+      assignments.push(assignment);
+      await mailNewAssignment({ ...letterBase(assignment, test, expiresAt), testId: req.params.id, dueDate }, recipients);
+    };
 
     if (userIds && userIds.length > 0) {
+      const people = new Map((await storage.getUsersByIds(userIds)).map((user) => [user.id, user]));
       for (const userId of userIds) {
-        const assignment = await storage.createTestAssignment({
-          testId: req.params.id,
-          userId,
-          groupId: null,
-          dueDate,
-          linkExpiresAt,
-          assignedBy: req.session.userId!,
-        });
-        assignments.push(assignment);
-        notifyUser({
-          userId,
-          assignmentId: assignment.id,
-          testId: req.params.id,
-          testTitle: test.title,
-          testDescription: test.description,
-          testDescriptionFormat: test.descriptionFormat,
-          dueDate,
-          expiresAt,
-        }).catch(e => logger.error("Assignment email error: " + e.message));
+        const user = people.get(userId);
+        await assign({ userId, groupId: null }, user ? [user] : []);
       }
     }
 
-    if (groupIds && groupIds.length > 0) {
-      for (const groupId of groupIds) {
-        const assignment = await storage.createTestAssignment({
-          testId: req.params.id,
-          userId: null,
-          groupId,
-          dueDate,
-          linkExpiresAt,
-          assignedBy: req.session.userId!,
-        });
-        assignments.push(assignment);
-        const groupUsers = await storage.getGroupUsers(groupId);
-        for (const u of groupUsers) {
-          notifyUser({
-            userId: u.id,
-            assignmentId: assignment.id,
-            testId: req.params.id,
-            testTitle: test.title,
-            testDescription: test.description,
-            testDescriptionFormat: test.descriptionFormat,
-            dueDate,
-            expiresAt,
-          }).catch(e => logger.error("Assignment email error: " + e.message));
-        }
-      }
+    for (const groupId of groupIds ?? []) {
+      await assign({ userId: null, groupId }, await storage.getGroupUsers(groupId));
     }
 
     res.status(201).json(assignments);
@@ -389,42 +408,23 @@ router.post("/assignments/:id/resend", requirePermission("assignments.manage"), 
     if (!test) return res.status(404).json({ error: "Test not found" });
 
     const user = await storage.getUser(assignment.userId);
-    if (!user) return res.status(404).json({ error: "User not found" });
+    if (!user || isDeletedUser(user)) return res.status(404).json({ error: "User not found" });
     // PRD-54 BR-54-42: an account without email cannot receive the link, and the server says so
     // explicitly — BEFORE revoking: a resend that cannot deliver must not take away the working link.
     if (!user.email) return res.status(400).json({ error: "Account has no email", field: "email" });
+    const email = await addressOf(user);
+    if (!email) return res.status(400).json({ error: "Cannot decrypt user email" });
 
     // Отзываем старые токены. Это остаётся штатным действием независимо от
     // того, будет ли выпущен новый (revocation of an existing link is always
     // safe; only the re-issuance of a NEW passwordless link is gated below).
     await storage.revokeAssignmentAccessTokensByAssignment(req.params.id);
 
-    let email = "";
-    try {
-      if (user.email && user.email.includes("@")) {
-        email = user.email;
-      } else if (user.email) {
-        const { decryptEmail } = await import("../utils/crypto");
-        email = await decryptEmail(user.email);
-      }
-    } catch {
-      return res.status(400).json({ error: "Cannot decrypt user email" });
-    }
-
     // D-3: decides may-issue-or-withhold and delivers the letter either way.
     // `revokeExisting: false` — already revoked above (whole-assignment revoke).
     const term = resendTokenExpiry(assignment);
     const outcome = await deliverAssignmentLink({
-      user,
-      email,
-      assignmentId: assignment.id,
-      testId: assignment.testId,
-      testTitle: test.title,
-      testDescription: test.description,
-      testDescriptionFormat: test.descriptionFormat,
-      dueDate: assignment.dueDate,
-      expiresAt: term.expiresAt,
-      revokeExisting: false,
+      ...letterBase(assignment, test, term.expiresAt), user, email, revokeExisting: false,
     });
     if (outcome.issued) await rememberRenewedTerm(assignment.id, term);
 
@@ -445,6 +445,8 @@ router.get("/assignments/:id/group-users", requirePermission("assignments.manage
     const groupUsers = await storage.getGroupUsers(assignment.groupId);
     const tokens = await storage.getAssignmentAccessTokensByAssignment(req.params.id);
 
+    const working = workingLinks(tokens, new Date());
+
     // Decrypt emails and attach token status per user
     const { decryptEmail } = await import("../utils/crypto");
     const users = await Promise.all(groupUsers.map(async (u) => {
@@ -454,13 +456,14 @@ router.get("/assignments/:id/group-users", requirePermission("assignments.manage
           email = await decryptEmail(u.email);
         }
       } catch {}
-      const token = tokens.find(t => t.userId === u.id && !t.revokedAt && t.expiresAt > new Date());
+      const token = working.get(u.id);
       return {
         id: u.id,
         email,
         name: u.name,
         status: u.status,
         tokenStatus: token ? "active" : tokens.find(t => t.userId === u.id) ? "revoked" : "none",
+        delivery: token?.delivery ?? null,
       };
     }));
 
@@ -483,39 +486,22 @@ router.post("/assignments/:id/resend-group", requirePermission("assignments.mana
 
     const groupUsers = await storage.getGroupUsers(assignment.groupId);
 
-    // Revoke all existing tokens for this assignment
-    await storage.revokeAssignmentAccessTokensByAssignment(req.params.id);
+    // The addresses are read first: whoever has none keeps the link they hold, a resend that cannot
+    // deliver must not take it away. Everybody else's links go, those of people who left the group too.
+    const recipients = await Promise.all(groupUsers.map(async (u) => ({ ...u, email: await addressOf(u) })));
+    const unreachable = recipients.filter((u) => !u.email).map((u) => u.id);
+    await storage.revokeAssignmentAccessTokensByAssignment(req.params.id, unreachable);
 
-    const { decryptEmail } = await import("../utils/crypto");
+    // D-3: decides may-issue-or-withhold for every member; the letter goes either way.
+    // `revokeExisting: false` — already revoked above for the whole assignment.
     const term = resendTokenExpiry(assignment);
-    let sent = 0;
-    let issued = false;
-
-    for (const u of groupUsers) {
-      let email = u.email;
-      try {
-        if (u.email && !u.email.includes("@")) {
-          email = await decryptEmail(u.email);
-        }
-      } catch { continue; }
-
-      // D-3: decides may-issue-or-withhold and delivers the letter either way.
-      // `revokeExisting: false` — already revoked above for the whole assignment.
-      const outcome = await deliverAssignmentLink({
-        user: u,
-        email,
-        assignmentId: assignment.id,
-        testId: assignment.testId,
-        testTitle: test.title,
-        testDescription: test.description,
-        testDescriptionFormat: test.descriptionFormat,
-        dueDate: assignment.dueDate,
-        expiresAt: term.expiresAt,
-        revokeExisting: false,
-      });
-      if (outcome.issued) issued = true;
-      if (outcome.delivered) sent++;
-    }
+    const letters = await issueLetters(
+      { ...letterBase(assignment, test, term.expiresAt), revokeExisting: false },
+      recipients.filter((u) => u.email),
+    );
+    const outcomes = await Promise.all(letters.map((letter) => sendAssignmentLetter(letter, { urgent: true })));
+    const sent = outcomes.filter(Boolean).length;
+    const issued = letters.some((letter) => letter.magicLink);
     if (issued) await rememberRenewedTerm(assignment.id, term);
 
     res.json({ success: true, sent, notSent: groupUsers.length - sent, ...linkTermAnswer(issued, term) });
@@ -536,34 +522,23 @@ router.post("/assignments/:id/resend-user/:userId", requirePermission("assignmen
     if (!test) return res.status(404).json({ error: "Test not found" });
 
     const user = await storage.getUser(userId);
-    if (!user) return res.status(404).json({ error: "User not found" });
+    if (!user || isDeletedUser(user)) return res.status(404).json({ error: "User not found" });
+    // The window may be older than the group: whoever left it is no longer assigned the test.
+    const assigned = assignment.groupId
+      ? (await storage.getGroupMemberships([userId])).some((m) => m.groupId === assignment.groupId)
+      : assignment.userId === userId;
+    if (!assigned) return res.status(404).json({ error: "User is not in this assignment" });
     // PRD-54 BR-54-42: same explicit refusal as /resend, before anything is revoked.
     if (!user.email) return res.status(400).json({ error: "Account has no email", field: "email" });
+    const email = await addressOf(user);
+    if (!email) return res.status(400).json({ error: "Cannot decrypt user email" });
 
-    // Отзываем старые токены этого пользователя для данного назначения. Стоит
-    // независимо от того, будет ли выпущен новый (see /resend, /resend-group).
+    // D-3: decides may-issue-or-withhold and delivers the letter either way. The old links of this
+    // person go whether or not a new one is issued (see /resend, /resend-group).
     await storage.revokeAssignmentAccessTokensByAssignmentAndUser(assignmentId, userId);
-
-    const { decryptEmail } = await import("../utils/crypto");
-    let email = user.email;
-    try {
-      if (user.email && !user.email.includes("@")) email = await decryptEmail(user.email);
-    } catch { return res.status(400).json({ error: "Cannot decrypt user email" }); }
-
-    // D-3: decides may-issue-or-withhold and delivers the letter either way.
-    // `revokeExisting: false` — already revoked above.
     const term = resendTokenExpiry(assignment);
     const outcome = await deliverAssignmentLink({
-      user,
-      email,
-      assignmentId,
-      testId: assignment.testId,
-      testTitle: test.title,
-      testDescription: test.description,
-      testDescriptionFormat: test.descriptionFormat,
-      dueDate: assignment.dueDate,
-      expiresAt: term.expiresAt,
-      revokeExisting: false,
+      ...letterBase(assignment, test, term.expiresAt), user, email, revokeExisting: false,
     });
 
     // The term is not written to the assignment: the links of the others keep the old one.

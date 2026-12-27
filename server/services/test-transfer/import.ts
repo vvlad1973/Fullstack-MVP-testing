@@ -23,6 +23,7 @@ import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { storage } from "../../storage";
 import { mediaStore } from "../media/media-store";
+import { syncTestUsages } from "../media/usage-index";
 import { safeMediaExtension } from "../media/media-mime";
 import { collectSourceIds, planImport, UnsupportedPackageError } from "./plan";
 import { buildIdMap } from "./identity";
@@ -179,6 +180,7 @@ export async function importTestPackage(
 
   // Pass 3 — one transaction.
   const written = await write(plan);
+  await syncTestUsages(written.testId, (plan.topics ?? []).map((topic) => topic.id));
 
   return {
     testId: written.testId,

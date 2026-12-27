@@ -11,6 +11,7 @@
  * validation as the author types.
  */
 
+import { mutate } from "./save-request";
 import type { LevelTone } from "@shared/scales/interpretation";
 import type { OutcomeModel, ResultVariableModel } from "./test-editor.types";
 import { bandsToPayload, hasFeedbackContent } from "./scales-api";
@@ -120,26 +121,6 @@ function sameVariable(a: ResultVariableModel, b: ResultVariableModel): boolean {
     // list would drift the moment another interpretation field is added.
     JSON.stringify(toConfigJson(a)) === JSON.stringify(toConfigJson(b))
   );
-}
-
-async function mutate(method: string, url: string, body?: unknown): Promise<unknown> {
-  const res = await fetch(url, {
-    method,
-    headers: body !== undefined ? { "Content-Type": "application/json" } : undefined,
-    credentials: "include",
-    body: body !== undefined ? JSON.stringify(body) : undefined,
-  });
-  if (!res.ok) {
-    let detail = "";
-    try {
-      const json = (await res.json()) as { error?: string };
-      detail = json?.error ? `: ${json.error}` : "";
-    } catch {
-      /* ignore non-JSON bodies */
-    }
-    throw new Error(`${method} ${url} → ${res.status}${detail}`);
-  }
-  return res.status === 204 ? null : res.json();
 }
 
 /**

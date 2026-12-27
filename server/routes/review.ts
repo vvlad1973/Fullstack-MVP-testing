@@ -682,7 +682,8 @@ router.delete("/:id/review/reviewers/:userId", requirePermission("tests.review.i
     if (!(await ensureInviteScope(req, res))) return;
     // Снимается только слот рецензирования: рабочий грант (`edit`/`assign`) рядом с
     // ним отзывают в панели доступа, а не здесь.
-    await storage.removeTestAccessGrant(req.params.id, req.params.userId, "review");
+    const removed = await storage.removeTestAccessGrant(req.params.id, req.params.userId, "review");
+    if (removed) audit.accessRevoke("test", req.params.id, req.params.userId, "review");
     await storage.revokeReviewLinks(req.params.id, req.params.userId);
     res.json({ revoked: true });
   } catch (error) {

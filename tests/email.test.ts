@@ -274,7 +274,7 @@ describe("недоставленное письмо с разовой ссылк
     expect(lines).not.toContain("/access/");
     expect(lines).not.toContain("deadbeefdeadbeef");
     // What is left is what makes the failure actionable, and nothing more.
-    expect(lines).toContain("To: u@x.test");
+    expect(lines).toContain("To: u*****@x.test");
     expect(lines).toContain("Test: Quiz");
   });
 
@@ -287,7 +287,7 @@ describe("недоставленное письмо с разовой ссылк
     const lines = loggedLines();
     expect(lines).not.toContain("/access/");
     expect(lines).not.toContain("deadbeefdeadbeef");
-    expect(lines).toContain("To: u@x.test");
+    expect(lines).toContain("To: u*****@x.test");
   });
 
   it("в окружении разработки строка со ссылкой остаётся", async () => {

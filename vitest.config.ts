@@ -67,12 +67,17 @@ export default defineConfig({
         "client/src/test/**",
         "client/src/components/ui/**",
         "**/*.config.{ts,js}",
-        "**/index.ts",
-        // Bootstrap/glue with no unit-testable logic (same rationale as index.ts):
-        // DB pool wiring, the dev-only Vite middleware and prod static serving.
+        // Lists of re-exports and mounted routers. Named one by one: an index.ts with logic of its
+        // own (server/index.ts, server/scorm/index.ts and others) is measured like any other file.
+        "shared/access/index.ts",
+        "shared/answer-check/index.ts",
+        "shared/formula/index.ts",
+        "shared/text/index.ts",
+        "server/routes/index.ts",
+        "server/routes/analytics/index.ts",
+        // Glue with no unit-testable logic: DB pool wiring and the dev-only Vite middleware.
         "server/db.ts",
         "server/vite.ts",
-        "server/static.ts",
       ],
       thresholds: {
         statements: 80,

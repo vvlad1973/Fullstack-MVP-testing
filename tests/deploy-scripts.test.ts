@@ -54,6 +54,7 @@ case "$1" in
       run) case "$*" in
           *anonymize-clone*) echo "$OLD_ENCRYPTION_PASSWORD" > "$FAKE/old-key"; [ ! -f "$FAKE/anonymize-fails" ] ;;
           *migrate.cjs*) [ ! -f "$FAKE/migrate-fails" ] ;;
+          *run-sql.cjs*) [ ! -f "$FAKE/connect-fails" ] ;;
         esac ;;
     esac ;;
 esac`,
@@ -77,6 +78,8 @@ echo "dropdb $*" >> "$FAKE/calls"; touch "$FAKE/no-db"`,
   pg_dump: `#!/bin/bash
 echo "pg_dump $* running=[$(cat "$FAKE/running" 2>/dev/null)]" >> "$FAKE/calls"
 echo "dump"; [ ! -f "$FAKE/dump-fails" ]`,
+  nginx: "#!/bin/bash\ntrue",
+  certbot: "#!/bin/bash\ntrue",
   df: `#!/bin/bash
 echo Avail; cat "$FAKE/free" 2>/dev/null || echo 999999999999`,
   sleep: "#!/bin/bash\ntrue",
@@ -216,6 +219,103 @@ describe.skipIf(!available)("скрипты выкатки", () => {
       expect(s.running()).toBe("app:v1.0.1");
       expect(s.dumps()).toEqual([]);
       expect(s.calls().some((c) => c.includes("node dist/migrate.cjs >"))).toBe(false);
+    });
+  });
+
+  describe("кому виден порт приложения", () => {
+    const bindIp = (s: ReturnType<typeof server>) => /^TB_BIND_IP=(.*)$/m.exec(s.read("$SRV_ROOT/app/app/.env"))?.[1];
+    /** The host already has nginx and the certificate of the domain. */
+    const published = () => {
+      const s = server();
+      s.sh(`mkdir -p /etc/nginx/conf.d /etc/letsencrypt/live/a.x.test $(dirname $FAKE)/pkg/nginx
+        touch /etc/letsencrypt/live/a.x.test/fullchain.pem
+        for n in http tls; do echo __PROXY_PORT__ > $(dirname $FAKE)/pkg/nginx/nginx-site-$n.conf; done`);
+      return s;
+    };
+    const DOMAIN = "--domain a.x.test --certbot-email a@x.test";
+
+    it("без домена порт открыт как раньше: в настройках ничего не появляется", () => {
+      const s = server();
+      expect(s.deploy("id1", "v1.0.1").code).toBe(0);
+      expect(bindIp(s)).toBeUndefined();
+    });
+
+    it("с доменом порт виден только nginx на том же сервере", () => {
+      const s = published();
+      expect(s.deploy("id1", "v1.0.1", DOMAIN).code).toBe(0);
+      expect(bindIp(s)).toBe("127.0.0.1");
+    });
+
+    it("адрес, записанный на сервере, следующая выкладка сохраняет", () => {
+      const s = server();
+      s.deploy("id1", "v1.0.1");
+      s.sh("echo TB_BIND_IP=10.0.0.5 >> $SRV_ROOT/app/app/.env");
+      expect(s.deploy("id2", "v1.0.2").code).toBe(0);
+      expect(bindIp(s)).toBe("10.0.0.5");
+    });
+
+    it("--bind сильнее домена и записанного; не адрес — отказ до остановки", () => {
+      const s = published();
+      expect(s.deploy("id1", "v1.0.1", `${DOMAIN} --bind 0.0.0.0`).code).toBe(0);
+      expect(bindIp(s)).toBe("0.0.0.0");
+      expect(s.deploy("id2", "v1.0.2", "--bind everybody").code).not.toBe(0);
+      expect(s.running()).toBe("app:v1.0.1");
+    });
+  });
+
+  describe("доступ контейнера к базе: pg_hba.conf", () => {
+    const OWN = 'host  "app"  "u"  172.30.0.0/16  md5';
+    const OTHERS = [
+      "local   all   postgres   peer",
+      "host all all 127.0.0.1/32 scram-sha-256",
+      "# host all all 172.30.0.0/16 md5",
+      "host  all  all  172.31.0.0/16  md5",
+      "host  all  all  172.30.0.0/24  md5",
+      "host  other  other_role  172.30.0.0/16  md5",
+    ];
+    const withHba = (lines: string[]) => {
+      const s = server();
+      s.sh("cat > $FAKE/pg_hba.conf; chmod 640 $FAKE/pg_hba.conf", `${lines.join("\n")}\n`);
+      return s;
+    };
+    const hba = (s: ReturnType<typeof server>) => s.read("$FAKE/pg_hba.conf").split("\n").filter(Boolean);
+    const copies = (s: ReturnType<typeof server>) =>
+      s.sh("ls $FAKE | grep '^pg_hba.conf.'").out.split("\n").filter(Boolean);
+
+    it("новая строка называет свою базу и свою роль, чужие строки на месте", () => {
+      const s = withHba(OTHERS);
+      expect(s.deploy("id1", "v1.0.1").code).toBe(0);
+      expect(hba(s)).toEqual([...OTHERS, OWN]);
+    });
+
+    it("прежняя широкая строка этой подсети заменена на том же месте; снята копия, права файла прежние", () => {
+      const wide = "host  all  all  172.30.0.0/16  md5";
+      const s = withHba([OTHERS[0], wide, ...OTHERS.slice(1)]);
+      expect(s.deploy("id1", "v1.0.1").code).toBe(0);
+      expect(hba(s)).toEqual([OTHERS[0], OWN, ...OTHERS.slice(1)]);
+      expect(copies(s)).toHaveLength(1);
+      expect(s.read(`$FAKE/${copies(s)[0]}`)).toContain(wide);
+      expect(s.sh("stat -c %a $FAKE/pg_hba.conf").out.trim()).toBe("640");
+    });
+
+    it("повторная выкладка файл не трогает и копий не прибавляет", () => {
+      const s = withHba(OTHERS);
+      s.deploy("id1", "v1.0.1");
+      const before = [hba(s), copies(s)];
+      expect(s.deploy("id2", "v1.0.2").code).toBe(0);
+      expect([hba(s), copies(s)]).toEqual(before);
+      expect(s.calls().some((c) => c.includes("pg_reload_conf"))).toBe(false);
+    });
+
+    it("с новой строкой база не ответила — прежний файл возвращён, выкладка продолжается", () => {
+      const wide = "host  all  all  172.30.0.0/16  md5";
+      const s = withHba([...OTHERS, wide]);
+      s.sh("touch $FAKE/connect-fails");
+      const r = s.deploy("id1", "v1.0.1");
+      expect(r.code).toBe(0);
+      expect(r.out).toContain("pg_hba.conf");
+      expect(hba(s)).toEqual([...OTHERS, wide]);
+      expect(s.running()).toBe("app:v1.0.1");
     });
   });
 

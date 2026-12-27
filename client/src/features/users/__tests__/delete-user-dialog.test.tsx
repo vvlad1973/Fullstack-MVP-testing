@@ -41,7 +41,7 @@ beforeEach(() => {
   deleteAnswer = json({ success: true, counts: zero });
   fetchMock = vi.fn(async (url: string, options?: RequestInit) => {
     if ((options?.method ?? "GET").toUpperCase() === "DELETE") return deleteAnswer;
-    if (String(url).endsWith("/deletion-preview")) return json(preview);
+    if (String(url).includes("/deletion-preview")) return json(preview);
     return json([]);
   });
   vi.stubGlobal("fetch", fetchMock);
@@ -82,6 +82,21 @@ describe("<DeleteUserDialog />", () => {
     expect(screen.getByText("3 доступа к чужим тестам и папкам, 1 доступ к теме")).toBeTruthy();
     expect(screen.getByText("5 сохранённых срезов и фильтров")).toBeTruthy();
     expect(screen.getByText("112 записей истории: создал, опубликовал, прокомментировал")).toBeTruthy();
+  });
+
+  it("под преемником названы темы, которые переименуются; для выбранного предпросмотр запрашивается заново", async () => {
+    const plain = { ...preview, counts: owning, successors, defaultSuccessorId: "su", renamedTopics: [] };
+    fetchMock.mockImplementation(async (url: string) => json(String(url).endsWith("successorId=a2")
+      ? { ...plain, renamedTopics: [{ from: "Охрана труда", to: "Охрана труда (2)" }, { from: "ОТ", to: "ОТ (3)" }] }
+      : plain));
+    renderDialog();
+    expect(await screen.findByText("Будет передано")).toBeTruthy();
+    expect(screen.queryByText(/У преемника уже есть темы/)).toBeNull();
+    fireEvent.click(screen.getByText("Смирнов Алексей (вы)"));
+    fireEvent.click(await screen.findByText("Ковалёва Мария"));
+    expect(await screen.findByText(
+      "У преемника уже есть темы с такими названиями. Переименуем: «Охрана труда» → «Охрана труда (2)», «ОТ» → «ОТ (3)».",
+    )).toBeTruthy();
   });
 
   it("«Удалить навсегда» неактивна, пока почта не совпала; регистр и пробелы не важны", async () => {

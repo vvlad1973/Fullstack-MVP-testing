@@ -126,6 +126,7 @@ vi.mock("../template-question-screen", () => ({
   ),
 }));
 
+import { screenTemplatesBody } from "./screen-templates-mock";
 import TakeTestPage from "../take-test";
 
 // ─── fixtures ──────────────────────────────────────────────────────────────────
@@ -186,10 +187,10 @@ function installFetch(cfg: FetchCfg = {}) {
   const fn = vi.fn(async (url: string) => {
     const u = String(url);
     if (u === "/api/learner/tests") return jsonRes(cfg.tests ?? [standardTest()]);
-    if (u.includes("/screen-template/start")) return jsonRes(TPL());
-    if (u.includes("/screen-template/question")) return jsonRes(TPL());
-    if (u.includes("/screen-template/review")) return jsonRes(TPL());
-    if (u.includes("/screen-template/section-results")) return cfg.noSectionResultsTpl ? jsonRes({}, false, 404) : jsonRes(TPL());
+    if (u.includes("/screen-templates")) {
+      return jsonRes(screenTemplatesBody(u, (name) =>
+        name === "content" || (name === "section-results" && cfg.noSectionResultsTpl) ? null : TPL()));
+    }
     if (u.includes("/attempts/start")) return cfg.startAttempt ?? jsonRes(attemptBody());
     if (u.includes("/resume")) return cfg.resume ?? jsonRes({ hasInProgress: false });
     if (u.includes("/save-progress")) return jsonRes({});

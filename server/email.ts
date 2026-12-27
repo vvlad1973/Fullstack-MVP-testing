@@ -79,7 +79,7 @@ async function deliver(what: string, letter: Letter): Promise<Delivery> {
   if (!isAllowedRecipient(letter.to)) return "withheld";
   try {
     await transport.sendMail({ from: `"${appName()}" <${fromAddress()}>`, ...letter });
-    logger.info(`${what} sent to ${letter.to}`);
+    logger.info(`${what} sent to ${maskEmail(letter.to)}`);
     return "sent";
   } catch (error) {
     logger.error(`Failed to send: ${what}: ${(error as Error).message}`);
@@ -311,7 +311,7 @@ export async function sendAssignmentEmail(opts: {
     logger.info("===========================================");
     logger.info(`ASSIGNMENT MAGIC LINK (${why}):`);
     logger.info(`Test: ${opts.testTitle}`);
-    logger.info(`To: ${opts.to}`);
+    logger.info(`To: ${maskEmail(opts.to)}`);
     if (!hasMagicLink) logger.info(`Login required: ${ctaHref}`);
     else if (mayLogEntryLink()) logger.info(`Link: ${ctaHref}`);
     logger.info("===========================================");

@@ -15,6 +15,7 @@ import dataclasses
 import errno
 import os
 import threading
+import traceback
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from . import texts
@@ -31,6 +32,8 @@ _ERROR_DISK_FULL = (39, 112)
 #: Input this long after the picker closed is still the picker's: the input thread may
 #: stamp the Esc or the click that closed it a little later than the picker saw it.
 QUIET_GRACE_MS = 250
+#: Log of a failed build, beside the frames: the interface has no console to print to.
+ERROR_LOG = "error.log"
 
 
 class Surface:
@@ -95,7 +98,7 @@ class Surface:
         raise NotImplementedError
 
 
-def failure_reason(error: OSError, needed: int, folder: str) -> str:
+def failure_reason(error: Exception, needed: int, folder: str) -> str:
     """Turn a failed bundle build into the reason line of state 10.
 
     Args:
@@ -106,11 +109,22 @@ def failure_reason(error: OSError, needed: int, folder: str) -> str:
     Returns:
         The reason the panel shows.
     """
+    if not isinstance(error, OSError):
+        return texts.BUILD_FAILED_REASON
     if error.errno == errno.ENOSPC or getattr(error, "winerror", None) in _ERROR_DISK_FULL:
         return texts.no_space_reason(needed)
     if isinstance(error, PermissionError) or error.errno in (errno.EACCES, errno.EPERM):
         return texts.no_access_reason(folder)
     return texts.write_failed_reason(error.strerror or str(error))
+
+
+def _log_failure(workdir: str, error: Exception) -> None:
+    """Append the traceback of a failed build to the log in the working folder."""
+    try:
+        with open(os.path.join(workdir, ERROR_LOG), "a", encoding="utf-8") as log:
+            log.write("".join(traceback.format_exception(type(error), error, error.__traceback__)) + "\n")
+    except OSError:
+        pass  # the disk may be the very reason of the failure
 
 
 def _folder_size(path: str) -> int:
@@ -392,7 +406,8 @@ class Controller:
         def build() -> None:
             try:
                 self._build_result = build_bundle(workdir, out_path)
-            except OSError as error:
+            except Exception as error:  # whatever went wrong, the panel must leave "saving"
+                _log_failure(workdir, error)
                 self._build_result = error
 
         self._build_result = None
@@ -415,6 +430,6 @@ class Controller:
         if isinstance(result, BundleInfo):
             self.bundle = result
             self.model.saved(os.path.basename(result.path), result.frames, self._duration, result.size)
-        elif isinstance(result, OSError) and recorder is not None:
+        elif isinstance(result, Exception) and recorder is not None:
             needed = _folder_size(recorder.session.recording.workdir.path)
             self.model.failed(failure_reason(result, needed, self.out_dir), frames)

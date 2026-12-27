@@ -1,0 +1,2 @@
+ALTER TABLE "assignment_access_tokens" ADD COLUMN "delivery" text;--> statement-breakpoint
+CREATE INDEX "assignment_access_tokens_assignment_id_idx" ON "assignment_access_tokens" USING btree ("assignment_id");

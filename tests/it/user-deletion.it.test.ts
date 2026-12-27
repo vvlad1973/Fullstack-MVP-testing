@@ -12,6 +12,7 @@ import {
   topicAccessGrants, assignmentAccessTokens, passwordResetTokens, savedListFilters, analyticsSlices,
   groups, userGroups, testAssignments, attempts, scormAttempts, scenarioDrafts, questions,
 } from "@shared/schema";
+import { normalizeTopicName } from "@shared/topics/naming";
 import { DELETED_USER_LABEL } from "@shared/users/deleted-user";
 import { createHarness, type Harness } from "./db-harness";
 
@@ -25,6 +26,8 @@ vi.mock("../../server/db", () => ({
 
 // eslint-disable-next-line import/first -- must import AFTER vi.mock
 import { DatabaseStorage } from "../../server/storage";
+// eslint-disable-next-line import/first
+import { canDeliverAsset } from "../../server/services/media/asset-access";
 
 let storage: DatabaseStorage;
 const db = () => h.current!.db;
@@ -187,6 +190,75 @@ describe("deleteUserAnonymized", () => {
     const result = await storage.deleteUserAnonymized(lonely, { successorId: null, now });
     expect(result.removedRow).toBe(true);
     expect(await db().select().from(users).where(eq(users.id, lonely))).toEqual([]);
+  });
+
+  const aTopic = async (ownerId: string, name: string): Promise<string> => {
+    const id = randomUUID();
+    await db().insert(topics).values({ id, name, nameNormalized: normalizeTopicName(name), ownerId } as never);
+    return id;
+  };
+  const anAsset = async (ownerId: string, checksum: string): Promise<string> => {
+    const id = randomUUID();
+    await db().insert(mediaAssets).values({
+      id, checksum, storageKey: `${checksum}.png`, mimeType: "image/png", byteSize: 1, kind: "image", originalName: "a.png",
+      ownerId, visibility: "private",
+    } as never);
+    return id;
+  };
+  const topicName = async (id: string) => (await db().select().from(topics).where(eq(topics.id, id)))[0].name;
+
+  it("совпавшие названия тем получают номер, и предпросмотр называет их заранее (FIX-029)", async () => {
+    const admin = await account("admin@x.y");
+    const author = await account("author@x.y");
+    const kept = await aTopic(admin, "Охрана труда");
+    const moved = await aTopic(author, "охрана  труда");
+    // The number must not run into another topic of the same person.
+    const own = await aTopic(author, "охрана  труда (2)");
+    const free = await aTopic(author, "Пожарная безопасность");
+
+    expect(await storage.getTopicRenames(author, admin)).toEqual([{ id: moved, from: "охрана  труда", to: "охрана  труда (3)" }]);
+    await storage.deleteUserAnonymized(author, { successorId: admin, now });
+
+    expect(await Promise.all([kept, moved, own, free].map(topicName))).toEqual([
+      "Охрана труда", "охрана  труда (3)", "охрана  труда (2)", "Пожарная безопасность",
+    ]);
+    const rows = await db().select().from(topics);
+    expect(rows.every((row) => row.ownerId === admin && row.nameNormalized === normalizeTopicName(row.name))).toBe(true);
+  });
+
+  it("файл, который у преемника уже есть, остаётся по прежнему адресу без владельца и открыт преемнику", async () => {
+    const admin = await account("admin@x.y");
+    const author = await account("author@x.y");
+    const stranger = await account("stranger@x.y");
+    await anAsset(admin, "same");
+    const twin = await anAsset(author, "same");
+    const single = await anAsset(author, "single");
+
+    await storage.deleteUserAnonymized(author, { successorId: admin, now });
+
+    const asset = (await storage.getMediaAsset(twin))!;
+    expect(asset.ownerId).toBeNull();
+    expect((await storage.getMediaAsset(single))!.ownerId).toBe(admin);
+    expect(await canDeliverAsset(asset, admin, ["author"])).toBe(true);
+    expect(await canDeliverAsset(asset, stranger, ["author"])).toBe(false);
+  });
+
+  it("сбой посередине ничего не меняет", async () => {
+    const admin = await account("admin@x.y");
+    const author = await account("author@x.y");
+    await aTopic(admin, "Тема");
+    const topicId = await aTopic(author, "Тема");
+    await db().insert(userRoles).values({ id: randomUUID(), userId: author, role: "author" } as never);
+    await h.current!.client.exec(`
+      CREATE FUNCTION refuse_role_delete() RETURNS trigger AS $$ BEGIN RAISE EXCEPTION 'down'; END $$ LANGUAGE plpgsql;
+      CREATE TRIGGER refuse_role_delete BEFORE DELETE ON user_roles FOR EACH ROW EXECUTE FUNCTION refuse_role_delete();`);
+    try {
+      await expect(storage.deleteUserAnonymized(author, { successorId: admin, now })).rejects.toThrow();
+    } finally {
+      await h.current!.client.exec("DROP TRIGGER refuse_role_delete ON user_roles; DROP FUNCTION refuse_role_delete();");
+    }
+    expect((await db().select().from(topics).where(eq(topics.id, topicId)))[0]).toMatchObject({ ownerId: author, name: "Тема" });
+    expect((await storage.getUser(author))!.status).not.toBe("deleted");
   });
 
   it("без преемника при владении — отказ, ничего не изменено", async () => {

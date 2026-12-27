@@ -5,6 +5,8 @@ import { queryClient } from "./lib/queryClient";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { ThemeProvider } from "@/components/theme-provider";
 import { AuthProvider, useAuth } from "@/lib/auth";
+import { AuthorPage } from "@/components/author-page";
+import { PageSlot, lazyPage } from "@/components/lazy-page";
 import { LoadingState } from "@/components/loading-state";
 import { isScopeViolation, subscribeScopeViolation } from "@/lib/magic-scope";
 import { IMPORT_CAPABILITIES, type Capability } from "@shared/access";
@@ -15,26 +17,11 @@ import HomeRoute from "@/pages/home";
 import ForgotPasswordPage from "@/pages/forgot-password";
 import ResetPasswordPage from "@/pages/reset-password";
 import FirstLoginPage from "@/pages/first-login";
-import ContentPage from "@/pages/author/content";
-import TestsPage from "@/pages/author/tests";
-import AuthorTemplatesPage from "@/pages/author/templates";
-import AnalyticsPage from "@/pages/author/analytics";
-import TestAnalyticsPage from "@/pages/author/test-analytics";
-import BankQuestionAnalyticsPage from "@/pages/author/bank-question-analytics";
-import DebugPlayerPage from "@/features/tests/debug-player/debug-player-page";
-import SimReplayPage from "@/features/sim-replay/replay-page";
-import SimEditorPage from "@/features/sim-editor/window/editor-window";
-import ReviewPlayerPage from "@/pages/review/review-player-page";
-import UsersPage from "@/pages/author/users";
-import GroupsPage from "@/pages/author/groups";
-import ImportPage from "@/pages/author/import";
-import { AuthorLayout } from "@/pages/author/layout";
 import LearnerTestListPage from "@/pages/learner/test-list";
 import TakeTestPage from "@/pages/learner/take-test";
 import ResultPage from "@/pages/learner/result";
 import HistoryPage from "@/pages/learner/history";
 import { LearnerLayout } from "@/pages/learner/layout";
-import LogsPage from "@/pages/author/logs";
 import {
   ANALYTICS_BANK_QUESTION_ROUTE,
   ANALYTICS_QUESTION_ROUTE,
@@ -42,8 +29,33 @@ import {
   ANALYTICS_RUN_ROUTE,
   ANALYTICS_TEST_ROUTE,
   LEGACY_TEST_ANALYTICS_ROUTE,
-} from "@/features/analytics/levels/analytics-routes";
-import { LegacyTestAnalyticsRedirect } from "@/features/analytics/levels/legacy-test-analytics-redirect";
+} from "@/lib/analytics-paths";
+
+// FIX-031: everything outside sign-in, the home page and the learner's pages is downloaded when it is
+// opened. `tests/client-entry-graph.test.ts` guards the list.
+const ContentPage = lazyPage(() => import("@/pages/author/content"));
+const TestsPage = lazyPage(() => import("@/pages/author/tests"));
+const AuthorTemplatesPage = lazyPage(() => import("@/pages/author/templates"));
+const AnalyticsPage = lazyPage(() => import("@/pages/author/analytics"));
+const TestAnalyticsPage = lazyPage(() => import("@/pages/author/test-analytics"));
+const BankQuestionAnalyticsPage = lazyPage(() => import("@/pages/author/bank-question-analytics"));
+const DebugPlayerPage = lazyPage(() => import("@/features/tests/debug-player/debug-player-page"));
+const SimReplayPage = lazyPage(() => import("@/features/sim-replay/replay-page"));
+const SimEditorPage = lazyPage(() => import("@/features/sim-editor/window/editor-window"));
+const ReviewPlayerPage = lazyPage(() => import("@/pages/review/review-player-page"));
+const UsersPage = lazyPage(() => import("@/pages/author/users"));
+const GroupsPage = lazyPage(() => import("@/pages/author/groups"));
+const ImportPage = lazyPage(() => import("@/pages/author/import"));
+const LogsPage = lazyPage(() => import("@/pages/author/logs"));
+const LegacyTestAnalyticsRedirect = lazyPage<object>(() =>
+  import("@/features/analytics/levels/legacy-test-analytics-redirect")
+    .then((module) => ({ default: module.LegacyTestAnalyticsRedirect })));
+
+/** A page that takes the whole window: no author's shell around it. */
+function WindowPage({ children }: { children: React.ReactNode }) {
+  const [location] = useLocation();
+  return <PageSlot resetKey={location}>{children}</PageSlot>;
+}
 
 export function ProtectedRoute({
   children,
@@ -128,9 +140,9 @@ function Router() {
 
       <Route path="/author/content">
         <ProtectedRoute requiredPermission="topics.manage">
-          <AuthorLayout>
+          <AuthorPage>
             <ContentPage />
-          </AuthorLayout>
+          </AuthorPage>
         </ProtectedRoute>
       </Route>
 
@@ -141,17 +153,17 @@ function Router() {
 
       <Route path="/author/tests">
         <ProtectedRoute requiredPermission="tests.read">
-          <AuthorLayout>
+          <AuthorPage>
             <TestsPage />
-          </AuthorLayout>
+          </AuthorPage>
         </ProtectedRoute>
       </Route>
 
       <Route path="/author/templates">
         <ProtectedRoute requiredPermission="adminTemplates.manage">
-          <AuthorLayout>
+          <AuthorPage>
             <AuthorTemplatesPage />
-          </AuthorLayout>
+          </AuthorPage>
         </ProtectedRoute>
       </Route>
 
@@ -161,45 +173,45 @@ function Router() {
       {/* Шаг П6 (П6-9): воспроизведение прогона — полноэкранная страница своей вкладки, без авторской оболочки. */}
       <Route path={ANALYTICS_RUN_ROUTE}>
         <ProtectedRoute requiredPermission="analytics.read">
-          <SimReplayPage />
+          <WindowPage><SimReplayPage /></WindowPage>
         </ProtectedRoute>
       </Route>
 
       <Route path={ANALYTICS_BANK_QUESTION_ROUTE}>
         <ProtectedRoute requiredPermission="analytics.read">
-          <AuthorLayout>
+          <AuthorPage>
             <BankQuestionAnalyticsPage />
-          </AuthorLayout>
+          </AuthorPage>
         </ProtectedRoute>
       </Route>
 
       <Route path={ANALYTICS_QUESTION_ROUTE}>
         <ProtectedRoute requiredPermission="analytics.read">
-          <AuthorLayout>
+          <AuthorPage>
             <TestAnalyticsPage />
-          </AuthorLayout>
+          </AuthorPage>
         </ProtectedRoute>
       </Route>
 
       <Route path={ANALYTICS_TEST_ROUTE}>
         <ProtectedRoute requiredPermission="analytics.read">
-          <AuthorLayout>
+          <AuthorPage>
             <TestAnalyticsPage />
-          </AuthorLayout>
+          </AuthorPage>
         </ProtectedRoute>
       </Route>
 
       <Route path={ANALYTICS_ROUTE}>
         <ProtectedRoute requiredPermission="analytics.read">
-          <AuthorLayout>
+          <AuthorPage>
             <AnalyticsPage />
-          </AuthorLayout>
+          </AuthorPage>
         </ProtectedRoute>
       </Route>
 
       <Route path={LEGACY_TEST_ANALYTICS_ROUTE}>
         <ProtectedRoute requiredPermission="analytics.read">
-          <LegacyTestAnalyticsRedirect />
+          <WindowPage><LegacyTestAnalyticsRedirect /></WindowPage>
         </ProtectedRoute>
       </Route>
 
@@ -208,53 +220,53 @@ function Router() {
           у внешнего рецензента её и не будет. */}
       <Route path="/review/tests/:testId">
         <ProtectedRoute>
-          <ReviewPlayerPage />
+          <WindowPage><ReviewPlayerPage /></WindowPage>
         </ProtectedRoute>
       </Route>
 
       {/* PRD-18: in-service debug player — full-screen, no AuthorLayout (like take-test). */}
       <Route path="/author/tests/:testId/debug">
         <ProtectedRoute requiredPermission="tests.debug.play">
-          <DebugPlayerPage />
+          <WindowPage><DebugPlayerPage /></WindowPage>
         </ProtectedRoute>
       </Route>
 
       {/* «Сценарий в ИС», plan Э2 (Э2-1): the scenario editor window — full-screen, its own tab, no AuthorLayout. */}
       <Route path="/author/questions/:id/scenario">
         <ProtectedRoute requiredPermission="questions.manage">
-          <SimEditorPage />
+          <WindowPage><SimEditorPage /></WindowPage>
         </ProtectedRoute>
       </Route>
 
       <Route path="/author/users">
         <ProtectedRoute requiredPermission="users.read">
-          <AuthorLayout>
+          <AuthorPage>
             <UsersPage />
-          </AuthorLayout>
+          </AuthorPage>
         </ProtectedRoute>
       </Route>
 
       <Route path="/author/groups">
         <ProtectedRoute requiredPermission="groups.manage">
-          <AuthorLayout>
+          <AuthorPage>
             <GroupsPage />
-          </AuthorLayout>
+          </AuthorPage>
         </ProtectedRoute>
       </Route>
 
       <Route path="/author/import">
         <ProtectedRoute requiredPermission={IMPORT_CAPABILITIES}>
-          <AuthorLayout>
+          <AuthorPage>
             <ImportPage />
-          </AuthorLayout>
+          </AuthorPage>
         </ProtectedRoute>
       </Route>
 
       <Route path="/author/logs">
         <ProtectedRoute requiredPermission="logs.read">
-          <AuthorLayout>
+          <AuthorPage>
             <LogsPage />
-          </AuthorLayout>
+          </AuthorPage>
         </ProtectedRoute>
       </Route>
 

@@ -16,6 +16,9 @@ import {
 import { decryptEmail } from "../utils/crypto";
 import { pickDefined } from "./shared";
 
+/** A person in a group, as the list of groups shows them. */
+export type GroupMember = Pick<User, "id" | "email" | "name" | "isExternal"> & { groupId: string };
+
 /** Repository for `groups` and the `user_groups` membership table. */
 export class GroupsRepository {
   async getGroups(): Promise<Group[]> {
@@ -25,6 +28,16 @@ export class GroupsRepository {
   async getGroup(id: string): Promise<Group | undefined> {
     const [group] = await db.select().from(groups).where(eq(groups.id, id));
     return group || undefined;
+  }
+
+  /**
+   * Several groups in one query. A group that no longer exists is simply absent.
+   *
+   * @param ids Groups asked for.
+   */
+  async getGroupsByIds(ids: readonly string[]): Promise<Group[]> {
+    if (ids.length === 0) return [];
+    return db.select().from(groups).where(inArray(groups.id, [...ids]));
   }
 
   async createGroup(group: InsertGroup & { createdBy?: string }): Promise<Group> {
@@ -72,6 +85,21 @@ export class GroupsRepository {
   }
 
   /**
+   * Whole group rows of many people at once, for the list of users.
+   *
+   * @param userIds people whose groups are asked for
+   * @returns one row per membership
+   */
+  async getGroupsOfUsers(userIds: readonly string[]): Promise<Array<{ userId: string; group: Group }>> {
+    if (userIds.length === 0) return [];
+    return db
+      .select({ userId: userGroups.userId, group: groups })
+      .from(userGroups)
+      .innerJoin(groups, eq(userGroups.groupId, groups.id))
+      .where(inArray(userGroups.userId, [...userIds]));
+  }
+
+  /**
    * Groups of many people at once (PRD-56 FR-09): the table «Контроль прохождения по группам» puts
    * every assigned person into their groups, and a query per person would be a query per row.
    *
@@ -105,18 +133,49 @@ export class GroupsRepository {
   }
 
   /**
-   * Imported LMS passages labelled with the group and the batches they came from (PRD-54
+   * Imported LMS passages labelled with each group and the batches they came from (PRD-54
    * BR-54-45) — the numbers the delete confirmation names.
+   *
+   * @param groupIds groups asked for
+   * @returns group id -> its numbers; a group without imported passages is absent
    */
-  async getGroupImportSummary(groupId: string): Promise<{ attempts: number; batches: number }> {
-    const [row] = await db
+  async getGroupImportSummaries(
+    groupIds: readonly string[],
+  ): Promise<Map<string, { attempts: number; batches: number }>> {
+    if (groupIds.length === 0) return new Map();
+    const rows = await db
       .select({
+        groupId: scormAttempts.groupId,
         attempts: sql<number>`count(*)`,
         batches: sql<number>`count(distinct ${scormAttempts.batchId})`,
       })
       .from(scormAttempts)
-      .where(and(eq(scormAttempts.groupId, groupId), eq(scormAttempts.origin, "import")));
-    return { attempts: Number(row?.attempts ?? 0), batches: Number(row?.batches ?? 0) };
+      .where(and(inArray(scormAttempts.groupId, [...groupIds]), eq(scormAttempts.origin, "import")))
+      .groupBy(scormAttempts.groupId);
+    return new Map(rows.map((row) => [
+      row.groupId!, { attempts: Number(row.attempts), batches: Number(row.batches) },
+    ]));
+  }
+
+  /**
+   * The people of many groups in one query, as the list of groups shows them. An address is decrypted
+   * once per person, however many groups they are in.
+   *
+   * @param groupIds groups asked for
+   * @returns one row per membership; deleted people are left out, as in {@link getGroupUsers}
+   */
+  async getGroupMembers(groupIds: readonly string[]): Promise<GroupMember[]> {
+    if (groupIds.length === 0) return [];
+    const rows = await db
+      .select({
+        groupId: userGroups.groupId, id: users.id, email: users.email, name: users.name, isExternal: users.isExternal,
+      })
+      .from(userGroups)
+      .innerJoin(users, eq(userGroups.userId, users.id))
+      .where(and(inArray(userGroups.groupId, [...groupIds]), ne(users.status, "deleted")));
+    const encrypted = [...new Set(rows.flatMap((row) => (row.email ? [row.email] : [])))];
+    const plain = new Map(await Promise.all(encrypted.map(async (email) => [email, await decryptEmail(email)] as const)));
+    return rows.map((row) => ({ ...row, email: row.email ? plain.get(row.email)! : null }));
   }
 
   async getGroupUsers(groupId: string): Promise<User[]> {

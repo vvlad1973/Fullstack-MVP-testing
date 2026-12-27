@@ -38,7 +38,7 @@ describe("docs/dist в прод-сборке", () => {
   });
 
   it("контекст сборки не исключает docs/dist", () => {
-    const ignoreFile = path.resolve(ROOT, "docker", ".dockerignore");
+    const ignoreFile = path.resolve(ROOT, "docker", "Dockerfile.dockerignore");
     const lines = readFileSync(ignoreFile, "utf8")
       .split(/\r?\n/)
       .map((l) => l.trim())

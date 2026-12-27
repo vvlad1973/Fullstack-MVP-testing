@@ -2,11 +2,9 @@
  * @module server/services/user-deletion
  * @description Deleting a user by the superadmin (design docs/specs/2026-12-23-user-deletion-design.md,
  * sections 6-8): what the deletion would touch, whom it may not touch, who may receive what the
- * user owns, the typed confirmation, and the end of the deleted user's sessions. The transaction
- * itself lives in the storage (`deleteUserAnonymized`); this module decides whether it may run.
+ * user owns, and the typed confirmation. The transaction itself
+ * lives in the storage (`deleteUserAnonymized`); this module decides whether it may run.
  */
-import type { Store, SessionData } from "express-session";
-
 import { storage } from "../../storage";
 import { getEffectiveRoles, isSuperadmin } from "../access";
 import { mayHoldContentAccess } from "@shared/access";
@@ -38,6 +36,8 @@ export interface DeletionPreview {
   successors: PersonRef[];
   /** The deleter when they are an eligible successor; `null` when no successor is needed. */
   defaultSuccessorId: string | null;
+  /** Topics the chosen successor already has under the same name, and the names they would get. */
+  renamedTopics: { from: string; to: string }[];
 }
 
 /** Body of `DELETE /api/users/:id`. */
@@ -105,20 +105,29 @@ function confirms(target: User, typed: unknown): boolean {
  *
  * @param actorId the superadmin asking
  * @param targetId the user to delete
+ * @param successorId whom the deleter has chosen; omitted — the default one is meant
  * @returns the preview for the dialog
  * @throws UserDeletionError `not_found` for a missing or already deleted user
  */
-export async function buildDeletionPreview(actorId: string, targetId: string): Promise<DeletionPreview> {
+export async function buildDeletionPreview(
+  actorId: string,
+  targetId: string,
+  successorId?: string,
+): Promise<DeletionPreview> {
   const target = await loadTarget(targetId);
   const counts = await storage.getUserDeletionCounts(target.id);
   const blocker = blockerOf(actorId, target);
   const successors = ownsSomething(counts) && !blocker ? await eligibleSuccessors(target.id) : [];
+  const defaultSuccessorId = successors.some((u) => u.id === actorId) ? actorId : null;
+  const receiver = successors.find((u) => u.id === (successorId || defaultSuccessorId));
+  const renames = receiver ? await storage.getTopicRenames(target.id, receiver.id) : [];
   return {
     user: personOf(target),
     counts,
     blocker,
     successors: successors.map(personOf),
-    defaultSuccessorId: successors.some((u) => u.id === actorId) ? actorId : null,
+    defaultSuccessorId,
+    renamedTopics: renames.map(({ from, to }) => ({ from, to })),
   };
 }
 
@@ -154,27 +163,4 @@ export async function performUserDeletion(
 
   const result = await storage.deleteUserAnonymized(target.id, { successorId, now });
   return { counts: result.counts, successorId };
-}
-
-/**
- * End every session of the user, so a deleted account signed in elsewhere stops working at
- * once: routes behind the plain `requireAuth` check only that a session exists.
- *
- * @param store the session store (`req.sessionStore`)
- * @param userId whose sessions to end
- * @returns how many sessions were ended; `0` when the store cannot list sessions
- */
-export async function destroyUserSessions(store: Store, userId: string): Promise<number> {
-  if (!store.all) return 0;
-  const all = await new Promise<Record<string, SessionData> | SessionData[]>((resolve, reject) =>
-    store.all!((error, sessions) => (error ? reject(error) : resolve((sessions ?? {}) as never))),
-  );
-  const entries = Array.isArray(all)
-    ? all.map((s) => [(s as SessionData & { id?: string }).id ?? "", s] as const)
-    : Object.entries(all);
-  const ids = entries.filter(([id, s]) => id && s?.userId === userId).map(([id]) => id);
-  await Promise.all(
-    ids.map((id) => new Promise<void>((resolve, reject) => store.destroy(id, (e) => (e ? reject(e) : resolve())))),
-  );
-  return ids.length;
 }

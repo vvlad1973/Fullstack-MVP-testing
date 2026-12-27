@@ -3,7 +3,7 @@
 :: deploy-prod.bat - deploy the PRODUCTION instance.
 ::
 :: Usage:
-::   deploy-prod.bat <user@server> [--no-build]
+::   deploy-prod.bat <user@server> [--bind ip] [--no-build]
 ::
 :: Thin wrapper over deploy.bat: same build, same package, same server script as
 :: the test instance — production simply never clones a database (it must already
@@ -12,12 +12,12 @@
 
 if "%~1"=="" (
     echo.
-    echo Usage: deploy-prod.bat ^<user@server^> [--no-build]
+    echo Usage: deploy-prod.bat ^<user@server^> [--bind ip] [--no-build]
     echo.
     echo Example:
     echo   scripts\deploy\deploy-prod.bat vvlad1973@192.168.1.200
     exit /b 1
 )
 
-call "%~dp0deploy.bat" %1 prod %2 %3
+call "%~dp0deploy.bat" %1 prod %2 %3 %4 %5
 exit /b %errorlevel%

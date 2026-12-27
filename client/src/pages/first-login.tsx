@@ -19,19 +19,16 @@ import {
 } from "@skillum/ui-kit";
 import { useAuth } from "@/lib/auth";
 import { t } from "@/lib/i18n";
+import { newPasswordField } from "@/lib/new-password";
 
 interface FirstLoginPageProps {
   mustChangePassword: boolean;
 }
 
-const passwordRegex = /^[A-Za-z0-9!@#$%^&*()_+\-=\[\]{};':"\\|,.<>\/?`~]+$/;
-
 const createSchema = (mustChangePassword: boolean) =>
   z.object({
     newPassword: mustChangePassword
-      ? z.string()
-          .min(8, t.users.passwordMinLength)
-          .regex(passwordRegex, t.users.passwordInvalidChars)
+      ? newPasswordField
       : z.string().optional(),
     confirmPassword: mustChangePassword
       ? z.string().min(1, t.users.passwordRequired)

@@ -6,12 +6,16 @@
  * All of them go through one door, {@link loadOpenAccount}: the account is read once per request
  * and refused when it is blocked or past its term. A guard that only looked at the session let a
  * blocked person keep reading files and saving data until the session ran out.
+ *
+ * The same door holds an account whose first sign-in is not completed (temporary password, no
+ * consent) inside `/api/auth`: the screen that asks for them is a courtesy, not a guard.
  */
 import { Request, Response, NextFunction } from "express";
 import { storage } from "../storage";
 import { getEffectiveRoles } from "../services/access";
 import { hasPermission, type Capability, type Role } from "@shared/access";
 import type { User } from "@shared/schema";
+import "./magic-scope";
 import { ACCOUNT_REFUSED, OPEN_SESSION_GRACE_MS, accountRefusal } from "../services/account-access";
 
 declare module "express-session" {
@@ -31,6 +35,21 @@ declare global {
   }
 }
 
+/** Answer body of an account that has not replaced its temporary password or given its consent. */
+const FIRST_LOGIN_REQUIRED = { error: "First login is not completed", code: "first_login_required" } as const;
+
+/**
+ * Whether the request must wait for the first sign-in to be completed. A session opened by an
+ * assignment or review link is not asked: it admits one test and never had a password or a consent.
+ *
+ * @param req Request with a session.
+ * @param user Account of the session.
+ */
+function awaitsFirstLogin(req: Request, user: User): boolean {
+  if (user.mustChangePassword !== true && user.gdprConsent !== false) return false;
+  return !req.session.magic && !/^\/api\/auth(\/|$)/i.test(req.baseUrl + req.path);
+}
+
 /**
  * The account of the session, read at most once per request and checked to be open.
  *
@@ -48,6 +67,10 @@ async function loadOpenAccount(req: Request, res: Response, missing: 401 | 403):
   const refusal = accountRefusal(user, new Date(), OPEN_SESSION_GRACE_MS);
   if (refusal) {
     res.status(403).json(ACCOUNT_REFUSED[refusal]);
+    return null;
+  }
+  if (awaitsFirstLogin(req, user)) {
+    res.status(403).json(FIRST_LOGIN_REQUIRED);
     return null;
   }
   req.currentUser = user;

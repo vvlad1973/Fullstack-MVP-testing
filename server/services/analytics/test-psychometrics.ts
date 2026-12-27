@@ -30,6 +30,8 @@ import { loadResponseMatrix } from "./response-matrix";
  */
 const CACHE_TTL_MS = 60_000;
 const cache = new Map<string, { at: number; value: unknown }>();
+/** Calculations that are still running: a request with the same key joins one instead of starting its own. */
+const running = new Map<string, Promise<unknown>>();
 
 /**
  * Сбросить кэш — целиком либо по одному тесту.
@@ -39,23 +41,42 @@ const cache = new Map<string, { at: number; value: unknown }>();
  * и выглядит сломанным. Ключ хранит тест первым полем, поэтому сброс по тесту — это отбор по
  * префиксу, а не обход всей карты.
  *
+ * Идущий расчёт сброс тоже отцепляет: он прочитал прежние данные, поэтому его итог получит только тот,
+ * кто уже ждёт, а в кэш он не попадёт.
+ *
  * @param testId тест, расчёты которого устарели; без него сбрасывается всё
  */
 export function resetPsychometricsCache(testId?: string): void {
   if (!testId) {
     cache.clear();
+    running.clear();
     return;
   }
   const prefix = `{"testId":${JSON.stringify(testId)}`;
   for (const key of cache.keys()) {
     if (key.startsWith(prefix)) cache.delete(key);
   }
+  for (const key of running.keys()) {
+    if (key.startsWith(prefix)) running.delete(key);
+  }
 }
 
+/**
+ * The value under a key: from the cache, from a calculation already running, or from a new one. A failure is
+ * passed to everyone who waits and is not remembered.
+ *
+ * @param key Key of the calculation; the test goes first (see {@link coreKey}).
+ * @param compute The calculation.
+ */
 export function cached<T>(key: string, compute: () => Promise<T>): Promise<T> {
   const hit = cache.get(key);
   if (hit && Date.now() - hit.at < CACHE_TTL_MS) return Promise.resolve(hit.value as T);
-  return compute().then(value => {
+  const joined = running.get(key);
+  if (joined) return joined as Promise<T>;
+
+  const run: Promise<T> = compute().then(value => {
+    // Reset meanwhile: the result was read from data that has changed since.
+    if (running.get(key) !== run) return value;
     cache.set(key, { at: Date.now(), value });
     // Кэш живёт в памяти процесса и обязан оставаться маленьким: ключей столько, сколько
     // сочетаний фильтра, и без уборки устаревшие копятся до перезапуска.
@@ -65,7 +86,11 @@ export function cached<T>(key: string, compute: () => Promise<T>): Promise<T> {
       }
     }
     return value;
+  }).finally(() => {
+    if (running.get(key) === run) running.delete(key);
   });
+  running.set(key, run);
+  return run;
 }
 
 /** Оценка ответа веб-попытки — та же цепочка, что у вкладки «Вопросы». */

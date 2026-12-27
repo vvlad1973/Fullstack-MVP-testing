@@ -165,8 +165,8 @@ closeSectionOnLeave: boolean("close_section_on_leave").notNull().default(false),
 ```
 
 Миграция — штатным трактом `drizzle-kit generate --name=prd67_close_section_on_leave` (аддитивная,
-`predev` применит её сам). Бэкфилл не нужен: `false` = сегодняшнее поведение. Снимок схемы pglite
-`tests/it/schema.sql` обновляется тем же заходом.
+`predev` применит её сам). Бэкфилл не нужен: `false` = сегодняшнее поведение. Отдельный снимок
+схемы для тестов не нужен: pglite поднимается по миграциям.
 
 ### 5.2 Проброс по образцу `allowAnswerChange`
 

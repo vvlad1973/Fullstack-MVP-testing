@@ -27,14 +27,17 @@ const { storageMock } = vi.hoisted(() => ({
     getGroups: vi.fn(), getGroup: vi.fn(), createGroup: vi.fn(),
     updateGroup: vi.fn(), deleteGroup: vi.fn(),
     getGroupUsers: vi.fn(), addUserToGroup: vi.fn(), removeUserFromGroup: vi.fn(),
-    getGroupImportSummary: vi.fn(),
+    getGroupImportSummaries: vi.fn(),
     // auth middleware needs getUser; requirePermission also reads user roles
     getUser: vi.fn(),
     getUserRoles: vi.fn().mockResolvedValue(["administrator"]),
   }
 }));
 
-vi.mock("../server/storage", () => ({ storage: storageMock }));
+vi.mock("../server/storage", async () => {
+  const { peopleStorage } = await import("./helpers/people-storage-mock");
+  return { storage: Object.assign(storageMock, { ...peopleStorage(() => storageMock as any), ...storageMock }) };
+});
 
 import topicsRouter from "../server/routes/topics";
 import foldersRouter from "../server/routes/folders";
@@ -345,7 +348,7 @@ describe("Groups routes", () => {
   it("GET / — returns groups with users", async () => {
     storageMock.getGroups.mockResolvedValue([group]);
     storageMock.getGroupUsers.mockResolvedValue([groupUser]);
-    storageMock.getGroupImportSummary.mockResolvedValue({ attempts: 0, batches: 0 });
+    storageMock.getGroupImportSummaries.mockResolvedValue(new Map());
     const res = await asAuthor(request(app).get("/api/groups"));
     expect(res.status).toBe(200);
     expect(res.body[0].userCount).toBe(1);
@@ -357,7 +360,7 @@ describe("Groups routes", () => {
     const imported = { id: "u3", email: null, name: "Участник a3f9c2d1", isExternal: true };
     storageMock.getGroups.mockResolvedValue([group]);
     storageMock.getGroupUsers.mockResolvedValue([groupUser, imported]);
-    storageMock.getGroupImportSummary.mockResolvedValue({ attempts: 41, batches: 2 });
+    storageMock.getGroupImportSummaries.mockResolvedValue(new Map([["g1", { attempts: 41, batches: 2 }]]));
     const res = await asAuthor(request(app).get("/api/groups"));
     expect(res.status).toBe(200);
     expect(res.body[0]).toMatchObject({ userCount: 2, externalCount: 1, importSummary: { attempts: 41, batches: 2 } });

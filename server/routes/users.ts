@@ -2,6 +2,7 @@ import { Router } from "express";
 import { logger, audit } from "../logger";
 import { config, appBaseUrl } from "../config";
 import { storage } from "../storage";
+import { groupBy } from "../utils/group-by";
 import { requirePermission } from "../middleware/auth";
 import { respondWorkbookReadError } from "../middleware/upload";
 import {
@@ -24,10 +25,11 @@ import { sendInviteEmail } from "../email";
 import { isDeletedUser } from "@shared/users/deleted-user";
 import {
   buildDeletionPreview,
-  destroyUserSessions,
   performUserDeletion,
   UserDeletionError,
 } from "../services/user-deletion";
+import { endUserSessions } from "../services/user-sessions";
+import { refusedPassword } from "../utils/password-refusal";
 import type { Request, Response, NextFunction } from "express";
 import multer from "multer";
 import ExcelJS from "exceljs";
@@ -199,14 +201,17 @@ const router = Router();
 router.get("/", requirePermission("users.read"), async (req, res) => {
   try {
     const users = await storage.getUsers();
-    const usersWithGroups = await Promise.all(
-      users.map(async (user) => {
-        const groups = await storage.getUserGroups(user.id);
-        const roles = await storage.getUserRoles(user.id);
-        return { ...toUserResponse(user), roles, groups, credentialsLocked: credentialsLocked(req, user, roles) };
-      })
-    );
-    res.json(usersWithGroups);
+    const userIds = users.map((user) => user.id);
+    const [rolesByUser, memberships] = await Promise.all([
+      storage.getUserRolesByUsers(userIds),
+      storage.getGroupsOfUsers(userIds),
+    ]);
+    const groupsByUser = groupBy(memberships, (m) => m.userId);
+    res.json(users.map((user) => {
+      const roles = rolesByUser.get(user.id) ?? [];
+      const groups = (groupsByUser.get(user.id) ?? []).map((m) => m.group);
+      return { ...toUserResponse(user), roles, groups, credentialsLocked: credentialsLocked(req, user, roles) };
+    }));
   } catch (error) {
     logger.error("Get users error: " + (error as Error).message);
     res.status(500).json({ error: "Failed to get users" });
@@ -272,7 +277,12 @@ function sendDeletionError(res: Response, error: unknown, fallback: string) {
 // GET /api/users/:id/deletion-preview — what deleting the user would touch (superadmin only).
 router.get("/:id/deletion-preview", requirePermission("users.delete"), async (req, res) => {
   try {
-    res.json(await buildDeletionPreview(req.session.userId as string, req.params.id));
+    const { successorId } = req.query;
+    res.json(await buildDeletionPreview(
+      req.session.userId as string,
+      req.params.id,
+      typeof successorId === "string" ? successorId : undefined,
+    ));
   } catch (error) {
     sendDeletionError(res, error, "Failed to build deletion preview");
   }
@@ -287,9 +297,7 @@ router.delete("/:id", requirePermission("users.delete"), async (req, res) => {
       { successorId: req.body?.successorId ?? null, confirm: req.body?.confirm },
     );
     audit.userDelete(req.params.id, successorId, counts);
-    await destroyUserSessions(req.sessionStore, req.params.id).catch((error: Error) =>
-      logger.error("Destroy sessions of a deleted user: " + error.message),
-    );
+    await endUserSessions(req.sessionStore, req.params.id);
     res.json({ success: true, counts });
   } catch (error) {
     sendDeletionError(res, error, "Failed to delete user");
@@ -350,6 +358,9 @@ router.post("/", requirePermission("users.create"), async (req, res) => {
       }
     } else if (!email || !password) {
       return res.status(400).json({ error: "Email and password required" });
+    } else {
+      const refusal = refusedPassword(password);
+      if (refusal) return res.status(400).json(refusal);
     }
 
     // Requested role set: new `roles[]`, else legacy single `role` (default learner).
@@ -420,7 +431,7 @@ router.post("/", requirePermission("users.create"), async (req, res) => {
     }
 
     const groups = await storage.getUserGroups(user.id);
-    audit.userCreate(user.email ?? user.id, requestedRoles.join("+"));
+    audit.userCreate(user.id, requestedRoles.join("+"));
 
     // The invitation letter, when the create form asked for one. The account is
     // already stored by now, so a mail failure must not fail the request: it is
@@ -645,6 +656,7 @@ router.put("/:id/roles", requirePermission("users.role.assign"), rejectDeletedTa
     }
 
     await storage.setUserRoles(target.id, requestedRoles as StoredRole[], req.session.userId ?? null);
+    audit.rolesChange(target.id, currentRoles, requestedRoles);
 
     res.json({ id: target.id, roles: requestedRoles });
   } catch (error) {
@@ -660,9 +672,8 @@ router.post("/:id/reset-password", requirePermission("users.manage"), rejectDele
     if (!newPassword) {
       return res.status(400).json({ error: "New password required" });
     }
-    if (newPassword.length < 6) {
-      return res.status(400).json({ error: "Password must be at least 6 characters" });
-    }
+    const refusal = refusedPassword(newPassword);
+    if (refusal) return res.status(400).json(refusal);
 
     const user = await storage.getUser(req.params.id);
     if (!user) {
@@ -674,6 +685,7 @@ router.post("/:id/reset-password", requirePermission("users.manage"), rejectDele
     await storage.updateUserPassword(user.id, newPassword);
     await storage.updateUser(user.id, { mustChangePassword: true });
     audit.passwordReset(user.id);
+    await endUserSessions(req.sessionStore, user.id);
     res.json({ success: true });
   } catch (error) {
     logger.error("Reset password error: " + (error as Error).message);
@@ -696,6 +708,7 @@ router.post("/:id/deactivate", requirePermission("users.manage"), rejectDeletedT
 
     await storage.deactivateUser(user.id);
     audit.userDeactivate(user.id);
+    await endUserSessions(req.sessionStore, user.id);
     res.json({ success: true });
   } catch (error) {
     logger.error("Deactivate user error: " + (error as Error).message);
@@ -1135,7 +1148,7 @@ router.post("/bulk-import", requirePermission("users.create"), async (req, res) 
           });
           const gid = await resolveGroupId(row.groupId, row.groupName);
           if (gid) await storage.addUserToGroup(row.existingId, gid).catch((e: Error) => {
-            logger.warn(`bulk-import: addUserToGroup failed for ${row.email} → group ${gid}: ${e.message}`);
+            logger.warn(`bulk-import: addUserToGroup failed for user ${row.existingId} → group ${gid}: ${e.message}`);
           });
           updated++;
           continue;
@@ -1147,7 +1160,7 @@ router.post("/bulk-import", requirePermission("users.create"), async (req, res) 
             await storage.updateUser(row.existingId, { name: row.name || undefined, ...filledFieldsOf(row) });
             const gid = await resolveGroupId(row.groupId, row.groupName);
             if (gid) await storage.addUserToGroup(row.existingId, gid).catch((e: Error) => {
-              logger.warn(`bulk-import: addUserToGroup failed for ${row.email} → group ${gid}: ${e.message}`);
+              logger.warn(`bulk-import: addUserToGroup failed for user ${row.existingId} → group ${gid}: ${e.message}`);
             });
             updated++;
           }
@@ -1193,7 +1206,7 @@ router.post("/bulk-import", requirePermission("users.create"), async (req, res) 
         // Assign group (auto-create if not found)
         const gid = await resolveGroupId(row.groupId, row.groupName);
         if (gid) await storage.addUserToGroup(user.id, gid).catch((e: Error) => {
-          logger.warn(`bulk-import: addUserToGroup failed for ${row.email} → group ${gid}: ${e.message}`);
+          logger.warn(`bulk-import: addUserToGroup failed for user ${user.id} → group ${gid}: ${e.message}`);
         });
 
         // Send invite (password-reset link)

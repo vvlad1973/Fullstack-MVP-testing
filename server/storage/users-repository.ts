@@ -16,7 +16,7 @@
  * app through the `IStorage` facade, never imported directly by routes.
  */
 import { randomUUID } from "crypto";
-import { eq, and, desc, ne, sql } from "drizzle-orm";
+import { eq, and, desc, gte, inArray, isNull, ne, sql } from "drizzle-orm";
 import { db } from "../db";
 import {
   users, userRoles, passwordResetTokens, scormAttempts,
@@ -65,6 +65,17 @@ export class UsersRepository {
       return withPlainEmail(user);
     }
     return undefined;
+  }
+
+  /**
+   * Several people in one query, deleted ones included. A person who does not exist is simply absent.
+   *
+   * @param ids People asked for.
+   */
+  async getUsersByIds(ids: readonly string[]): Promise<User[]> {
+    if (ids.length === 0) return [];
+    const rows = await db.select().from(users).where(inArray(users.id, [...ids]));
+    return Promise.all(rows.map(withPlainEmail));
   }
 
   /**
@@ -254,6 +265,13 @@ export class UsersRepository {
     return Promise.all(allUsers.map(withPlainEmail));
   }
 
+  /** How many accounts were created since the moment; the deleted ones are not counted, as in {@link getUsers}. */
+  async countUsersCreatedSince(since: Date): Promise<number> {
+    const [row] = await db.select({ n: sql<number>`count(*)` }).from(users)
+      .where(and(gte(users.createdAt, since), ne(users.status, "deleted")));
+    return Number(row?.n ?? 0);
+  }
+
   async updateUser(id: string, data: Partial<User>): Promise<User | undefined> {
     // Whitelist: never accept passwordHash (use updateUserPassword), emailHash
     // (derived from email), id/createdAt/createdBy/lastLoginAt through a broad
@@ -389,10 +407,44 @@ export class UsersRepository {
     return token || undefined;
   }
 
-  async markTokenAsUsed(id: string): Promise<void> {
-    await db.update(passwordResetTokens)
-      .set({ usedAt: new Date() })
-      .where(eq(passwordResetTokens.id, id));
+  /**
+   * Redeem a reset link: set the password, open a pending account and put out every other unused
+   * link of the person, in one transaction.
+   *
+   * @param tokenHash Hash of the token from the link.
+   * @param newPassword The password as typed; hashed here, like in {@link updateUserPassword}.
+   * @param now The moment to judge the term by.
+   * @returns Whose password was set, or `null` when the link is unknown, used or expired.
+   */
+  async consumePasswordResetToken(tokenHash: string, newPassword: string, now: Date): Promise<{ userId: string } | null> {
+    const hashed = await hashPassword(newPassword);
+    return db.transaction(async (tx) => {
+      const [token] = await tx.select({ id: passwordResetTokens.id, userId: passwordResetTokens.userId })
+        .from(passwordResetTokens)
+        .where(eq(passwordResetTokens.tokenHash, tokenHash));
+      if (!token) return null;
+      // The account row first: two links of one person redeemed at once would otherwise lock each
+      // other's token rows and deadlock.
+      await tx.select({ id: users.id }).from(users).where(eq(users.id, token.userId)).for("update");
+      const [used] = await tx.update(passwordResetTokens)
+        .set({ usedAt: now })
+        .where(and(
+          eq(passwordResetTokens.id, token.id),
+          isNull(passwordResetTokens.usedAt),
+          gte(passwordResetTokens.expiresAt, now),
+        ))
+        .returning({ id: passwordResetTokens.id });
+      if (!used) return null;
+      await tx.update(passwordResetTokens)
+        .set({ usedAt: now })
+        .where(and(eq(passwordResetTokens.userId, token.userId), isNull(passwordResetTokens.usedAt)));
+      await tx.update(users).set({
+        passwordHash: hashed,
+        mustChangePassword: false,
+        status: sql`CASE WHEN ${users.status} = 'pending' THEN 'active' ELSE ${users.status} END`,
+      }).where(eq(users.id, token.userId));
+      return { userId: token.userId };
+    });
   }
 
   async getRecentTokensCount(userId: string, hours: number): Promise<number> {

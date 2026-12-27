@@ -1,24 +1,19 @@
 import { Router, type Request, type Response } from "express";
 import { isSimulation } from "@shared/questions/question-type";
-import path from "node:path";
 import { and, eq } from "drizzle-orm";
 import { z } from "zod";
 import { storage } from "../storage";
 import { db } from "../db";
 import { templates, feedbackContentSchema, passRuleSchema, drawBlueprintSchema, formSetSchema, retakePolicySchema, reportSettingsSchema, testIntroSchema, breakdownDisplaySchema, breakdownFeedbackSchema, breakdownInterpretationSchema, interpretationSchema, sectionGroupsSchema, questionScoringSchema, designSettingsSchema, simScoringSettingsSchema } from "@shared/schema";
 import { listActiveEligibilityPlugins } from "@shared/eligibility/registry";
-import { readScreenTemplate, readManifestContentTemplates, readVariantLayouts, readSimChrome } from "../services/template-render";
 import { scenariosByTest, testContentCount } from "../services/test-content-count";
-import { withTemplateAssetBase } from "@shared/template/asset-base";
 import { declaredThemes, isTestTheme, supportsThemes, TEST_THEMES } from "@shared/template/themes";
-import { startImageForVariant, type StartVariantDecl } from "@shared/template/start-image";
-import { hiddenStartFacts } from "@shared/template/start-facts";
 import { colorParamKeys } from "@shared/template/theme-params";
-import { resolveTemplateDir, resolveSystemScreenDir } from "../services/template-dir";
+import { isScreenName, screenTemplateOf, screenTemplatesOf } from "../services/screen-template";
 import { requirePermission, requireUserContext } from "../middleware/auth";
 import { requireTestScope } from "../middleware/test-scope";
 import {
-  listableTestScope, canGrantAccess, canAssignTest, canDeleteTest, canEditTest, canReviewTest, isAdminOrSuper,
+  listableTestScope, canGrantAccess, canDeleteTest, isAdminOrSuper, testRowRights,
 } from "../services/test-access";
 import { folderRights, loadTestFolderNodes } from "../services/test-folder-access";
 import { accessPanelPeople, NOT_CONTENT_ACCESS_HOLDER, userMayHoldContentAccess } from "../services/access";
@@ -32,13 +27,15 @@ import {
   publishedSnapshotOf,
   type TestSnapshotContent,
 } from "../services/test-snapshot";
+import { publicationStates } from "../services/publication-digest";
+import { groupBy } from "../utils/group-by";
 import { countUnmappedPages } from "../services/page-variant-audit";
 import { ScormBuildError } from "../scorm/build-export-data";
 import { buildScormArchive, type ScormArchive } from "../services/scorm-export";
 import { isSupportedTemplateApiVersion } from "../template-registry";
 import { DEFAULT_TEMPLATE_ID } from "../services/template-rebind";
 import { RETURN_TERM_MIN_HOURS, RETURN_TERM_MAX_HOURS } from "@shared/attempt/return-term";
-import { logger } from "../logger";
+import { audit, logger } from "../logger";
 import {
   testSettingsService,
   VersionConflictError,
@@ -493,83 +490,71 @@ router.get("/", requirePermission("tests.read"), async (req, res) => {
       await storage.getTestScenariosByTests(visibleTests.map((t) => t.id)),
     );
 
-    const testsWithSections = await Promise.all(
-      visibleTests.map(async (test) => {
-        const sections = await storage.getTestSections(test.id);
-        // PRD-15 block D: maxPoints sums EFFECTIVE prices for this test.
-        const scoringCtx = buildTestScoringContext(
-          test,
-          sections,
-          await storage.getTestQuestionScoring(test.id),
-        );
-        const sectionsWithDetails = await Promise.all(
-          sections.map(async (s) => {
-            const topic = topicMap.get(s.topicId);
-            const questions = await storage.getQuestionsByTopic(s.topicId);
-            return {
-              ...s,
-              topicName: topic?.name || "Unknown",
-              maxQuestions: questions.length,
-              maxPoints: questions.reduce((sum, q) => sum + scoringCtx.resolve(q).points, 0),
-            };
-          })
-        );
-
-        // If adaptive test, load adaptive settings
-        let adaptiveSettings = null;
-        if (test.mode === "adaptive") {
-          const topicSettings = await storage.getAdaptiveTopicSettingsByTest(test.id);
-          const levels = await storage.getAdaptiveLevelsByTest(test.id);
-
-          adaptiveSettings = await Promise.all(
-            topicSettings.map(async (ts) => {
-              const topicLevels = levels.filter((l) => l.topicId === ts.topicId);
-              const levelsWithLinks = await Promise.all(
-                topicLevels.map(async (level) => {
-                  const links = await storage.getAdaptiveLevelLinks(level.id);
-                  return { ...level, links };
-                })
-              );
-              return {
-                ...ts,
-                topicName: topicMap.get(ts.topicId)?.name || "Unknown",
-                levels: levelsWithLinks,
-              };
-            })
-          );
-        }
-
-        const ownerName = test.ownerId ? ownerNameById.get(test.ownerId) ?? null : null;
-        // PRD-15 FR-12: publication state for the list badge ("опубликован,
-        // есть неопубликованные изменения"). Cheap for drafts (early return).
-        const publication = await getPublicationState(test.id);
-        return {
-          ...test,
-          ownerName,
-          ...testContentCount(test, sections, scenarios.get(test.id) ?? []),
-          // The row's «Назначить» is drawn by the capability alone on the client;
-          // whether THIS test may be assigned is the object-level answer, so it
-          // travels with the row instead of being guessed from the role.
-          canAssign: await canAssignTest(req.effectiveRoles ?? [], req.currentUser?.id ?? "", test),
-          // Same rule for the author's actions (edit, debug, publish, SCORM, delete):
-          // the role opens them in principle, the test decides. Without the flag the
-          // row offered a debug run the server then refused with 403.
-          canEdit: await canEditTest(req.effectiveRoles ?? [], req.currentUser?.id ?? "", test),
-          // PRD-52: the reviewer window. True for anyone who may also edit, so the
-          // client shows «Рецензировать» only when `canReview && !canEdit`.
-          canReview: await canReviewTest(req.effectiveRoles ?? [], req.currentUser?.id ?? "", test),
-          // Удаление, архивирование и возврат из архива: владелец теста, владелец папки над ним, администратор
-          // (role-model 6.1). По владельцу на клиенте не угадать - удалять может и владелец папки.
-          canDelete: await canDeleteTest(req.effectiveRoles ?? [], req.currentUser?.id ?? "", test),
-          sections: sectionsWithDetails,
-          adaptiveSettings,
-          publication,
-          unmappedPageCount: unmappedPages.get(test.id) ?? 0,
-          openReviewComments: openComments[test.id] ?? 0,
-          assignmentCount: assignmentCounts[test.id] ?? 0,
-        };
-      })
+    // Everything below is read once for the whole list and handed out by test: a query per test would
+    // make the list slower with every test added to the bank.
+    const testIds = visibleTests.map((t) => t.id);
+    const [allSections, allOverrides, adaptive, publications, rowRights] = await Promise.all([
+      storage.getTestSectionsByTests(testIds),
+      storage.getTestQuestionScoringByTests(testIds),
+      storage.getAdaptiveSetupByTests(visibleTests.filter((t) => t.mode === "adaptive").map((t) => t.id)),
+      // PRD-15 FR-12: publication state for the list badge («опубликован, есть неопубликованные изменения»).
+      publicationStates(visibleTests),
+      // Whether THIS person may assign, edit, review or delete THIS test is the object-level answer, so it
+      // travels with the row: guessed from the role on the client, it offered actions the server refused.
+      // PRD-52: `canReview` is true for anyone who may edit, so the client shows «Рецензировать» only when
+      // `canReview && !canEdit`. Deleting belongs to the test owner, a folder owner above it and
+      // administrators (role-model 6.1).
+      testRowRights(req.effectiveRoles ?? [], req.currentUser?.id ?? "", visibleTests),
+    ]);
+    const sectionsByTest = groupBy(allSections, (s) => s.testId);
+    const overridesByTest = groupBy(allOverrides, (o) => o.testId);
+    const settingsByTest = groupBy(adaptive.topicSettings, (s) => s.testId);
+    const levelsByTest = groupBy(adaptive.levels, (l) => l.testId);
+    const linksByLevel = groupBy(adaptive.links, (l) => l.levelId);
+    // Ids and hashes only: the list needs how many questions a topic has and what they are worth.
+    const poolByTopic = groupBy(
+      await storage.getPoolHashes([...new Set(allSections.map((s) => s.topicId))]),
+      (q) => q.topicId,
     );
+
+    const testsWithSections = visibleTests.map((test) => {
+      const sections = sectionsByTest.get(test.id) ?? [];
+      // PRD-15 block D: maxPoints sums EFFECTIVE prices for this test.
+      const scoringCtx = buildTestScoringContext(test, sections, overridesByTest.get(test.id) ?? []);
+      const sectionsWithDetails = sections.map((s) => {
+        const pool = poolByTopic.get(s.topicId) ?? [];
+        return {
+          ...s,
+          topicName: topicMap.get(s.topicId)?.name || "Unknown",
+          maxQuestions: pool.length,
+          maxPoints: pool.reduce((sum, q) => sum + scoringCtx.pointsOf(q), 0),
+        };
+      });
+
+      const levels = levelsByTest.get(test.id) ?? [];
+      const adaptiveSettings = test.mode === "adaptive"
+        ? (settingsByTest.get(test.id) ?? []).map((ts) => ({
+            ...ts,
+            topicName: topicMap.get(ts.topicId)?.name || "Unknown",
+            levels: levels
+              .filter((l) => l.topicId === ts.topicId)
+              .map((level) => ({ ...level, links: linksByLevel.get(level.id) ?? [] })),
+          }))
+        : null;
+
+      return {
+        ...test,
+        ownerName: test.ownerId ? ownerNameById.get(test.ownerId) ?? null : null,
+        ...testContentCount(test, sections, scenarios.get(test.id) ?? []),
+        ...rowRights.get(test.id),
+        sections: sectionsWithDetails,
+        adaptiveSettings,
+        publication: publications.get(test.id),
+        unmappedPageCount: unmappedPages.get(test.id) ?? 0,
+        openReviewComments: openComments[test.id] ?? 0,
+        assignmentCount: assignmentCounts[test.id] ?? 0,
+      };
+    });
 
     res.json(testsWithSections);
   } catch (error) {
@@ -580,173 +565,33 @@ router.get("/", requirePermission("tests.read"), async (req, res) => {
 
 // GET /api/tests/:id/screen-template/:screen — template assets (layout+css+theme)
 // for a learner-facing screen the client renders itself (PRD-12 web-host).
-const SCREEN_LAYOUTS: Record<string, string> = {
-  start: "start.html",
-  blocked: "system.blocked.html",
-  question: "question.html",
-  // PRD-19 Block D: обзор (section-finish / test-finish). No backing variant kind
-  // (runtime template layout, like blocked) — resolved straight from the template dir.
-  review: "review.html",
-  // PRD-19 D5 (FR-05a): computed итоги раздела (section-results). Runtime layout
-  // (no backing variant kind) — resolved straight from the template dir.
-  "section-results": "section-results.html",
-  // PRD-12 FR-6: author content pages («До теста» / «После теста» / перед темой /
-  // после темы) and the router hub, which renders through the same wrapper. Served
-  // with the manifest's contentTemplates below, since the skeleton is built from
-  // the placeholder declarations.
-  content: "content.html",
-  // PRD-1 §4.3: «Введение раздела» has its own layout rather than the generic wrapper.
-  "section-intro": "section-intro.html",
-  // PRD-4 §4.7 / PRD-12: the adaptive level-change interstitial. A pure system
-  // layout (no variant kind), like `blocked` — the file-level fallback below covers
-  // a template that does not ship it.
-  transition: "system.transition.html",
-};
-// System variant kind backing each screen (for the default-fallback resolution).
-// `blocked` is a pure system layout with no contentTemplate kind, so it has no
-// variant-level fallback — the file-level fallback below covers it instead.
-const SCREEN_KIND: Record<string, string | undefined> = {
-  start: "start",
-  question: "questions",
-  review: "review",
-  "section-results": "section-results",
-  "section-intro": "intro",
-};
 // PRD-15 FR-09: object-level read scope (owner/grant/admin/assigned learner)
 // instead of the bare session check.
 router.get("/:id/screen-template/:screen", requireUserContext, requireTestScope("read"), async (req, res) => {
   try {
-    let layoutFile = SCREEN_LAYOUTS[req.params.screen];
-    if (!layoutFile) return res.status(400).json({ error: "Unknown screen" });
+    if (!isScreenName(req.params.screen)) return res.status(400).json({ error: "Unknown screen" });
     const test = await storage.getTest(req.params.id);
     if (!test) return res.status(404).json({ error: "Test not found" });
-    const templateId = ((test.designSettingsJson as any)?.templateId as string) || "default";
-    // Learner-facing render (PRD-12 web host): never serve a non-active template,
-    // and when the active template declares no contentTemplate of this screen's
-    // kind, render from `default` (same fallback as «Структура» / the preview).
-    const kind = SCREEN_KIND[req.params.screen];
-    const dir = kind
-      ? await resolveSystemScreenDir(templateId, kind, { activeOnly: true })
-      : await resolveTemplateDir(templateId, { activeOnly: true });
-    // cssVars/branding resolve against the ACTIVE template's manifest even when the
-    // layout dir fell back to `default` (a screen kind the active template doesn't own).
-    const paramsDir = await resolveTemplateDir(templateId, { activeOnly: true });
-    // PRD-1 §4.3: the start screen honours the author's chosen VARIANT
-    // (start.image-right, …). The `start` content page's templateKey selects a
-    // contentTemplate whose own `layoutFile` replaces the generic start.html —
-    // parity with the SCORM runtime (`startPage.resolveStartLayout`) and the editor
-    // preview. Only overridden when the variant actually ships its layout in `dir`.
-    // PRD-22: the same page also OWNS the illustration (`settings.image` of a
-    // variant like `start.image-right`), so its value is carried to the render
-    // context below — the page's picture wins over the branding param.
-    let startPageSettings: Record<string, unknown> | null = null;
-    let startVariant: StartVariantDecl | null = null;
-    if (req.params.screen === "start") {
-      try {
-        const startPage = (await storage.getContentPages(req.params.id)).find((p) => p.kind === "start");
-        startPageSettings = (startPage?.settingsJson as Record<string, unknown>) ?? null;
-        const startKey = startPage?.templateKey;
-        if (startKey) {
-          const ct = (
-            readManifestContentTemplates(dir) as Array<{ key?: string; layoutFile?: string; settings?: unknown }>
-          ).find((c) => c.key === startKey);
-          startVariant = (ct as StartVariantDecl | undefined) ?? null;
-          const rel = ct?.layoutFile;
-          if (typeof rel === "string" && rel && readVariantLayouts(dir)[rel]) {
-            layoutFile = rel.replace(/^layouts\//, "");
-          }
-        }
-      } catch {
-        /* keep the standard start.html on any lookup failure */
-      }
-    }
-    let payload = readScreenTemplate(dir, layoutFile, test.designSettingsJson as any, paramsDir);
-    // File-level fallback (PRD-1 §4.3.2, PRD-3 NFR-06): a template that simply does
-    // not ship this layout still renders — from the standard template — instead of
-    // 404-ing the learner's screen. This is the only fallback `blocked` gets (it has
-    // no variant kind), and it also catches a declared-but-absent layout file.
-    if (!payload) {
-      const fallbackDir = await resolveTemplateDir("default", { activeOnly: false });
-      if (path.resolve(fallbackDir) !== path.resolve(dir)) {
-        payload = readScreenTemplate(fallbackDir, layoutFile, test.designSettingsJson as any, paramsDir);
-      }
-    }
-    if (!payload) return res.status(404).json({ error: "Template not found" });
-    // PRD-22 FR-36: a layout may point at the template's own files by a relative
-    // path. In a SCORM package those files sit next to the page; on the web they
-    // are served by the template-assets route, so the base is applied here —
-    // otherwise every such image renders broken.
-    const assetsBase = `/api/templates/${encodeURIComponent(templateId)}/assets/`;
-    payload = { ...payload, layout: withTemplateAssetBase(payload.layout, assetsBase) };
-    // PRD-22: the start illustration the author uploaded ON THE PAGE overrides the
-    // test-wide branding param. Resolved through the SHARED rule the SCORM runtime
-    // uses (`resolveStartImageUrl`), so both hosts show the same picture.
-    if (req.params.screen === "start") {
-      const startImageUrl = startImageForVariant(
-        startVariant,
-        startPageSettings,
-        ((test.designSettingsJson as { params?: Record<string, unknown> } | null)?.params) ?? null,
-      );
-      // The illustration is REPLACED, not merged: a variant that does not own it
-      // must not keep the one `readScreenTemplate` derived from the branding param.
-      const { startImageUrl: _dropped, ...restDesign } = payload.design ?? {};
-      payload = {
-        ...payload,
-        design: { ...restDesign, ...(startImageUrl ? { startImageUrl } : {}) },
-      };
-      // The facts the author switched off on the page — the client's start builder drops
-      // them, by the same shared rule the SCORM runtime applies. Absent when none are off.
-      const hiddenFacts = hiddenStartFacts(startVariant, startPageSettings);
-      if (hiddenFacts.length) {
-        res.json({ ...payload, hiddenFacts });
-        return;
-      }
-    }
-    // PRD-12 FR-6: the content screen also carries the manifest's placeholder
-    // declarations — the web host builds its page skeleton from them through the
-    // shared assembler, exactly as the SCORM runtime does from the bundled copy.
-    // Read from the ACTIVE template (paramsDir), not a fallen-back layout dir.
-    if (req.params.screen === "content") {
-      const contentTemplates = readManifestContentTemplates(paramsDir);
-      const variantDir = contentTemplates.length ? paramsDir : dir;
-      // PRD-12 FR-6 / PRD-22: a variant with its own `layoutFile` must render
-      // through THAT layout on the web too. Serving only the generic wrapper made
-      // every variant of the grid look alike in the web run.
-      const variantLayouts = Object.fromEntries(
-        Object.entries(readVariantLayouts(variantDir)).map(([rel, html]) => [
-          rel,
-          withTemplateAssetBase(html, assetsBase),
-        ]),
-      );
-      res.json({
-        ...payload,
-        contentTemplates: contentTemplates.length ? contentTemplates : readManifestContentTemplates(dir),
-        variantLayouts,
-        // PRD-22 FR-36: base for relative links in author CONTENT (the layout is
-        // already rewritten above). The stored value is host-independent
-        // (`images/x.png`); the web host prefixes it with this route, the SCORM
-        // runtime with the package's `template/`.
-        assetsBase,
-      });
-      return;
-    }
-    // Step П4в (П4в-9, П4в-11): the question screen's template also draws the scenario player's panel and
-    // windows; the layouts are read from the template itself, never from `default`.
-    if (req.params.screen === "question") {
-      const sim = readSimChrome(dir, test.designSettingsJson as { labels?: unknown } | null);
-      res.json({
-        ...payload,
-        sim: {
-          ...sim,
-          ...(sim.panel ? { panel: withTemplateAssetBase(sim.panel, assetsBase) } : {}),
-          ...(sim.dialog ? { dialog: withTemplateAssetBase(sim.dialog, assetsBase) } : {}),
-        },
-      });
-      return;
-    }
-    res.json(payload);
+    const template = await screenTemplateOf(test, req.params.screen);
+    if (!template) return res.status(404).json({ error: "Template not found" });
+    res.json(template);
   } catch (error) {
     logger.error("Get screen template error: " + (error as Error).message, "tests");
+    res.status(500).json({ error: "Failed to fetch screen template" });
+  }
+});
+
+// GET /api/tests/:id/screen-templates?screens=start,question — the same for several screens in one
+// request (FIX-032): the page needs six or seven of them before it can show the start.
+router.get("/:id/screen-templates", requireUserContext, requireTestScope("read"), async (req, res) => {
+  try {
+    const screens = [...new Set(String(req.query.screens ?? "").split(","))];
+    if (!screens.every(isScreenName)) return res.status(400).json({ error: "Unknown screen" });
+    const test = await storage.getTest(req.params.id);
+    if (!test) return res.status(404).json({ error: "Test not found" });
+    res.json(await screenTemplatesOf(test, screens));
+  } catch (error) {
+    logger.error("Get screen templates error: " + (error as Error).message, "tests");
     res.status(500).json({ error: "Failed to fetch screen template" });
   }
 });
@@ -2044,6 +1889,7 @@ router.post("/:id/access", requirePermission("tests.access.grant"), async (req, 
       accessLevel,
       grantedBy: req.session.userId ?? null,
     });
+    audit.accessGrant("test", test.id, userId, accessLevel);
     res.status(201).json(grant);
   } catch (error) {
     logger.error("Grant test access error: " + (error as Error).message, "tests");
@@ -2059,8 +1905,10 @@ router.delete("/:id/access/:userId", requirePermission("tests.access.grant"), as
     if (!canGrantAccess(req.effectiveRoles ?? [], req.currentUser?.id ?? "", test)) {
       return res.status(403).json({ error: "Forbidden" });
     }
+    const grant = await storage.getTestGrantForUser(test.id, req.params.userId);
     const removed = await storage.removeTestAccessGrant(req.params.id, req.params.userId, "work");
     if (!removed) return res.status(404).json({ error: "Grant not found" });
+    audit.accessRevoke("test", test.id, req.params.userId, grant?.accessLevel ?? null);
     res.status(204).end();
   } catch (error) {
     logger.error("Revoke test access error: " + (error as Error).message, "tests");
@@ -2083,6 +1931,7 @@ router.patch("/:id/owner", requirePermission("tests.owner.change"), async (req, 
       if (!(await userMayHoldContentAccess(owner))) return res.status(422).json(NOT_CONTENT_ACCESS_HOLDER);
     }
     await storage.setTestOwner(test.id, ownerId ?? null);
+    audit.ownerChange("test", test.id, test.ownerId ?? null, ownerId ?? null);
     res.json({ testId: test.id, ownerId: ownerId ?? null });
   } catch (error) {
     logger.error("Change test owner error: " + (error as Error).message, "tests");

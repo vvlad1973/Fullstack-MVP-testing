@@ -23,7 +23,6 @@ import type { Point } from "@shared/sim/geometry";
 import { emptyScenario } from "@shared/sim/presets";
 import { ScenarioReadError, asScenario } from "@shared/sim/upgrade";
 import { scenarioHasGoal } from "@shared/sim/goal";
-import "@/styles/tb-sim-editor.css";
 import { useTheme } from "@/components/theme-provider";
 import { useAuth } from "@/lib/auth";
 import {

@@ -11,7 +11,7 @@
  * block whose lines are all zero is not printed.
  */
 import { useState } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CircleAlert } from "lucide-react";
 import { Banner, Button, Input, ModalDialog, Select, Spinner, Stack, Text, useToast } from "@skillum/ui-kit";
 import { ROLE_LABELS } from "@/lib/roles";
@@ -46,6 +46,8 @@ interface DeletionPreview {
   blocker: "self" | "configSuperadmin" | null;
   successors: PersonRef[];
   defaultSuccessorId: string | null;
+  /** Topics the chosen successor already has under the same name, and the names they would get. */
+  renamedTopics?: { from: string; to: string }[];
 }
 
 /** A refusal of `DELETE /api/users/:id`, as the dialog shows it. */
@@ -157,18 +159,25 @@ export function DeleteUserDialog(props: DeleteUserDialogProps) {
   const [refusal, setRefusal] = useState<Refusal | null>(null);
   const [busy, setBusy] = useState(false);
 
-  const { data: preview, isLoading } = useQuery<DeletionPreview>({
+  const { data: loaded, isLoading, isPlaceholderData } = useQuery<DeletionPreview>({
     // Not under ["/api/users"]: the deletion invalidates that prefix while the dialog is still
     // mounted, and the refetch would ask about a user that no longer exists (404).
-    queryKey: ["user-deletion-preview", user?.id],
+    queryKey: ["user-deletion-preview", user?.id, successorId],
     queryFn: async () => {
-      const res = await fetch(`/api/users/${user!.id}/deletion-preview`, { credentials: "include" });
+      const query = successorId ? `?successorId=${encodeURIComponent(successorId)}` : "";
+      const res = await fetch(`/api/users/${user!.id}/deletion-preview${query}`, { credentials: "include" });
       if (!res.ok) throw new Error(`${res.status}`);
       return res.json();
     },
     enabled: open && Boolean(user),
     staleTime: 0,
+    // Another successor changes one line of the dialog; the rest stays while it is asked for.
+    placeholderData: keepPreviousData,
   });
+
+  // The previous answer may be about ANOTHER user, opened in the same dialog a moment ago.
+  const preview = loaded && loaded.user.id === user?.id ? loaded : undefined;
+  const renamed = isPlaceholderData ? [] : preview?.renamedTopics ?? [];
 
   const close = () => {
     setTyped("");
@@ -287,6 +296,12 @@ export function DeleteUserDialog(props: DeleteUserDialogProps) {
                     }}
                     error={badSuccessor ? "Не может принять владение" : undefined}
                   />
+                  {renamed.length > 0 && (
+                    <Text variant="body-s">
+                      {`У преемника уже есть темы с такими названиями. Переименуем: ${
+                        renamed.map((t) => `«${t.from}» → «${t.to}»`).join(", ")}.`}
+                    </Text>
+                  )}
                 </Block>
               )}
               {accessList.length > 0 && <Block title="Будет снято"><Lines lines={accessList} /></Block>}

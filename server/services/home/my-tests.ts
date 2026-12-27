@@ -9,15 +9,12 @@
 import { storage } from "../../storage";
 import { grantedTestIds, readableTestScope } from "../test-access";
 import { scenariosByTest, testContentCount } from "../test-content-count";
-import { getPublicationState } from "../test-snapshot";
+import { publicationStates } from "../publication-digest";
+import { groupBy } from "../../utils/group-by";
 import { hasPermission, type Role } from "@shared/access";
 import type { AttentionKind, HomeTestStatus, MyTestItem } from "@shared/home/contract";
 
-/**
- * How many tests the section shows before «показать все» (FR-09). It is also the
- * hard bound on how many publication states are computed per page load — see the
- * R-3 note below.
- */
+/** How many tests the section shows before «показать все» (FR-09). */
 const MY_TESTS_LIMIT = 6;
 
 /** Newest first by the working copy's modification time (FR-09). */
@@ -41,11 +38,8 @@ export async function buildMyTests(
   const all = await storage.getTests();
   const visible = all.filter((test) => scope.all || scope.ids.has(test.id));
 
-  // R-3: `getPublicationState` costs a query PER TEST (snapshot + live pool of
-  // every topic it draws from). The window is therefore cut BEFORE the state is
-  // asked for, so the cost of the home page is constant (at most
-  // MY_TESTS_LIMIT states) instead of linear in the size of the test bank. Never
-  // move this slice below the enrichment loop.
+  // R-3: the window is cut BEFORE sections and publication states are read, so the
+  // home page reads the pools of at most MY_TESTS_LIMIT tests, not of the whole bank.
   const window = [...visible].sort(byUpdatedDesc).slice(0, MY_TESTS_LIMIT);
 
   const mayEdit = hasPermission(roles, "tests.edit");
@@ -53,42 +47,44 @@ export async function buildMyTests(
   const mayExport = hasPermission(roles, "tests.export.scorm");
   const mayDebug = hasPermission(roles, "tests.debug.play");
 
-  const [scenarios, granted] = await Promise.all([
-    storage.getTestScenariosByTests(window.map((test) => test.id)).then(scenariosByTest),
+  const windowIds = window.map((test) => test.id);
+  const [sections, scenarios, granted, publications] = await Promise.all([
+    storage.getTestSectionsByTests(windowIds).then((rows) => groupBy(rows, (s) => s.testId)),
+    storage.getTestScenariosByTests(windowIds).then(scenariosByTest),
     grantedTestIds(userId, window),
+    publicationStates(window),
   ]);
 
-  const items = await Promise.all(
-    window.map(async (test) => {
-      const sections = await storage.getTestSections(test.id);
-      const { topicCount, questionCount } = testContentCount(test, sections, scenarios.get(test.id) ?? []);
-      const publication = await getPublicationState(test.id);
+  const items = window.map((test) => {
+    const { topicCount, questionCount } = testContentCount(
+      test, sections.get(test.id) ?? [], scenarios.get(test.id) ?? [],
+    );
+    const publication = publications.get(test.id)!;
 
-      const flags: AttentionKind[] = [];
-      if (publication.state === "draft" && questionCount === 0) flags.push("test-empty-draft");
-      // Publication drift is only actionable for a user who may publish; showing
-      // it to anyone else would be a dead end (spec section 5).
-      if (mayPublish && publication.editedAfterPublish) flags.push("test-edited-after-publish");
-      if (mayPublish && publication.poolDrift) flags.push("test-pool-drift");
+    const flags: AttentionKind[] = [];
+    if (publication.state === "draft" && questionCount === 0) flags.push("test-empty-draft");
+    // Publication drift is only actionable for a user who may publish; showing
+    // it to anyone else would be a dead end (spec section 5).
+    if (mayPublish && publication.editedAfterPublish) flags.push("test-edited-after-publish");
+    if (mayPublish && publication.poolDrift) flags.push("test-pool-drift");
 
-      const item: MyTestItem = {
-        testId: test.id,
-        title: test.title,
-        status: publication.state as HomeTestStatus,
-        topicCount,
-        questionCount,
-        updatedAt: new Date(test.updatedAt).toISOString(),
-        granted: granted.has(test.id),
-        flags,
-        canEdit: mayEdit,
-        // The debug player follows the same SCOPE as SCORM export (PRD-18 D-2) but
-        // has its own capability: the author debugs, the developer also exports.
-        canDebug: mayDebug,
-        canExport: mayExport,
-      };
-      return item;
-    }),
-  );
+    const item: MyTestItem = {
+      testId: test.id,
+      title: test.title,
+      status: publication.state as HomeTestStatus,
+      topicCount,
+      questionCount,
+      updatedAt: new Date(test.updatedAt).toISOString(),
+      granted: granted.has(test.id),
+      flags,
+      canEdit: mayEdit,
+      // The debug player follows the same SCOPE as SCORM export (PRD-18 D-2) but
+      // has its own capability: the author debugs, the developer also exports.
+      canDebug: mayDebug,
+      canExport: mayExport,
+    };
+    return item;
+  });
 
   // Cards that need attention float to the top of the window; the rest keep the
   // recency order.

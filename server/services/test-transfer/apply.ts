@@ -25,6 +25,7 @@ import { randomUUID } from "node:crypto";
 import JSZip from "jszip";
 import { storage } from "../../storage";
 import { normalizeTopicName } from "@shared/topics/naming";
+import { clearCascadedUsages, syncTestUsages } from "../media/usage-index";
 import { planImport } from "./plan";
 import { diffTransfer, type TargetSnapshot, type TransferOperation, type TransferOptions, type TopicPolicy } from "./diff";
 import { registerPackageMedia, registryMediaRegistrar, type MediaRegistrar } from "./import";
@@ -194,8 +195,16 @@ export async function applyTransfer(params: ApplyParams): Promise<ApplyReport> {
   const counts = await write(batch);
 
   const testOp = operations.find((op) => op.entity === "test");
+  const testId = testOp?.id ?? (params.pkg.content.test as unknown as { id: string }).id;
+  const removed = (entity: string) => operations.filter((op) => op.kind === "delete" && op.entity === entity);
+  await clearCascadedUsages([
+    ...removed("question").map((op) => ({ entityType: "question" as const, entityId: op.id })),
+    ...removed("contentPage").map((op) => ({ entityType: "content_page" as const, entityId: op.id })),
+  ]);
+  await syncTestUsages(testId, (planned.topics ?? []).map((topic) => topic.id));
+
   return {
-    testId: testOp?.id ?? (params.pkg.content.test as unknown as { id: string }).id,
+    testId,
     created: counts.created,
     updated: counts.updated,
     deleted: counts.deleted,

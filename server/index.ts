@@ -1,14 +1,14 @@
-import express, { type Request, Response, NextFunction } from "express";
+import express from "express";
+import { respondWithError } from "./error-response";
 import { registerRoutes } from "./routes";
 import { serveStatic } from "./static";
+import { reportHealth } from "./health";
 import { createServer } from "http";
 import { provisionSuperadmins } from "./services/access";
 import { syncBuiltinTemplates, reconcileTemplates } from "./template-registry";
 import {
   waitForDatabase,
   closeDatabaseConnection,
-  checkDatabaseHealth,
-  getDatabaseStatus,
 } from "./db";
 import { logger, requestContext, SLOW_REQUEST_MS, type RequestContext } from "./logger";
 import { config, initConfig } from "./config";
@@ -18,6 +18,8 @@ import { randomUUID } from "crypto";
 import { ensureBody } from "./middleware/ensure-body";
 import { startSuspiciousRefresh } from "./routes/analytics/suspicious-refresh";
 import { startSimTraceRetention } from "./services/sim-trace-retention";
+import { failLettersLeftWaiting } from "./services/assignment-link";
+import { mailQueue } from "./services/mail-queue";
 
 process.on("uncaughtException", async (err) => {
   // Пишем в файл через logger, затем закрываем БД и выходим.
@@ -155,34 +157,18 @@ app.use((req, res, next) => {
     logger.error(err instanceof Error ? err : String(err), "reconcileTemplates");
   }
 
-  // Health check endpoint
-  app.get("/api/health", async (_req, res) => {
-    const dbHealthy = await checkDatabaseHealth();
-    const status = getDatabaseStatus();
+  // The mail queue lives in memory: what was waiting when the last run stopped will never leave.
+  try {
+    await failLettersLeftWaiting();
+  } catch (err) {
+    logger.error(err instanceof Error ? err : String(err), "failLettersLeftWaiting");
+  }
 
-    if (dbHealthy) {
-      res.json({ status: "healthy", database: status });
-    } else {
-      res.status(503).json({ status: "unhealthy", database: status });
-    }
-  });
+  app.get("/api/health", reportHealth);
 
   await registerRoutes(httpServer, app, sessionSecret);
 
-  app.use((err: any, req: Request, res: Response, _next: NextFunction) => {
-    const status = err.status || err.statusCode || 500;
-    const message = err.message || "Internal Server Error";
-
-    // Логируем все необработанные ошибки Express — включая stack trace
-    logger.error(
-      `${req.method} ${req.path} → ${status}: ${err.stack || message}`,
-      "express"
-    );
-
-    if (!res.headersSent) {
-      res.status(status).json({ message });
-    }
-  });
+  app.use(respondWithError);
 
   // importantly only setup vite in development and after
   // setting up all the other routes so the catch-all route
@@ -223,10 +209,13 @@ app.use((req, res, next) => {
     // Graceful shutdown handlers
     const shutdown = async (signal: string) => {
       log(`Received ${signal}, shutting down gracefully...`);
+      // No new letters from now on; the ones on their way are waited for before the database closes.
+      const lettersDone = mailQueue.stop();
 
       httpServer.close(async () => {
         log("HTTP server closed");
         try {
+          await lettersDone;
           await closeDatabaseConnection();
           process.exit(0);
         } catch (error) {

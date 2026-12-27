@@ -11,7 +11,7 @@ import { join, relative, sep } from "node:path";
 import { ITEM_CONSUMERS } from "../server/test-item-consumers";
 
 const ROOT = process.cwd();
-const READS_SECTIONS = /getTestSections(ByTopic|ByTopicIds)?\(|\btestSections\b/;
+const READS_SECTIONS = /getTestSections(ByTopic|ByTopicIds|ByTests)?\(|\btestSections\b/;
 
 function sourceFiles(dir: string): string[] {
   const out: string[] = [];

@@ -23,7 +23,6 @@ import { ReviewPanel } from "@/features/tests/review/review-panel";
 import { useScreenAnchor } from "@/features/tests/review/use-screen-anchor";
 import { useScreenTitle } from "@/features/tests/review/use-screen-title";
 import { useReviewApprovalMarks } from "@/features/tests/review/use-approval-marks";
-import "@/features/tests/debug-player/debug-player.css";
 
 type ReviewTabId = "comments" | "score" | "protocol";
 

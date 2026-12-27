@@ -2,6 +2,7 @@ import { createContext, useContext, useState, useEffect, useCallback, useRef } f
 import type { User } from "@shared/schema";
 import { hasPermission, type Role, type Capability } from "@shared/access";
 import { isScopeRefusalBody } from "./magic-scope";
+import { onFirstLoginRequired } from "./first-login-signal";
 import { resetSessionData } from "./queryClient";
 
 /**
@@ -107,6 +108,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [isLoading, setIsLoading] = useState(true);
   /** Identity the cached data belongs to; `undefined` until the first check of the page load. */
   const identity = useRef<string | null | undefined>(undefined);
+  /** Grows when the page itself changes the user; an answer asked for before that is stale. */
+  const epoch = useRef(0);
+  /** A {@link recheck} on its way. */
+  const rechecking = useRef(false);
 
   /**
    * Show the user the server named. When it is not the one shown before, the data read for the
@@ -139,8 +144,44 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     checkAuth();
   }, [checkAuth]);
 
+  /**
+   * Ask who the session belongs to while the page is open. Unlike {@link checkAuth}, it changes
+   * something only on an answer about the person: a lost network must not close the screen.
+   *
+   * @param sameToo Show the user even when it is the same person: their state has changed.
+   */
+  const recheck = useCallback(async (sameToo: boolean) => {
+    if (rechecking.current || identity.current === undefined) return;
+    rechecking.current = true;
+    const asked = epoch.current;
+    try {
+      const res = await fetch("/api/auth/me", { credentials: "include" });
+      const refused = res.status === 401 || res.status === 403;
+      if (!res.ok && !refused) return;
+      const next: AuthUser | null = refused ? null : (await res.json()).user;
+      if (asked !== epoch.current) return;
+      if (sameToo || identityOf(next) !== identity.current) await showUser(next);
+    } catch {
+      // No answer: nothing is known about the person, so nothing changes.
+    } finally {
+      rechecking.current = false;
+    }
+  }, [showUser]);
+
+  // Another tab shares the session: someone else may have signed in there.
+  useEffect(() => {
+    const onVisible = () => {
+      if (document.visibilityState === "visible") void recheck(false);
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => document.removeEventListener("visibilitychange", onVisible);
+  }, [recheck]);
+
+  useEffect(() => onFirstLoginRequired(() => void recheck(true)), [recheck]);
+
   const login = async (email: string, password: string): Promise<LoginResult> => {
     setIsLoading(true);
+    epoch.current += 1;
     try {
       const res = await fetch("/api/auth/login", {
         method: "POST",
@@ -150,6 +191,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       });
       if (res.ok) {
         const data = await res.json();
+        epoch.current += 1;
         await showUser(data.user);
         return { outcome: "ok" };
       }
@@ -162,6 +204,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   };
 
   const logout = async () => {
+    epoch.current += 1;
     try {
       await fetch("/api/auth/logout", {
         method: "POST",
