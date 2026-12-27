@@ -1577,9 +1577,9 @@ export function EditorWindow({ userId, questionId, view: draft }: EditorWindowPr
   });
 
   /** Reads an image from the system clipboard for a menu item «Из буфера обмена». */
-  const fromClipboard = async (use: (file: File) => void) => {
+  const fromClipboard = async (onImage: (file: File) => void) => {
     const r = await readClipboardImage();
-    if ("file" in r) use(r.file);
+    if ("file" in r) onImage(r.file);
     else if ("none" in r) toast({ tone: "info", title: "В буфере обмена нет изображения" });
     else toast({ tone: "error", title: "Браузер не дал доступ к буферу обмена" });
   };
